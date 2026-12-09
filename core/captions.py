@@ -248,7 +248,7 @@ def burn_captions(input_path, ass_path, output_path):
         "-c:v", "libx264", "-pix_fmt", "yuv420p",
         "-c:a", "copy", str(output_path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
         tail = (result.stderr or "").strip().splitlines()[-5:]
         raise RuntimeError("Caption burn-in failed: " + " | ".join(tail))
