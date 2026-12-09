@@ -1229,9 +1229,14 @@ def build_demo():
     # (17.85:1), muted #64748B (4.76:1), pink #DB2777 text (4.6:1),
     # pink button #EC4899 with BLACK text (5.95:1).
     # Old dark scheme dropped. GharZay navy/orange still NOT used here.
+    # Theme (2026-12-09, Haroon screenshot): Soft with pink primary
+    # made EVERY label a pink highlighted chip, the whole page looked
+    # pink and messy. Fix: neutral slate theme for Gradio's own
+    # components, pink stays ONLY in our header logo / FREE badge /
+    # primary buttons (explicit CSS below), where it is intentional.
     try:
         theme = gr.themes.Soft(
-            primary_hue="pink", secondary_hue="blue",
+            primary_hue="slate", secondary_hue="blue",
             neutral_hue="slate",
             font=[gr.themes.GoogleFont("Plus Jakarta Sans"),
                   "system-ui", "sans-serif"])
@@ -1255,6 +1260,11 @@ def build_demo():
         "button:focus-visible,input:focus-visible,select:focus-visible,"
         "textarea:focus-visible{outline:2px solid #DB2777 !important;"
         "outline-offset:2px !important;}"
+        # Labels must be plain dark text, never a pink highlighted
+        # chip. Gradio 6 paints labels with the accent colour, so
+        # force them transparent here (all the label selectors it uses).
+        "label,.label-wrap,span.label,.block-label{background:transparent "
+        "!important;color:#0F172A !important;box-shadow:none !important;}"
         ".sm-header{position:sticky;top:0;z-index:10;}"
         # Nav steps are spans, not links: they show the workflow,
         # they do not navigate anywhere.
@@ -1367,7 +1377,7 @@ def build_demo():
                     load_project_btn = gr.Button("Load Saved Project")
                     delete_project_btn = gr.Button("Delete Saved Project")
                 project_note = gr.Textbox(
-                    label="Saved project", lines=1, interactive=False,
+                    label="Saved project", lines=2, interactive=False,
                     value="Projects auto-save when Find Hooks finishes. "
                           "Close the software, reopen it, load the project.")
                 estimate_box = gr.Textbox(
@@ -1428,10 +1438,13 @@ def build_demo():
                     info="Tick the clips you want. No tick, no export.",
                     choices=[])
                 with gr.Row():
-                    start_adj = gr.Number(label="Adjust start (seconds)",
-                                          value=None)
-                    end_adj = gr.Number(label="Adjust end (seconds)",
-                                        value=None)
+                    # Textbox, not Number: Gradio 6 renders Number with
+                    # value=None as 0, which looked wrong and confusing.
+                    # Empty means "keep the detected start / end".
+                    start_adj = gr.Textbox(label="Adjust start (seconds)",
+                                           placeholder="e.g. 70, empty = keep")
+                    end_adj = gr.Textbox(label="Adjust end (seconds)",
+                                         placeholder="e.g. 100, empty = keep")
                 preview_btn = gr.Button("Preview Selected Clip")
                 preview_note = gr.Textbox(label="Preview", lines=2,
                                           interactive=False)
