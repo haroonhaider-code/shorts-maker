@@ -716,33 +716,42 @@ def build_demo():
         "border:1px solid rgba(255,255,255,0.12) !important;}"
     )
     with gr.Blocks(title="Shorts Maker - Free", css=ui_css) as demo:
+        # Professional app header (2026-12-09 fix, Haroon: old header
+        # did not look professional). UI UX Pro Max + Frontend Design:
+        # app shell, not a hero block. Left: SVG logo mark + name +
+        # FREE badge. Right: compact 4-step tracker with connectors.
+        # Subtitle moved out of the header, into a quiet intro line
+        # below, so the header is slim, 56-64px, left-aligned.
         gr.HTML(
-            "<div style='background:#192134;padding:20px 20px 16px;"
-            "border-radius:12px;text-align:center;"
-            "border-bottom:3px solid #EC4899;'>"
-            "<div style='font-size:32px;font-weight:800;color:#ffffff;"
-            "letter-spacing:0.5px;'>Shorts Maker</div>"
-            "<div style='font-size:14px;color:#F9A8D4;font-weight:700;"
-            "margin-top:4px;'>Free, local, no paid API</div>"
-            "<div style='font-size:14px;color:#ffffff;margin-top:8px;'>"
-            "Long video in, 9:16 Shorts out. CapCut helper.</div>"
-            "<div style='margin-top:12px;display:flex;gap:8px;"
-            "justify-content:center;flex-wrap:wrap;'>"
-            "<span style='background:#1E293B;color:#ffffff;font-size:13px;"
-            "font-weight:700;padding:6px 12px;border-radius:20px;"
-            "border:1px solid rgba(255,255,255,0.12);'>"
-            "1 Upload</span>"
-            "<span style='background:#1E293B;color:#ffffff;font-size:13px;"
-            "font-weight:700;padding:6px 12px;border-radius:20px;"
-            "border:1px solid rgba(255,255,255,0.12);'>"
-            "2 Clips</span>"
-            "<span style='background:#1E293B;color:#ffffff;font-size:13px;"
-            "font-weight:700;padding:6px 12px;border-radius:20px;"
-            "border:1px solid rgba(255,255,255,0.12);'>"
-            "3 Extras</span>"
-            "<span style='background:#EC4899;color:#000000;font-size:13px;"
-            "font-weight:700;padding:6px 12px;border-radius:20px;'>"
-            "4 Export</span></div></div>")
+            "<header style='background:#192134;border:1px solid "
+            "rgba(255,255,255,0.12);border-radius:12px;padding:12px 20px;"
+            "display:flex;align-items:center;justify-content:space-between;"
+            "gap:16px;flex-wrap:wrap;'>"
+            "<div style='display:flex;align-items:center;gap:12px;'>"
+            "<svg width='36' height='36' viewBox='0 0 36 36' role='img' "
+            "aria-label='Shorts Maker logo'><rect x='2' y='2' width='32' "
+            "height='32' rx='8' fill='#EC4899'/><path d='M14 12 L26 18 "
+            "L14 24 Z' fill='#000000'/></svg>"
+            "<div><div style='font-size:20px;font-weight:800;color:#ffffff;"
+            "line-height:1.2;'>Shorts Maker</div>"
+            "<div style='font-size:13px;color:#94A3B8;line-height:1.2;'>"
+            "Free, local, no paid API</div></div>"
+            "<span style='background:#EC4899;color:#000000;font-size:12px;"
+            "font-weight:800;padding:4px 8px;border-radius:6px;'>FREE</span>"
+            "</div>"
+            "<nav aria-label='Steps' style='display:flex;align-items:center;"
+            "gap:8px;font-size:13px;color:#94A3B8;font-weight:600;'>"
+            "<span style='color:#ffffff;'>1 Upload</span>"
+            "<span aria-hidden='true' style='color:#475569;'>/</span>"
+            "<span>2 Clips</span>"
+            "<span aria-hidden='true' style='color:#475569;'>/</span>"
+            "<span>3 Extras</span>"
+            "<span aria-hidden='true' style='color:#475569;'>/</span>"
+            "<span style='color:#F9A8D4;'>4 Export</span>"
+            "</nav></header>"
+            "<p style='font-size:14px;color:#94A3B8;margin:12px 4px 0;'>"
+            "Long video in, 9:16 Shorts out. CapCut helper, "
+            "original voice only.</p>")
         state = gr.State({"video": None, "words": [], "candidates": [],
                           "transcript": ""})
 
@@ -876,15 +885,19 @@ def build_demo():
                     meme_tick, meme_choice],
             outputs=[output_video, srt_file, export_status, titles_box])
 
+        # Professional footer: thin, not a card. Left: developer,
+        # centre: product + year, right: version + terms. Muted text,
+        # one pink rule is gone, a hairline divider is enough.
         gr.HTML(
-            "<div style='margin-top:24px;padding:16px 12px;"
-            "border-top:2px solid #EC4899;text-align:center;"
-            "background:#192134;border-radius:12px;'>"
-            "<div style='font-size:14px;font-weight:700;color:#ffffff;'>"
-            "Developed by Haroon Haider</div>"
-            "<div style='font-size:13px;color:#94A3B8;margin-top:4px;'>"
-            "Shorts Maker &copy; 2026. Free local tool. "
-            "No paid API. Original voice only.</div></div>")
+            "<footer style='margin-top:24px;padding:12px 4px;"
+            "border-top:1px solid rgba(255,255,255,0.12);"
+            "display:flex;align-items:center;justify-content:space-between;"
+            "gap:12px;flex-wrap:wrap;font-size:13px;color:#94A3B8;'>"
+            "<span style='color:#ffffff;font-weight:600;'>"
+            "Developed by Haroon Haider</span>"
+            "<span>Shorts Maker &copy; 2026</span>"
+            "<span>Free, local, no paid API &middot; v1.0 M1</span>"
+            "</footer>")
     return demo
 
 
