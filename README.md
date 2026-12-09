@@ -46,6 +46,26 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+```
+
+## Custom frontend (recommended)
+
+The custom frontend is plain HTML/CSS/JS, served by the FastAPI backend
+in `server.py`. Free, local only, 127.0.0.1 only, no paid API.
+
+```powershell
+python server.py
+```
+
+Open http://127.0.0.1:8000 in the browser.
+
+To stop the app, press Ctrl + C in the terminal.
+
+## Gradio UI (fallback)
+
+The original Gradio interface in `app.py` still works as a fallback:
+
+```powershell
 python app.py
 ```
 
@@ -65,6 +85,9 @@ To stop the app, press Ctrl + C in the terminal.
 ## Files
 
 - `app.py` - Gradio UI, the entry point (Team 4).
+- `server.py` - FastAPI backend for the custom frontend, serves `web/`
+  on http://127.0.0.1:8000. Reuses all logic from `app.py`.
+- `web/` - custom frontend, plain HTML/CSS/JS.
 - `core/` - probe, transcribe, hooks, clipper, reframe, captions, export,
   meme and photo modules (other teams).
 - `storage/cache/` - cached transcripts and extracted audio.
