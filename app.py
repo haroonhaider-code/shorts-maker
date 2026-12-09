@@ -672,19 +672,49 @@ def build_demo():
             "Gradio is not installed. Run: pip install -r requirements.txt"
             " (%s)" % exc)
     memes = list_memes()
-    with gr.Blocks(title="Shorts Maker - Free") as demo:
+    # UI UX Pro Max (learned 2026-12-09): Flat Design, base 16px,
+    # line-height 1.5, contrast 4.5:1, min touch 44px, focus visible,
+    # no horizontal scroll, no emojis as icons, 150-200ms transitions.
+    # Brand colours locked by Haroon: navy #0B2A5B, orange #FF7A00, white.
+    ui_css = (
+        ".gradio-container{font-family:'Plus Jakarta Sans',system-ui,"
+        "sans-serif;font-size:16px;line-height:1.5;max-width:1200px;"
+        "margin:0 auto;padding:16px;}"
+        "button{min-height:44px !important;cursor:pointer;"
+        "border-radius:10px !important;"
+        "transition:background 150ms ease,opacity 150ms ease !important;}"
+        "button:focus-visible,input:focus-visible,select:focus-visible,"
+        "textarea:focus-visible{outline:2px solid #FF7A00 !important;"
+        "outline-offset:2px !important;}"
+        ".primary{background:#0B2A5B !important;color:#ffffff !important;"
+        "border:2px solid #0B2A5B !important;}"
+        ".primary:hover{background:#FF7A00 !important;"
+        "border-color:#FF7A00 !important;color:#0B2A5B !important;}"
+    )
+    with gr.Blocks(title="Shorts Maker - Free", css=ui_css) as demo:
         gr.HTML(
-            "<div style='background:#0B2A5B;padding:18px 20px;"
+            "<div style='background:#0B2A5B;padding:20px 20px 16px;"
             "border-radius:12px;text-align:center;'>"
             "<div style='font-size:28px;font-weight:800;color:#ffffff;"
             "letter-spacing:0.5px;'>Shorts Maker</div>"
             "<div style='font-size:14px;color:#FF7A00;font-weight:700;"
             "margin-top:4px;'>FREE &bull; LOCAL &bull; NO PAID API</div>"
-            "<div style='font-size:13px;color:#dbe4f0;margin-top:8px;'>"
-            "Upload a long video, find the best hook moments, export 9:16 "
-            "clips ready for Shorts, Reels and TikTok. "
-            "CapCut helper, not a replacement. "
-            "Original voice only, no voiceover.</div></div>")
+            "<div style='font-size:14px;color:#ffffff;margin-top:8px;'>"
+            "Long video in, 9:16 Shorts out. CapCut helper.</div>"
+            "<div style='margin-top:12px;display:flex;gap:8px;"
+            "justify-content:center;flex-wrap:wrap;'>"
+            "<span style='background:#ffffff;color:#0B2A5B;font-size:12px;"
+            "font-weight:700;padding:6px 12px;border-radius:20px;'>"
+            "1 Upload</span>"
+            "<span style='background:#ffffff;color:#0B2A5B;font-size:12px;"
+            "font-weight:700;padding:6px 12px;border-radius:20px;'>"
+            "2 Clips</span>"
+            "<span style='background:#ffffff;color:#0B2A5B;font-size:12px;"
+            "font-weight:700;padding:6px 12px;border-radius:20px;'>"
+            "3 Extras</span>"
+            "<span style='background:#FF7A00;color:#0B2A5B;font-size:12px;"
+            "font-weight:700;padding:6px 12px;border-radius:20px;'>"
+            "4 Export</span></div></div>")
         state = gr.State({"video": None, "words": [], "candidates": [],
                           "transcript": ""})
 
