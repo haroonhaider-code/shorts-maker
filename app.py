@@ -78,11 +78,35 @@ if not MEME_DIR.exists() and (BASE_DIR.parent / "meme-storage").exists():
 MEME_DIR.mkdir(parents=True, exist_ok=True)
 
 LANGUAGES = ["auto", "Urdu", "Hindi", "English"]
-CAPTION_STYLES = ["yellow highlight", "white", "green"]
+CAPTION_STYLES = ["yellow highlight", "white", "green",
+                  "pink highlight", "orange highlight", "blue highlight",
+                  "cyan highlight", "red highlight", "yellow all"]
+# UI label -> core/captions.py preset key.
+CAPTION_STYLE_MAP = {
+    "yellow highlight": "yellow_highlight",
+    "white": "white",
+    "green": "green",
+    "pink highlight": "pink_highlight",
+    "orange highlight": "orange_highlight",
+    "blue highlight": "blue_highlight",
+    "cyan highlight": "cyan_highlight",
+    "red highlight": "red_highlight",
+    "yellow all": "yellow_all",
+}
 PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok",
              "Facebook Reels"]
 CLIP_DURATIONS = ["15 seconds", "30 seconds", "60 seconds",
                   "90 seconds", "Custom"]
+# Video sizes (Haroon 2026-12-09): 9:16 is the ASPECT RATIO for
+# Reels, not the frame rate (frame rate is 30 fps). Facebook Page
+# Reels use the same 9:16, Page feed video uses 16:9 or 1:1.
+VIDEO_SIZES = {
+    "9:16 Reel - 1080x1920": (1080, 1920),
+    "9:16 Small - 720x1280": (720, 1280),
+    "16:9 Feed - 1920x1080": (1920, 1080),
+    "1:1 Square - 1080x1080": (1080, 1080),
+    "4:5 Portrait - 1080x1350": (1080, 1350),
+}
 # Platform first (Haroon 2026-12-09): the user selects the platform
 # BEFORE uploading, and the video is edited for that platform.
 # YouTube Shorts allows up to 60 seconds, Facebook / Instagram Reels
@@ -480,37 +504,69 @@ def titles_and_hashtags(words, clip):
 
 
 def export_clip(video_path, clip, out_path, captions_on, words,
-                photo_path=None, photo_side="Left"):
-    """Cut one clip and convert to 9:16 1080x1920, H.264 + AAC, CRF 24.
-    Uses core modules when they exist, otherwise the built-in FFmpeg path."""
-    if core_export is not None and hasattr(core_export, "export_clip"):
+                photo_path=None, photo_side="Left",
+                video_size="9:16 Reel - 1080x1920",
+                caption_style="yellow highlight"):
+    """Cut one clip and convert to the chosen size, H.264 + AAC, CRF 24.
+    Default 9:16 1080x1920 for Reels. Uses core modules only for the
+    default size (their signature has no size), otherwise the
+    built-in FFmpeg path below. When captions are ON and words exist,
+    the chosen caption style is burned in with an ASS file."""
+    # Burn-in captions: build the ASS file for this clip's words.
+    ass_path = None
+    if captions_on and words and core_captions is not None:
         try:
-            return core_export.export_clip(str(video_path), clip,
-                                           str(out_path), captions_on, words,
-                                           photo_path, photo_side)
+            preset = CAPTION_STYLE_MAP.get(caption_style,
+                                           "yellow_highlight")
+            clip_words = [{"start": float(w["start"]) - float(clip["start"]),
+                           "end": float(w["end"]) - float(clip["start"]),
+                           "text": str(w["text"])}
+                          for w in words
+                          if float(w["end"]) > float(clip["start"])
+                          and float(w["start"]) < float(clip["end"])]
+            if clip_words:
+                ass_text = core_captions.generate_ass(
+                    clip_words, preset=preset)
+                ass_path = str(Path(out_path).with_suffix(".ass"))
+                Path(ass_path).write_text(ass_text, encoding="utf-8")
         except Exception:
-            pass
+            ass_path = None
+    target_w, target_h = VIDEO_SIZES.get(
+        video_size, (1080, 1920))
+    if video_size == "9:16 Reel - 1080x1920":
+        if core_export is not None and hasattr(core_export, "export_clip"):
+            try:
+                return core_export.export_clip(str(video_path), clip,
+                                               str(out_path), captions_on, words,
+                                               photo_path, photo_side)
+            except Exception:
+                pass
     if _ffmpeg() is None:
         raise ValueError("FFmpeg is not installed or not on PATH.")
     start = float(clip["start"])
     end = float(clip["end"])
     duration = end - start
     filters = []
+    scale = ("scale=%d:%d:force_original_aspect_ratio=increase,"
+             "crop=%d:%d" % (target_w, target_h, target_w, target_h))
+    fit = ("scale=%d:%d:force_original_aspect_ratio=decrease"
+           % (target_w, target_h))
     if photo_path and os.path.isfile(str(photo_path)):
-        # Photo on one side of the frame (optional). Video keeps the full
-        # frame, photo is a side strip 360 px wide, full height.
+        # Photo on one side of the frame (optional). Photo strip is
+        # one third of the frame width, full height.
         if core_photo is not None and hasattr(core_photo, "apply"):
             try:
                 return core_photo.apply(str(video_path), clip, str(out_path),
                                         str(photo_path), photo_side)
             except Exception:
                 pass
-        x = "0" if photo_side == "Left" else "720"
-        vf = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
-              "crop=1080:1920,gblur=sigma=20[bg];"
-              "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];"
+        photo_w = target_w // 3
+        x = "0" if photo_side == "Left" else str(target_w - photo_w)
+        vf = ("[0:v]%s,gblur=sigma=20[bg];"
+              "[0:v]%s[fg];"
               "[bg][fg]overlay=(W-w)/2:(H-h)/2[v];"
-              "[1:v]scale=360:1920[ph];[v][ph]overlay=x=%s:y=0[out]" % x)
+              "[1:v]scale=%d:%d[ph];[v][ph]overlay=x=%s:y=0[out]"
+              % (scale, fit, photo_w, target_h, x))
         cmd = [_ffmpeg(), "-y", "-v", "error", "-ss", str(start),
                "-t", str(duration), "-i", str(video_path),
                "-i", str(photo_path), "-filter_complex", vf,
@@ -518,16 +574,29 @@ def export_clip(video_path, clip, out_path, captions_on, words,
                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
                "-c:a", "aac", str(out_path)]
     else:
-        vf = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
-              "crop=1080:1920,gblur=sigma=20[bg];"
-              "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];"
-              "[bg][fg]overlay=(W-w)/2:(H-h)/2[out]")
+        vf = ("[0:v]%s,gblur=sigma=20[bg];"
+              "[0:v]%s[fg];"
+              "[bg][fg]overlay=(W-w)/2:(H-h)/2[out]" % (scale, fit))
         cmd = [_ffmpeg(), "-y", "-v", "error", "-ss", str(start),
                "-t", str(duration), "-i", str(video_path),
                "-filter_complex", vf,
                "-map", "[out]", "-map", "0:a?",
                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
                "-c:a", "aac", str(out_path)]
+    if ass_path:
+        # Burn the chosen caption style in. The ass filter needs the
+        # path escaped (core/captions.py) and a new output label.
+        safe_ass = ass_path
+        if core_captions is not None and hasattr(core_captions,
+                                                 "escape_ass_path"):
+            try:
+                safe_ass = core_captions.escape_ass_path(ass_path)
+            except Exception:
+                safe_ass = ass_path
+        cmd[cmd.index("-filter_complex") + 1] = (
+            cmd[cmd.index("-filter_complex") + 1]
+            + ";[out]ass='%s'[out2]" % safe_ass)
+        cmd[cmd.index("[out]")] = "[out2]"
     rc, _, err = _run(cmd)
     if rc != 0 or not os.path.isfile(out_path):
         raise ValueError("Export failed. " + err[:300])
@@ -749,17 +818,21 @@ def handle_preview_clip(state, selected):
         return None, "Could not read the selected clip."
 
 
-def export_thumbnail(video_path, clip, out_path):
-    """Save one JPG cover frame from the middle of a clip, 1080x1920.
-    Facebook Reels cover: use this as the cover image at upload time."""
+def export_thumbnail(video_path, clip, out_path,
+                     video_size="9:16 Reel - 1080x1920"):
+    """Save one JPG cover frame from the middle of a clip, same size
+    as the export. Facebook Reels cover: use this as the cover image
+    at upload time."""
     if _ffmpeg() is None:
         raise ValueError("FFmpeg is not installed or not on PATH.")
+    target_w, target_h = VIDEO_SIZES.get(video_size, (1080, 1920))
     mid = float(clip["start"]) + (float(clip["end"])
                                   - float(clip["start"])) / 2.0
     rc, _, err = _run([_ffmpeg(), "-y", "-v", "error", "-ss", str(mid),
                        "-i", str(video_path), "-vframes", "1",
-                       "-vf", "scale=1080:1920:force_original_aspect_ratio"
-                       "=increase,crop=1080:1920",
+                       "-vf", ("scale=%d:%d:force_original_aspect_ratio"
+                               "=increase,crop=%d:%d"
+                               % (target_w, target_h, target_w, target_h)),
                        str(out_path)])
     if rc != 0 or not os.path.isfile(out_path):
         raise ValueError("Cover thumbnail failed. " + err[:200])
@@ -768,9 +841,10 @@ def export_thumbnail(video_path, clip, out_path):
 
 def handle_export(state, selected, start_adj, end_adj, captions_on,
                   caption_style, platform, photo_file, photo_side,
-                  meme_tick, meme_choice, cover_tick=False):
-    """Step 2: cut the selected clips, convert to 9:16, export MP4 + SRT.
-    Returns (video, srt, status, titles, cover)."""
+                  meme_tick, meme_choice, cover_tick=False,
+                  video_size="9:16 Reel - 1080x1920"):
+    """Step 2: cut the selected clips, convert to the chosen size,
+    export MP4 + SRT. Returns (video, srt, status, titles, cover)."""
     if not state or not state.get("video"):
         return None, None, "No video yet. Run Find Hooks first.", "", None
     if not selected:
@@ -807,16 +881,20 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                 clip["end"] = min(end_val, clip["end"] + 90)
             if clip["end"] - clip["start"] < 5:
                 continue
-            out_name = "%s_clip%d_1080x1920.mp4" % (stem, idx + 1)
+            size_w, size_h = VIDEO_SIZES.get(video_size, (1080, 1920))
+            out_name = "%s_clip%d_%dx%d.mp4" % (stem, idx + 1, size_w, size_h)
             out_path = OUTPUT_DIR / out_name
             photo = photo_file if photo_file else None
             export_clip(video_path, clip, out_path, captions_on, words,
-                        photo_path=photo, photo_side=photo_side)
+                        photo_path=photo, photo_side=photo_side,
+                        video_size=video_size,
+                        caption_style=caption_style)
             exported.append(str(out_path))
             if cover_tick and cover_path is None:
                 cover_name = "%s_clip%d_cover.jpg" % (stem, idx + 1)
                 cover_path = export_thumbnail(
-                    video_path, clip, OUTPUT_DIR / cover_name)
+                    video_path, clip, OUTPUT_DIR / cover_name,
+                    video_size=video_size)
             # SRT file for CapCut, from the cached (edited) transcript.
             if words:
                 srt_name = "%s_clip%d.srt" % (stem, idx + 1)
@@ -843,10 +921,10 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                         "meme-storage, so no meme was added.")
         if platform == "Facebook Reels":
             titles_text += "Facebook safe zone:\n%s\n" % SAFE_ZONE_GUIDE
-        status = ("Exported %d clip(s) for %s, 1080x1920, H.264 + AAC, "
+        status = ("Exported %d clip(s) for %s, %s, H.264 + AAC, "
                   "CRF 24. Captions %s. Original voice only, no voiceover."
                   "%s%s"
-                  % (len(exported), platform,
+                  % (len(exported), platform, video_size,
                      "burned in (" + caption_style + ")" if captions_on
                      else "OFF, SRT file provided for CapCut",
                      note,
@@ -1090,6 +1168,14 @@ def build_demo():
             with gr.Column():
                 gr.Markdown("## Step 4: Export")
                 # Platform was selected in Step 1, it is used here.
+                video_size = gr.Dropdown(
+                    choices=list(VIDEO_SIZES.keys()),
+                    value="9:16 Reel - 1080x1920",
+                    label="Video size (aspect ratio)",
+                    info="9:16 is the aspect ratio for Reels, not the "
+                         "frame rate (30 fps). Page Reels use 9:16, "
+                         "Page feed video uses 16:9 or 1:1. "
+                         "720p is smaller for fast upload.")
                 cover_tick = gr.Checkbox(
                     label="Save cover thumbnail (JPG, middle frame)",
                     value=False,
@@ -1103,7 +1189,7 @@ def build_demo():
                                        variant="primary")
                 export_status = gr.Textbox(label="Export status", lines=3,
                                            interactive=False)
-                output_video = gr.Video(label="Exported clip (1080x1920)")
+                output_video = gr.Video(label="Exported clip")
                 srt_file = gr.File(label="SRT file for CapCut")
                 cover_file = gr.File(label="Cover thumbnail (JPG)")
                 titles_box = gr.Textbox(
@@ -1175,7 +1261,7 @@ def build_demo():
             fn=handle_export,
             inputs=[state, clip_select, start_adj, end_adj, captions_on,
                     caption_style, platform, photo_input, photo_side,
-                    meme_tick, meme_choice, cover_tick],
+                    meme_tick, meme_choice, cover_tick, video_size],
             outputs=[output_video, srt_file, export_status, titles_box,
                      cover_file])
 
