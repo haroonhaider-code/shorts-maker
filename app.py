@@ -65,10 +65,17 @@ OUTPUT_DIR = STORAGE_DIR / "outputs"
 for _d in (CACHE_DIR, OUTPUT_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
-# Meme storage lives next to the code folder: shorts-maker/meme-storage/
-MEME_DIR = BASE_DIR.parent / "meme-storage"
-if not MEME_DIR.exists():
-    MEME_DIR = BASE_DIR / "meme-storage"
+# Meme storage: shorts-maker/meme-storage/
+# BUG FIX 2026-12-09: old code checked BASE_DIR.parent first.
+# In the GitHub repo app.py is at the repo root, so parent was
+# D:\meme-storage on Haroon's laptop, WRONG. Correct folder is
+# D:\shorts-maker\meme-storage, i.e. BASE_DIR / "meme-storage".
+# Now check BASE_DIR first, then parent, and create it if missing,
+# so the upload button below always has a place to save to.
+MEME_DIR = BASE_DIR / "meme-storage"
+if not MEME_DIR.exists() and (BASE_DIR.parent / "meme-storage").exists():
+    MEME_DIR = BASE_DIR.parent / "meme-storage"
+MEME_DIR.mkdir(parents=True, exist_ok=True)
 
 LANGUAGES = ["auto", "Urdu", "Hindi", "English"]
 CAPTION_STYLES = ["yellow highlight", "white", "green"]
@@ -487,6 +494,38 @@ def list_memes():
                   if p.is_file() and p.suffix.lower() in exts)
 
 
+def handle_upload_meme(meme_file):
+    """Save an uploaded meme video into meme-storage/ and refresh
+    the meme dropdown. Returns (dropdown update, note)."""
+    if not meme_file:
+        return gr_update_meme_dropdown(), "Choose a meme video first."
+    try:
+        name = Path(str(meme_file)).name
+        dest = MEME_DIR / name
+        shutil.copy(str(meme_file), str(dest))
+        memes = list_memes()
+        return (gr_update_meme_dropdown(memes),
+                "Saved %s to meme-storage. %d meme(s) now in storage."
+                % (name, len(memes)))
+    except Exception as exc:  # noqa: BLE001 - UI must never crash
+        return gr_update_meme_dropdown(), "Could not save meme: %s" % exc
+
+
+def gr_update_meme_dropdown(memes=None):
+    """Dropdown update for the meme list. Imported here to avoid
+    a Gradio import at module load (Gradio is optional)."""
+    try:
+        import gradio as gr
+    except Exception:
+        return None
+    if memes is None:
+        memes = list_memes()
+    if memes:
+        return gr.update(choices=memes, value=memes[-1])
+    return gr.update(choices=["(no memes in meme-storage)"],
+                     value="(no memes in meme-storage)")
+
+
 def download_youtube(url):
     """Download a YouTube URL with yt-dlp, only for own / permitted videos.
     Returns the local path, or raises ValueError with a clear message."""
@@ -842,14 +881,21 @@ def build_demo():
                     label="Add Meme (uses meme-storage folder)",
                     value=False,
                     info="Ticked = meme is added. Not ticked = no meme.")
+                meme_upload = gr.File(
+                    label="Upload meme video",
+                    file_types=[".mp4", ".mov", ".mkv", ".webm"])
+                meme_upload_btn = gr.Button("Save Meme to Storage")
+                meme_upload_note = gr.Textbox(
+                    label="Meme storage", lines=2, interactive=False,
+                    value="Memes are stored in: %s" % MEME_DIR)
                 meme_choice = gr.Dropdown(
                     choices=memes if memes else ["(no memes in meme-storage)"],
                     value=memes[0] if memes else "(no memes in meme-storage)",
                     label="Meme video (from meme-storage)")
                 if not memes:
                     gr.Markdown("No memes found in meme-storage yet. "
-                                "Upload meme videos to the meme-storage "
-                                "folder first.")
+                                "Upload a meme video above, or copy meme "
+                                "videos into the meme-storage folder.")
             with gr.Column():
                 gr.Markdown("## Step 4: Export")
                 platform = gr.Dropdown(choices=PLATFORMS,
@@ -900,6 +946,11 @@ def build_demo():
             inputs=[state, transcript_box],
             outputs=[state, save_note])
 
+        meme_upload_btn.click(
+            fn=handle_upload_meme,
+            inputs=[meme_upload],
+            outputs=[meme_choice, meme_upload_note])
+
         preview_btn.click(
             fn=handle_preview_clip,
             inputs=[state, clip_select],
@@ -912,22 +963,29 @@ def build_demo():
                     meme_tick, meme_choice],
             outputs=[output_video, srt_file, export_status, titles_box])
 
-        # Footer v3 (2026-12-09, Haroon: footer nhi sai lg rha).
-        # Problem with v2: three spread zones looked like a website
-        # footer, centre zone jumped around on narrow screens.
-        # Fix: two zones only, left and right, one line on desktop.
-        # Left: product + year + developer in one sentence.
-        # Right: terms + version. Hairline divider, no card, no pink.
+        # Footer v4 (2026-12-09, Haroon: footer still not right).
+        # v3 thin line was too plain and looked unfinished, it did
+        # not match the header card. Fix: footer is a proper bar,
+        # SAME style as the header (white card, 1px border, 12px
+        # radius, 16px 20px padding), so header and footer match.
+        # Left: small logo + Shorts Maker + copyright.
+        # Middle: Developed by Haroon Haider, bold.
+        # Right: Free, local, no paid API, v1.0 M1.
         gr.HTML(
-            "<footer style='margin-top:32px;padding:16px 4px 8px;"
-            "border-top:1px solid #E2E8F0;"
+            "<footer style='margin-top:32px;background:#ffffff;"
+            "border:1px solid #E2E8F0;border-radius:12px;padding:16px 20px;"
             "display:flex;align-items:center;justify-content:space-between;"
-            "gap:8px 24px;flex-wrap:wrap;font-size:13px;color:#64748B;"
+            "gap:12px 24px;flex-wrap:wrap;font-size:13px;color:#64748B;"
             "line-height:1.5;'>"
+            "<span style='display:flex;align-items:center;gap:8px;'>"
+            "<svg width='24' height='24' viewBox='0 0 36 36' role='img' "
+            "aria-label='Shorts Maker logo'><rect x='2' y='2' width='32' "
+            "height='32' rx='8' fill='#EC4899'/><path d='M14 12 L26 18 "
+            "L14 24 Z' fill='#000000'/></svg>"
             "<span><span style='color:#0F172A;font-weight:700;'>"
-            "Shorts Maker</span> &copy; 2026, developed by "
+            "Shorts Maker</span> &copy; 2026</span></span>"
             "<span style='color:#0F172A;font-weight:600;'>"
-            "Haroon Haider</span></span>"
+            "Developed by Haroon Haider</span>"
             "<span>Free, local, no paid API &middot; v1.0 M1</span>"
             "</footer>")
     return demo
