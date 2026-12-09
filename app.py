@@ -570,17 +570,19 @@ def handle_upload_meme(meme_file):
 
 def gr_update_meme_dropdown(memes=None):
     """Dropdown update for the meme list. Imported here to avoid
-    a Gradio import at module load (Gradio is optional)."""
+    a Gradio import at module load (Gradio is optional).
+    Team C fix: the gr.update() call itself is also guarded, so a
+    missing or renamed gr.update never crashes the meme handler."""
     try:
         import gradio as gr
+        if memes is None:
+            memes = list_memes()
+        if memes:
+            return gr.update(choices=memes, value=memes[-1])
+        return gr.update(choices=["(no memes in meme-storage)"],
+                         value="(no memes in meme-storage)")
     except Exception:
         return None
-    if memes is None:
-        memes = list_memes()
-    if memes:
-        return gr.update(choices=memes, value=memes[-1])
-    return gr.update(choices=["(no memes in meme-storage)"],
-                     value="(no memes in meme-storage)")
 
 
 def download_youtube(url):
