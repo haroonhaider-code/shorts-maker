@@ -127,7 +127,6 @@
     var next = allowed.indexOf(keep) !== -1 ? keep : (allowed.indexOf("30") !== -1 ? "30" : allowed[0]);
     fillDurationSelect(el("clipDuration"), durations, next);
     updateCustomDurationState();
-    updateEstimate();
   }
 
   function updateCustomDurationState() {
@@ -136,52 +135,29 @@
     if (!isCustom) el("customDuration").value = "";
   }
 
-  /* ---------- Estimate ---------- */
+  /* ---------- Completion ---------- */
 
-  function formatClock(totalSeconds) {
-    totalSeconds = Math.max(0, Math.round(totalSeconds));
-    var m = Math.floor(totalSeconds / 60);
-    var s = totalSeconds % 60;
-    return m + ":" + (s < 10 ? "0" : "") + s;
+  // Completion line (Haroon 2026-12-09): the old estimate line
+  // (processing count under the pasted link) is gone. This line
+  // only reports what really happened: nothing before the run,
+  // real time + clip count after Find Hooks finishes.
+  // Mirrors app.py _completion_line, parsing the same status text
+  // the backend returns ("Found N clips ... Completed in N seconds.").
+  function completionLineFromStatus(status) {
+    var text = String(status || "");
+    var clips = text.match(/Found (\d+) clips/);
+    var secs = text.match(/Completed in (\d+) seconds/);
+    if (text.indexOf("Found") === 0 && clips && secs) {
+      return "Completed in " + secs[1] + " seconds - " + clips[1] + " clips found.";
+    }
+    if (text.indexOf("Found") === 0) return "Completed.";
+    if (text.indexOf("No clips found") !== -1) return "Completed - no clips found.";
+    if (text.indexOf("Error:") === 0) return "Not completed - see status.";
+    return "Not completed yet.";
   }
 
-  function selectedClipLength() {
-    if (el("clipDuration").value === "Custom") {
-      var custom = parseFloat(el("customDuration").value);
-      if (isFinite(custom) && custom > 0) return custom;
-      return 30;
-    }
-    var d = parseFloat(el("clipDuration").value);
-    return isFinite(d) && d > 0 ? d : 30;
-  }
-
-  function modelFactor() {
-    var model = el("transcribeModel").value;
-    if (model === "tiny" || model.indexOf("tiny") !== -1) return 0.4;
-    if (model === "base" || model.indexOf("base") !== -1) return 0.8;
-    return 1.2; // small
-  }
-
-  function updateEstimate() {
-    var line = el("estimateLine");
-    if (videoDuration === null || !isFinite(videoDuration) || videoDuration <= 0) {
-      line.textContent = "Upload a video first, then the estimated time will show here.";
-      return;
-    }
-    var transcription;
-    if (el("skipTranscription").checked) {
-      transcription = 2;
-    } else {
-      transcription = Math.round(modelFactor() * videoDuration) + 10;
-    }
-    var exportPerClip = Math.round(selectedClipLength()) + 5;
-    var total = transcription + exportPerClip;
-    line.textContent =
-      "Estimated: transcription about " + transcription +
-      " seconds, export about " + exportPerClip +
-      " seconds per clip, total about " + total +
-      " seconds (" + formatClock(total) + "). " +
-      "First run is slower, second run on the same video uses the cache and is fast.";
+  function setCompletion(text) {
+    el("completionLine").textContent = text;
   }
 
   /* ---------- Video file input ---------- */
@@ -198,15 +174,12 @@
     probe.onloadedmetadata = function () {
       videoDuration = probe.duration;
       URL.revokeObjectURL(url);
-      updateEstimate();
     };
     probe.onerror = function () {
       videoDuration = null;
       URL.revokeObjectURL(url);
-      updateEstimate();
     };
     probe.src = url;
-    updateEstimate();
   }
 
   /* ---------- Clips table ---------- */
@@ -318,6 +291,7 @@
   function handleFindHooksResult(result) {
     token = result.token || token;
     if (result.status) setStatus(el("statusBox"), result.status, "success");
+    setCompletion(completionLineFromStatus(result.status));
     renderClips(result.clips || []);
     el("transcript").value = result.transcript || "";
     if (!result.clips || result.clips.length === 0) {
@@ -336,6 +310,7 @@
     }
     closeEventSource();
     setStatus(el("statusBox"), "Finding hooks. This can take a while on the first run.");
+    setCompletion("Finding hooks...");
     el("findHooksBtn").disabled = true;
     showProgress(0.02, "Starting...");
 
@@ -345,7 +320,7 @@
     form.append("language", el("language").value);
     form.append("captions_on", el("captionsOn").checked ? "true" : "false");
     // Backend expects the full label ("15 seconds", "30 seconds", ...),
-    // the select itself keeps bare numbers for the estimate maths.
+    // the select itself keeps bare numbers.
     var durValue = el("clipDuration").value;
     form.append("clip_duration", durValue === "Custom" ? "Custom" : durValue + " seconds");
     form.append("custom_duration", el("customDuration").value.trim());
@@ -375,6 +350,7 @@
       .catch(function (err) {
         el("findHooksBtn").disabled = false;
         hideProgress();
+        setCompletion("Not completed - see status.");
         setStatus(el("statusBox"), err.message || "Find Hooks failed. Try again.", "error");
       });
   }
@@ -389,6 +365,7 @@
         el("findHooksBtn").disabled = false;
         hideProgress();
         if (data.error) {
+          setCompletion("Not completed - see status.");
           setStatus(el("statusBox"), data.error, "error");
           return;
         }
@@ -408,6 +385,7 @@
       closeEventSource();
       el("findHooksBtn").disabled = false;
       hideProgress();
+      setCompletion("Not completed - see status.");
       setStatus(el("statusBox"), "Connection to the job was lost. Try Find Hooks again.", "error");
     };
   }
@@ -707,7 +685,7 @@
       .then(function (cfg) { applyConfig(cfg); })
       .catch(function () {
         // Backend not reachable yet: fall back to built-in defaults so the
-        // page stays usable and the estimate still works.
+        // page stays usable.
         applyConfig(FALLBACK_CONFIG);
       });
   }
@@ -722,11 +700,7 @@
     el("platform").addEventListener("change", updatePlatformUI);
     el("clipDuration").addEventListener("change", function () {
       updateCustomDurationState();
-      updateEstimate();
     });
-    el("customDuration").addEventListener("input", updateEstimate);
-    el("transcribeModel").addEventListener("change", updateEstimate);
-    el("skipTranscription").addEventListener("change", updateEstimate);
 
     el("captionsOn").addEventListener("change", function () {
       el("captionStyle").disabled = !el("captionsOn").checked;
