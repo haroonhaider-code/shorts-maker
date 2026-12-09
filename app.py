@@ -1331,10 +1331,18 @@ def build_demo():
         "textarea:focus-visible{outline:2px solid #DB2777 !important;"
         "outline-offset:2px !important;}"
         # Labels must be plain dark text, never a pink highlighted
-        # chip. Gradio 6 paints labels with the accent colour, so
-        # force them transparent here (all the label selectors it uses).
+        # chip. Gradio 6 paints labels with the accent colour via the
+        # --block-label-background-fill theme variable (pink soft from
+        # primary_hue). Element selectors alone did NOT kill it (the
+        # chip was still there in Haroon's screenshot 2026-12-09),
+        # so override the VARIABLE itself, plus the elements.
+        ":root,.gradio-container{--block-label-background-fill:transparent "
+        "!important;--block-label-text-color:#0F172A !important;"
+        "--block-label-border-color:transparent !important;"
+        "--block-label-shadow:none !important;}"
         "label,.label-wrap,span.label,.block-label{background:transparent "
-        "!important;color:#0F172A !important;box-shadow:none !important;}"
+        "!important;color:#0F172A !important;box-shadow:none !important;"
+        "border-color:transparent !important;}"
         ".sm-header{position:sticky;top:0;z-index:10;}"
         # Nav steps are spans, not links: they show the workflow,
         # they do not navigate anywhere.
