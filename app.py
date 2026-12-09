@@ -1370,6 +1370,14 @@ def build_demo():
         ".sm-step-card::before{content:'';position:absolute;top:0;left:0;"
         "right:0;height:3px;background:linear-gradient(90deg,#EC4899,"
         "#0B2A5B);}"
+        # Step sections (Haroon 2026-12-09, screenshot): the Step 1-4
+        # sections below use the SAME card look as the hero step
+        # cards (gradient strip, soft shadow, rounded corners).
+        # A big section must NOT lift on hover, only the small hero
+        # cards do that.
+        ".sm-step-section{padding:20px;}"
+        ".sm-step-section:hover{transform:none;"
+        "box-shadow:0 1px 3px rgba(15,23,42,0.08);}"
     )
     with gr.Blocks(title="Shorts Maker - Free", theme=theme,
                    css=ui_css) as demo:
@@ -1474,7 +1482,7 @@ def build_demo():
                           "transcript": ""})
 
         with gr.Row():
-            with gr.Column():
+            with gr.Column(elem_classes="sm-step-card sm-step-section"):
                 gr.Markdown("## Step 1: Upload and find hooks")
                 gr.Markdown("Do this first: select the platform, upload "
                             "your video, then click **Find Hooks**. "
@@ -1567,7 +1575,7 @@ def build_demo():
                 find_btn = gr.Button("Find Hooks", variant="primary")
                 status = gr.Textbox(label="Status", lines=3, interactive=False)
 
-            with gr.Column():
+            with gr.Column(elem_classes="sm-step-card sm-step-section"):
                 gr.Markdown("## Step 2: Clips - check and preview")
                 gr.Markdown(
                     "This table shows the best moments from your video. "
@@ -1633,7 +1641,7 @@ def build_demo():
                                        interactive=False)
 
         with gr.Row():
-            with gr.Column():
+            with gr.Column(elem_classes="sm-step-card sm-step-section"):
                 gr.Markdown("## Step 3: Optional extras")
                 gr.Markdown("Skip this step if you do not need a photo or a "
                             "meme. Everything here is optional.")
@@ -1661,7 +1669,7 @@ def build_demo():
                     gr.Markdown("No memes found in meme-storage yet. "
                                 "Upload a meme video above, or copy meme "
                                 "videos into the meme-storage folder.")
-            with gr.Column():
+            with gr.Column(elem_classes="sm-step-card sm-step-section"):
                 gr.Markdown("## Step 4: Export")
                 gr.Markdown("Last step: tick the clips in Step 2, preview "
                             "them first, then click **Export**. You get a "
