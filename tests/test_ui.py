@@ -166,6 +166,22 @@ def test_clip_duration_options():
     assert "Facebook safe zone" in src
     assert "Save cover thumbnail" in src
     assert "export_thumbnail" in src
+    # Video sizes: 9:16 is the aspect ratio for Reels, not frame rate.
+    # Page Reels use 9:16, Page feed uses 16:9 or 1:1, 720p is small.
+    assert app.VIDEO_SIZES["9:16 Reel - 1080x1920"] == (1080, 1920)
+    assert app.VIDEO_SIZES["16:9 Feed - 1920x1080"] == (1920, 1080)
+    assert app.VIDEO_SIZES["1:1 Square - 1080x1080"] == (1080, 1080)
+    assert app.VIDEO_SIZES["9:16 Small - 720x1280"] == (720, 1280)
+    assert "Video size (aspect ratio)" in src
+    # Caption styles: 9 styles, each maps to a core preset.
+    assert len(app.CAPTION_STYLES) == 9
+    assert "pink highlight" in app.CAPTION_STYLES
+    assert "orange highlight" in app.CAPTION_STYLES
+    assert "blue highlight" in app.CAPTION_STYLES
+    assert app.CAPTION_STYLE_MAP["pink highlight"] == "pink_highlight"
+    from core.captions import STYLE_PRESETS
+    for label, preset in app.CAPTION_STYLE_MAP.items():
+        assert preset in STYLE_PRESETS, label
     # Platform first: select platform before upload, video is edited
     # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
     assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
