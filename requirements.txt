@@ -15,7 +15,10 @@ faster-whisper>=1.0
 av==15.1.0
 
 # Audio analysis for hook scoring
-librosa>=0.10
+# Fix 2026-12-09: librosa>=0.10 resolved to librosa 1.0.1 on Windows and
+# pip failed with ResolutionImpossible (scikit-learn conflict).
+# Pin to 0.11.0, which works with numpy 2.x and scikit-learn>=1.1.
+librosa==0.11.0
 numpy>=1.26
 
 # Optional API layer (used later, not required for the Gradio UI)
