@@ -74,6 +74,7 @@ LANGUAGES = ["auto", "Urdu", "Hindi", "English"]
 CAPTION_STYLES = ["yellow highlight", "white", "green"]
 PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok",
              "Facebook Reels"]
+CLIP_DURATIONS = ["15 seconds", "30 seconds", "60 seconds", "Custom"]
 PHOTO_SIDES = ["Left", "Right"]
 
 KEYWORDS_EN = ["secret", "mistake", "never", "stop", "free", "best", "worst",
@@ -517,10 +518,28 @@ def _fmt_time(seconds):
     return "%d:%02d" % (seconds // 60, seconds % 60)
 
 
-def handle_find_hooks(video_file, youtube_url, language, captions_on):
-    """Step 1: get the video, probe it, transcribe once and cache, score."""
+def handle_find_hooks(video_file, youtube_url, language, captions_on,
+                      clip_duration="30 seconds", custom_duration=None):
+    """Step 1: get the video, probe it, transcribe once and cache, score.
+    Clip duration: 15, 30 or 60 seconds, or Custom (5-60 seconds)."""
     state = {"video": None, "words": [], "candidates": [], "transcript": ""}
     try:
+        if clip_duration == "15 seconds":
+            clip_len = 15.0
+        elif clip_duration == "60 seconds":
+            clip_len = 60.0
+        elif clip_duration == "Custom":
+            if custom_duration is None or str(custom_duration).strip() == "":
+                return (state, "Error: Custom duration chosen, "
+                        "please enter seconds (5 to 60).",
+                        [], "", None, "Enter custom duration first.")
+            clip_len = float(custom_duration)
+            if clip_len < 5 or clip_len > 60:
+                return (state, "Error: Custom duration must be "
+                        "5 to 60 seconds.", [], "", None,
+                        "Custom duration must be 5 to 60 seconds.")
+        else:
+            clip_len = 30.0
         if video_file is not None:
             video_path = video_file
         elif youtube_url and youtube_url.strip():
@@ -540,7 +559,8 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on):
         extract_wav(video_path, wav_path)
         rms = rms_per_second(wav_path)
         words, note = transcribe_cached(video_path, language)
-        candidates = score_clips(info["duration"], rms, words)
+        candidates = score_clips(info["duration"], rms, words,
+                                 clip_len=clip_len)
         if not candidates:
             return (state, "No clips found. The video may be too short.",
                     [], "", None, "No clips found.")
@@ -553,9 +573,11 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on):
                                                       _fmt_time(c["end"]),
                                                       c["score"])
                   for i, c in enumerate(candidates)]
-        status = ("Found %d clips from a %s video (%dx%d). %s "
-                  "Captions are %s, so captions will %sbe burned in."
-                  % (len(candidates), _fmt_time(info["duration"]),
+        status = ("Found %d clips of %s seconds from a %s video "
+                  "(%dx%d). %s Captions are %s, so captions will %sbe "
+                  "burned in."
+                  % (len(candidates), int(clip_len),
+                     _fmt_time(info["duration"]),
                      info["width"], info["height"], note,
                      "ON" if captions_on else "OFF (default)",
                      "" if captions_on else "NOT "))
@@ -771,6 +793,13 @@ def build_demo():
                     choices=CAPTION_STYLES, value="yellow highlight",
                     interactive=False,
                     label="Caption style (only used when captions are ON)")
+                clip_duration = gr.Dropdown(
+                    choices=CLIP_DURATIONS, value="30 seconds",
+                    label="Clip duration")
+                custom_duration = gr.Number(
+                    label="Custom duration in seconds (5 to 60)",
+                    value=None, interactive=False,
+                    info="Only used when Clip duration is Custom.")
                 find_btn = gr.Button("Find Hooks", variant="primary")
                 status = gr.Textbox(label="Status", lines=3, interactive=False)
                 preview = gr.Video(label="Source video preview")
@@ -852,9 +881,15 @@ def build_demo():
             fn=lambda on: gr.update(interactive=bool(on)),
             inputs=[captions_on], outputs=[caption_style])
 
+        # Custom duration box only when Custom is chosen.
+        clip_duration.change(
+            fn=lambda d: gr.update(interactive=(d == "Custom")),
+            inputs=[clip_duration], outputs=[custom_duration])
+
         find_btn.click(
             fn=handle_find_hooks,
-            inputs=[video_input, youtube_input, language, captions_on],
+            inputs=[video_input, youtube_input, language, captions_on,
+                    clip_duration, custom_duration],
             outputs=[state, status, clip_table, transcript_box, preview,
                      preview_note],
             show_progress="full").then(
