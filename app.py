@@ -672,50 +672,41 @@ def build_demo():
             "Gradio is not installed. Run: pip install -r requirements.txt"
             " (%s)" % exc)
     memes = list_memes()
-    # Colour scheme v2 (2026-12-09, Haroon: old scheme sai nhi hai).
-    # UI UX Pro Max colour search, product type "Short Video Editor":
-    # pink on dark + timeline blue. Verified contrast 4.5:1+:
-    # white on #0F172A 17.85, muted #94A3B8 6.96, light pink #F9A8D4 9.84,
-    # black on pink #EC4899 5.95, white on blue #2563EB 5.17.
-    # White on pink is 3.53, FAIL, so pink buttons use BLACK text.
-    # Frontend Design: grounded in subject, a video studio is dark so
-    # the video preview pops. Boldness in ONE place: the pink CTA.
-    # Old GharZay navy #0B2A5B + orange #FF7A00 dropped for Shorts Maker
-    # (that brand stays for GharZay only). No gradients, Flat Design.
+    # Colour scheme v3 (2026-12-09, Haroon: frontend looked mixed).
+    # Root cause: custom dark CSS forced dark colours on Gradio's
+    # light native components (dropdowns, file upload, video player,
+    # dataframe stayed light), so the page was half dark, half light.
+    # Fix (UI UX Pro Max + Frontend Design): STOP fighting the
+    # framework. Use Gradio's own Soft theme, one consistent system,
+    # light, with pink as primary. Minimal custom CSS only.
+    # Tokens: bg white, card #FFFFFF, border #E2E8F0, text #0F172A
+    # (17.85:1), muted #64748B (4.76:1), pink #DB2777 text (4.6:1),
+    # pink button #EC4899 with BLACK text (5.95:1).
+    # Old dark scheme dropped. GharZay navy/orange still NOT used here.
+    try:
+        theme = gr.themes.Soft(
+            primary_hue="pink", secondary_hue="blue",
+            neutral_hue="slate",
+            font=[gr.themes.GoogleFont("Plus Jakarta Sans"),
+                  "system-ui", "sans-serif"])
+    except Exception:
+        theme = None
     ui_css = (
         ".gradio-container{font-family:'Plus Jakarta Sans',system-ui,"
         "sans-serif;font-size:16px;line-height:1.5;max-width:1200px;"
-        "margin:0 auto;padding:16px;background:#0F172A !important;"
-        "color:#FFFFFF !important;}"
-        "body{background:#0F172A !important;}"
-        ".gr-box,.gr-panel,.form{background:#192134 !important;"
-        "border:1px solid rgba(255,255,255,0.12) !important;"
-        "color:#FFFFFF !important;}"
-        "input,textarea,select{background:#192134 !important;"
-        "color:#FFFFFF !important;"
-        "border:1px solid rgba(255,255,255,0.12) !important;}"
-        "label,span{color:#E2E8F0 !important;}"
-        "h1,h2,h3{color:#FFFFFF !important;}"
-        "p{color:#E2E8F0 !important;}"
+        "margin:0 auto;padding:16px;}"
         "@media (max-width:768px){.gradio-container{padding:12px;}"
         "h2{font-size:20px !important;}}"
         "@media (min-width:1024px){.gradio-container{padding:24px;}}"
         "@media (prefers-reduced-motion:reduce){"
         "*{transition:none !important;animation:none !important;}}"
-        "button{min-height:44px !important;cursor:pointer;"
-        "border-radius:10px !important;"
-        "transition:background 150ms ease,opacity 150ms ease !important;}"
+        "button{min-height:44px !important;cursor:pointer;}"
         "button:focus-visible,input:focus-visible,select:focus-visible,"
-        "textarea:focus-visible{outline:2px solid #EC4899 !important;"
+        "textarea:focus-visible{outline:2px solid #DB2777 !important;"
         "outline-offset:2px !important;}"
-        ".primary{background:#EC4899 !important;color:#000000 !important;"
-        "border:2px solid #EC4899 !important;font-weight:700 !important;}"
-        ".primary:hover{background:#F9A8D4 !important;"
-        "border-color:#F9A8D4 !important;color:#000000 !important;}"
-        ".secondary{background:#192134 !important;color:#FFFFFF !important;"
-        "border:1px solid rgba(255,255,255,0.12) !important;}"
     )
-    with gr.Blocks(title="Shorts Maker - Free", css=ui_css) as demo:
+    with gr.Blocks(title="Shorts Maker - Free", theme=theme,
+                   css=ui_css) as demo:
         # Professional app header (2026-12-09 fix, Haroon: old header
         # did not look professional). UI UX Pro Max + Frontend Design:
         # app shell, not a hero block. Left: SVG logo mark + name +
@@ -723,33 +714,33 @@ def build_demo():
         # Subtitle moved out of the header, into a quiet intro line
         # below, so the header is slim, 56-64px, left-aligned.
         gr.HTML(
-            "<header style='background:#192134;border:1px solid "
-            "rgba(255,255,255,0.12);border-radius:12px;padding:12px 20px;"
-            "display:flex;align-items:center;justify-content:space-between;"
-            "gap:16px;flex-wrap:wrap;'>"
+            "<header style='background:#ffffff;border:1px solid #E2E8F0;"
+            "border-radius:12px;padding:12px 20px;display:flex;"
+            "align-items:center;justify-content:space-between;gap:16px;"
+            "flex-wrap:wrap;'>"
             "<div style='display:flex;align-items:center;gap:12px;'>"
             "<svg width='36' height='36' viewBox='0 0 36 36' role='img' "
             "aria-label='Shorts Maker logo'><rect x='2' y='2' width='32' "
             "height='32' rx='8' fill='#EC4899'/><path d='M14 12 L26 18 "
             "L14 24 Z' fill='#000000'/></svg>"
-            "<div><div style='font-size:20px;font-weight:800;color:#ffffff;"
+            "<div><div style='font-size:20px;font-weight:800;color:#0F172A;"
             "line-height:1.2;'>Shorts Maker</div>"
-            "<div style='font-size:13px;color:#94A3B8;line-height:1.2;'>"
+            "<div style='font-size:13px;color:#64748B;line-height:1.2;'>"
             "Free, local, no paid API</div></div>"
             "<span style='background:#EC4899;color:#000000;font-size:12px;"
             "font-weight:800;padding:4px 8px;border-radius:6px;'>FREE</span>"
             "</div>"
             "<nav aria-label='Steps' style='display:flex;align-items:center;"
-            "gap:8px;font-size:13px;color:#94A3B8;font-weight:600;'>"
-            "<span style='color:#ffffff;'>1 Upload</span>"
-            "<span aria-hidden='true' style='color:#475569;'>/</span>"
+            "gap:8px;font-size:13px;color:#64748B;font-weight:600;'>"
+            "<span style='color:#0F172A;'>1 Upload</span>"
+            "<span aria-hidden='true' style='color:#CBD5E1;'>/</span>"
             "<span>2 Clips</span>"
-            "<span aria-hidden='true' style='color:#475569;'>/</span>"
+            "<span aria-hidden='true' style='color:#CBD5E1;'>/</span>"
             "<span>3 Extras</span>"
-            "<span aria-hidden='true' style='color:#475569;'>/</span>"
-            "<span style='color:#F9A8D4;'>4 Export</span>"
+            "<span aria-hidden='true' style='color:#CBD5E1;'>/</span>"
+            "<span style='color:#BE185D;'>4 Export</span>"
             "</nav></header>"
-            "<p style='font-size:14px;color:#94A3B8;margin:12px 4px 0;'>"
+            "<p style='font-size:14px;color:#64748B;margin:12px 4px 0;'>"
             "Long video in, 9:16 Shorts out. CapCut helper, "
             "original voice only.</p>")
         state = gr.State({"video": None, "words": [], "candidates": [],
@@ -890,10 +881,10 @@ def build_demo():
         # one pink rule is gone, a hairline divider is enough.
         gr.HTML(
             "<footer style='margin-top:24px;padding:12px 4px;"
-            "border-top:1px solid rgba(255,255,255,0.12);"
+            "border-top:1px solid #E2E8F0;"
             "display:flex;align-items:center;justify-content:space-between;"
-            "gap:12px;flex-wrap:wrap;font-size:13px;color:#94A3B8;'>"
-            "<span style='color:#ffffff;font-weight:600;'>"
+            "gap:12px;flex-wrap:wrap;font-size:13px;color:#64748B;'>"
+            "<span style='color:#0F172A;font-weight:600;'>"
             "Developed by Haroon Haider</span>"
             "<span>Shorts Maker &copy; 2026</span>"
             "<span>Free, local, no paid API &middot; v1.0 M1</span>"
