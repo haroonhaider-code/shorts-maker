@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+storage/cache/
+storage/outputs/
+*.mp4
+*.wav
+*.srt
+.DS_Store
