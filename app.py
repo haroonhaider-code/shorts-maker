@@ -1359,9 +1359,9 @@ def build_demo():
             "align-items:center;gap:4px;font-size:15px;color:#64748B;"
             "font-weight:600;'>"
             "<span style='color:#BE185D;'>1 Upload</span>"
-            "<span style='color:#64748B;'>2 Clips</span>"
-            "<span style='color:#64748B;'>3 Extras</span>"
-            "<span style='color:#64748B;'>4 Export</span>"
+            "<span style='color:#64748B;'>&rarr; 2 Find hooks</span>"
+            "<span style='color:#64748B;'>&rarr; 3 Preview</span>"
+            "<span style='color:#64748B;'>&rarr; 4 Export</span>"
             "</nav></header>"
             "<section style='background:#ffffff;border:1px solid #E2E8F0;"
             "border-radius:12px;padding:20px;margin-top:16px;'>"
@@ -1392,16 +1392,43 @@ def build_demo():
             "<div style='width:50px;height:2px;background:#EC4899;"
             "margin-bottom:8px;'></div>"
             "<div style='font-weight:700;color:#0F172A;'>"
+            "Preview</div>"
+            "<div style='font-size:13px;color:#64748B;'>"
+            "Watch only that clip. Check if it is correct, "
+            "adjust the start or end if it is not.</div></div>"
+            "<div style='flex:1;min-width:180px;'>"
+            "<div style='width:50px;height:2px;background:#EC4899;"
+            "margin-bottom:8px;'></div>"
+            "<div style='font-weight:700;color:#0F172A;'>"
             "Export 9:16</div>"
             "<div style='font-size:13px;color:#64748B;'>"
             "MP4 + SRT for CapCut, titles and hashtags included.</div>"
             "</div></div></section>")
+        # How to use guide (Haroon 2026-12-09): the flow was not
+        # clear and the preview was confusing, so the steps are
+        # written out in plain words at the top of the page.
+        gr.Markdown(
+            "### How to use (4 steps)\n"
+            "1. **Upload:** Select the platform first, upload your video, "
+            "click **Find Hooks**. Wait for the progress bar to finish.\n"
+            "2. **Clips:** The table in Step 2 shows the best moments. "
+            "**Score** is out of 100, higher means a stronger hook. "
+            "**Reason** says why that moment was picked.\n"
+            "3. **Preview:** Tick one clip, click **Preview Selected Clip**, "
+            "watch it in the player below the button. If it is wrong, "
+            "change Adjust start / end and preview again.\n"
+            "4. **Export:** When the clip looks right, go to Step 4 and "
+            "click **Export**. You get a 9:16 MP4 + SRT for CapCut.")
         state = gr.State({"video": None, "words": [], "candidates": [],
                           "transcript": ""})
 
         with gr.Row():
             with gr.Column():
                 gr.Markdown("## Step 1: Upload and find hooks")
+                gr.Markdown("Do this first: select the platform, upload "
+                            "your video, then click **Find Hooks**. "
+                            "The progress bar shows each stage. "
+                            "When it finishes, go to Step 2.")
                 # Platform FIRST (Haroon 2026-12-09): select the platform
                 # before uploading, the video is edited for that platform.
                 platform = gr.Dropdown(
@@ -1479,22 +1506,35 @@ def build_demo():
                 status = gr.Textbox(label="Status", lines=3, interactive=False)
 
             with gr.Column():
-                gr.Markdown("## Step 2: Clips")
+                gr.Markdown("## Step 2: Clips - check and preview")
+                gr.Markdown(
+                    "This table shows the best moments from your video. "
+                    "**Clip** is the clip number. **Start** and **End** are "
+                    "where the clip begins and ends in the video. "
+                    "**Score / 100** is how strong the hook is, higher is "
+                    "better. **Reason** says why this moment was picked. "
+                    "Pick the highest score first.")
                 clip_table = gr.Dataframe(
                     headers=["Clip", "Start", "End", "Score / 100", "Reason"],
-                    label="Hook clips found", interactive=False, wrap=True)
+                    label="Hook clips found - higher Score means a stronger hook",
+                    interactive=False, wrap=True)
                 clip_select = gr.CheckboxGroup(
-                    label="Select clips to export (one or more)",
-                    info="Tick the clips you want. No tick, no export.",
+                    label="Select clips to preview or export (one or more)",
+                    info="Tick one clip to preview it. Tick the clips you "
+                         "want to export. No tick, no export.",
                     choices=[])
                 with gr.Row():
                     # Textbox, not Number: Gradio 6 renders Number with
                     # value=None as 0, which looked wrong and confusing.
                     # Empty means "keep the detected start / end".
                     start_adj = gr.Textbox(label="Adjust start (seconds)",
-                                           placeholder="e.g. 70, empty = keep")
+                                           placeholder="e.g. 70, empty = keep",
+                                           info="Only change this if the "
+                                                "preview looks wrong.")
                     end_adj = gr.Textbox(label="Adjust end (seconds)",
-                                         placeholder="e.g. 100, empty = keep")
+                                         placeholder="e.g. 100, empty = keep",
+                                         info="Only change this if the "
+                                              "preview looks wrong.")
                 preview_btn = gr.Button("Preview Selected Clip")
                 preview_note = gr.Textbox(label="Preview", lines=2,
                                           interactive=False)
@@ -1506,6 +1546,19 @@ def build_demo():
                 preview = gr.Video(
                     label="Clip preview - check if this clip is correct "
                           "before export")
+                # Preview guide (Haroon 2026-12-09): the preview was
+                # confusing, so how it works is written under it.
+                gr.Markdown(
+                    "### How preview works\n"
+                    "1. Tick **one** clip above.\n"
+                    "2. Click **Preview Selected Clip**.\n"
+                    "3. The player above shows **only that clip**, not the "
+                    "whole video. Example: Clip 2 plays only 1:10 to 1:40.\n"
+                    "4. Watch it. If the clip starts too early or ends too "
+                    "late, change **Adjust start** or **Adjust end** and "
+                    "click Preview again.\n"
+                    "5. When the clip looks right, go to Step 4 and click "
+                    "**Export**. Do not export before previewing.")
                 transcript_box = gr.Textbox(
                     label="Transcript (edit before export - Urdu and Roman "
                           "Urdu often need correction)",
@@ -1517,6 +1570,8 @@ def build_demo():
         with gr.Row():
             with gr.Column():
                 gr.Markdown("## Step 3: Optional extras")
+                gr.Markdown("Skip this step if you do not need a photo or a "
+                            "meme. Everything here is optional.")
                 photo_input = gr.File(
                     label="Optional photo (placed on one side of the frame)",
                     file_types=[".jpg", ".jpeg", ".png"])
@@ -1543,6 +1598,10 @@ def build_demo():
                                 "videos into the meme-storage folder.")
             with gr.Column():
                 gr.Markdown("## Step 4: Export")
+                gr.Markdown("Last step: tick the clips in Step 2, preview "
+                            "them first, then click **Export**. You get a "
+                            "9:16 MP4 + SRT for CapCut, plus titles and "
+                            "hashtags for Facebook and TikTok.")
                 # Platform was selected in Step 1, it is used here.
                 video_size = gr.Dropdown(
                     choices=list(VIDEO_SIZES.keys()),
