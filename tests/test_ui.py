@@ -87,3 +87,23 @@ def test_handle_find_hooks_empty_input():
     assert state["video"] is None
     assert "upload a video" in status.lower()
     assert rows == []
+
+
+def test_clip_duration_options():
+    # 15, 30, 60 and Custom. score_clips must respect clip_len.
+    assert "15 seconds" in app.CLIP_DURATIONS
+    assert "30 seconds" in app.CLIP_DURATIONS
+    assert "60 seconds" in app.CLIP_DURATIONS
+    assert "Custom" in app.CLIP_DURATIONS
+    assert "Facebook Reels" in app.PLATFORMS
+    rms = [50.0] * 120
+    clips15 = app.score_clips(120, rms, [], clip_len=15.0)
+    clips60 = app.score_clips(120, rms, [], clip_len=60.0)
+    assert clips15 and clips15[0]["end"] - clips15[0]["start"] == 15.0
+    assert clips60 and clips60[0]["end"] - clips60[0]["start"] == 60.0
+    # Custom out of range is a clear error, not a crash.
+    state, status, rows, t, p, n = app.handle_find_hooks(
+        None, "", "auto", False, "Custom", 100)
+    # No video yet, so the video error comes first; custom is checked
+    # before video, so this must be the custom error.
+    assert "5 to 60" in status
