@@ -49,6 +49,20 @@ def test_no_template_tells_in_ui():
     assert "Shorts Maker &copy; 2026. Free local tool." in src
 
 
+def test_header_footer_professional():
+    # Header: SVG logo (not emoji), left-aligned app bar, slim,
+    # step tracker with nav label, subtitle out of the header.
+    # Footer: thin hairline, three zones, not a card box.
+    src = Path(app.__file__).read_text(encoding="utf-8")
+    assert "<svg" in src
+    assert "aria-label='Shorts Maker logo'" in src
+    assert "justify-content:space-between" in src
+    assert "aria-label='Steps'" in src
+    assert "Developed by Haroon Haider" in src
+    assert "v1.0 M1" in src
+    assert "border-top:2px solid #EC4899" not in src
+
+
 def test_colour_scheme_v2():
     # Colour scheme v2: Short Video Editor palette, dark studio.
     # Old GharZay navy/orange must NOT be the Shorts Maker scheme.
