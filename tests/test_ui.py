@@ -156,3 +156,19 @@ def test_clip_duration_options():
     assert "Facebook safe zone" in src
     assert "Save cover thumbnail" in src
     assert "export_thumbnail" in src
+    # Platform first: select platform before upload, video is edited
+    # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
+    assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
+    assert app.PLATFORM_RULES["Facebook Reels"]["max_seconds"] == 90
+    assert "90 seconds" not in app.platform_durations("YouTube Shorts")
+    assert "90 seconds" in app.platform_durations("Facebook Reels")
+    assert "Platform (select first" in src
+    # 90 seconds on YouTube Shorts is a clear error, not a crash.
+    state, status, rows, t, p, n = app.handle_find_hooks(
+        None, "", "auto", False, "90 seconds", None, "YouTube Shorts")
+    assert "up to 60 seconds" in status
+    # Same 90 seconds on Facebook Reels passes the platform check
+    # (then fails on no video, which is the next check).
+    state, status, rows, t, p, n = app.handle_find_hooks(
+        None, "", "auto", False, "90 seconds", None, "Facebook Reels")
+    assert "upload a video" in status.lower()
