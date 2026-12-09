@@ -209,6 +209,19 @@ def test_clip_duration_options():
         state, ["Clip 2 - 0:30 to 1:00 - Score 40"])
     assert path is not None and "preview_clip.mp4" in path
     assert "Previewing only this clip" in note
+    # Auto-save: Find Hooks saves a project, Load restores it,
+    # Delete removes it (project JSON + saved video copy).
+    state, status, rows, t, p, n = app.handle_find_hooks(
+        str(video), "", "auto", False, "30 seconds", None,
+        "YouTube Shorts", "Fast - tiny (fastest, less accurate)", True)
+    assert "Project auto-saved" in status
+    assert "test_video" in app.list_saved_projects()
+    state2, status2, rows2, t2, p2, n2 = app.handle_load_project("test_video")
+    assert len(rows2) == len(rows)
+    assert "Loaded saved project" in status2
+    _, note = app.handle_delete_project("test_video")
+    assert "Deleted saved project" in note
+    assert "test_video" not in app.list_saved_projects()
     # Platform first: select platform before upload, video is edited
     # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
     assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
