@@ -76,6 +76,39 @@
       <p class="hint">Hooks are found from audio energy only, no text, no SRT.</p>
     </div>
 
+    <div class="field check-field">
+      <label class="check-label">
+        <input type="checkbox" id="batchCaptions">
+        <span>Burn captions into exports</span>
+      </label>
+      <p class="hint">Off by default. The SRT file is always saved for CapCut.</p>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="captionStyle">Caption style</label>
+        <select id="captionStyle" name="caption_style" disabled></select>
+        <p class="hint">Applies when captions are burned. "Word by word" sweeps the highlight across each word.</p>
+      </div>
+      <div class="field">
+        <label for="clipSpeed">Clip speed</label>
+        <select id="clipSpeed" name="clip_speed">
+          <option value="0.5">0.5x (slow)</option>
+          <option value="1" selected>1x (normal)</option>
+          <option value="1.5">1.5x (fast)</option>
+          <option value="2">2x (fastest)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field check-field">
+      <label class="check-label">
+        <input type="checkbox" id="fadeToggle" checked>
+        <span>Fade in and out (0.5 seconds)</span>
+      </label>
+      <p class="hint">Short fade at the start and end of each exported clip.</p>
+    </div>
+
     <button type="button" class="btn btn-primary" id="runBatchBtn">Run Batch</button>
 
     <div class="progress-wrap" id="progressWrap" hidden>
@@ -156,6 +189,18 @@
       <p class="hint" id="musicEmpty">No music saved yet. Upload a file above first.</p>
     </div>
 
+    <div class="field">
+      <label for="musicVolume">Music volume</label>
+      <input type="range" id="musicVolume" min="0.05" max="0.30" step="0.01" value="0.15">
+      <p class="hint"><span id="musicVolumeValue">0.15</span> — quiet under your voice. Range 0.05 to 0.30.</p>
+    </div>
+
+    <div class="field">
+      <label for="musicPreview">Preview</label>
+      <audio id="musicPreview" controls hidden></audio>
+      <p class="hint" id="musicPreviewHint">Choose a saved music file above to listen before export.</p>
+    </div>
+
     <div class="field check-field">
       <label class="check-label">
         <input type="checkbox" id="musicTick">
@@ -189,7 +234,7 @@
   <!-- Topic video (second page only) -->
   <section class="card" aria-labelledby="topic-title">
     <h2 id="topic-title">Topic video <span class="page-only">Second page only</span></h2>
-    <p class="guide">Type a topic and get a 9:16 video with a free voiceover and captions. The script is written for you, or paste your own below.</p>
+    <p class="guide">Type a topic and get a 9:16 video with a free voiceover and captions. The script is written for you, or paste your own below. Review the draft and approve it before it is exported.</p>
 
     <div class="field">
       <label for="topicInput">Topic</label>
@@ -229,9 +274,58 @@
     </div>
 
     <div class="field">
+      <label for="pixabayKey">Your free Pixabay key (optional)</label>
+      <input type="password" id="pixabayKey" autocomplete="off" placeholder="Optional - your own FREE Pixabay key">
+      <p class="hint">Second free stock source. Key is used only for this one video, never stored.</p>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="stockSource">Stock source</label>
+        <select id="stockSource" name="stock_source">
+          <option value="auto" selected>Auto (Pexels, then Pixabay)</option>
+          <option value="pexels">Pexels only</option>
+          <option value="pixabay">Pixabay only</option>
+        </select>
+        <p class="hint">Without any key, your own clips below are used.</p>
+      </div>
+      <div class="field">
+        <label for="topicLength">Video length</label>
+        <select id="topicLength" name="length">
+          <option value="short">Short - about 15 seconds</option>
+          <option value="medium">Medium - about 30 seconds</option>
+          <option value="long" selected>Long - about 60 seconds</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field">
       <label for="topicMaterial">Your own clips (material)</label>
       <input type="file" id="topicMaterial" accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm" multiple>
-      <p class="hint">Used as the video behind the voiceover. Skip this only if you gave a Pexels key above.</p>
+      <p class="hint">Used as the video behind the voiceover. Skip this only if you gave a Pexels or Pixabay key above.</p>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="topicCaptionStyle">Caption style</label>
+        <select id="topicCaptionStyle" name="caption_style"></select>
+      </div>
+      <div class="field">
+        <label for="topicClipSpeed">Clip speed</label>
+        <select id="topicClipSpeed" name="clip_speed">
+          <option value="0.5">0.5x (slow)</option>
+          <option value="1" selected>1x (normal)</option>
+          <option value="1.5">1.5x (fast)</option>
+          <option value="2">2x (fastest)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field check-field">
+      <label class="check-label">
+        <input type="checkbox" id="topicFadeToggle" checked>
+        <span>Fade in and out (0.5 seconds)</span>
+      </label>
     </div>
 
     <div class="field check-field">
@@ -253,12 +347,34 @@
     <div class="status-box" id="topicStatus" role="status" aria-live="polite"></div>
 
     <div id="topicResult" hidden>
+      <p class="results-label">Review draft</p>
+      <p class="hint">Nothing is exported until you approve. Check the video, script and captions below.</p>
       <video id="topicVideo" controls playsinline></video>
+      <p class="hint" id="topicDraftSettings"></p>
       <p class="download-links"><a id="topicSrtLink" href="#" download>Download captions (SRT)</a></p>
       <p class="results-label">Script used</p>
       <p class="hint" id="topicScriptNote"></p>
       <pre class="script-box" id="topicScriptBox"></pre>
+      <p class="results-label">Captions</p>
+      <pre class="script-box" id="topicCaptionsBox"></pre>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" id="approveTopicBtn">Approve &amp; Export</button>
+        <button type="button" class="btn btn-secondary" id="regenerateTopicBtn">Regenerate</button>
+      </div>
+      <p class="download-links" id="topicDownloadRow" hidden><a id="topicDownloadLink" href="#" download>Download exported video</a></p>
     </div>
+  </section>
+
+  <!-- Settings backup -->
+  <section class="card" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings backup</h2>
+    <p class="guide">Save your second-page settings to a file, or load them back later. API keys are never included in the backup.</p>
+    <div class="btn-row">
+      <button type="button" class="btn btn-secondary" id="exportSettingsBtn">Export settings</button>
+      <button type="button" class="btn btn-secondary" id="importSettingsBtn">Import settings</button>
+      <input type="file" id="importSettingsInput" accept=".json,application/json" hidden>
+    </div>
+    <div class="status-box" id="settingsStatus" role="status" aria-live="polite"></div>
   </section>
 
   <!-- Footer -->
