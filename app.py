@@ -289,7 +289,16 @@ def rms_per_second(wav_path):
     return windows
 
 
-def transcribe_cached(video_path, language):
+# Transcription models: tiny is ~4x faster than small on CPU but
+# less accurate, small is best for Urdu / Roman Urdu. Default small.
+TRANSCRIBE_MODELS = {
+    "Fast - tiny (fastest, less accurate)": "tiny",
+    "Balanced - base (fast)": "base",
+    "Accurate - small (best for Urdu, slowest)": "small",
+}
+
+
+def transcribe_cached(video_path, language, model_size="small"):
     """Transcribe once, cache per video. Returns (words, note).
     words: list of {"start": float, "end": float, "text": str}.
     Never crashes if Whisper is missing - returns ([], note) instead."""
@@ -314,7 +323,8 @@ def transcribe_cached(video_path, language):
             pass
     if core_transcribe is not None and hasattr(core_transcribe, "transcribe"):
         try:
-            words = core_transcribe.transcribe(str(video_path), language)
+            words = core_transcribe.transcribe(str(video_path), language,
+                                               model_size=model_size)
             words = [{"start": float(w["start"]), "end": float(w["end"]),
                       "text": str(w["text"])} for w in words]
             cache_file.write_text(json.dumps({"words": words}),
@@ -336,7 +346,7 @@ def transcribe_cached(video_path, language):
     try:
         lang = None if language == "auto" else {"Urdu": "ur", "Hindi": "hi",
                                                  "English": "en"}.get(language)
-        model = WhisperModel("small", device="cpu", compute_type="int8")
+        model = WhisperModel(model_size, device="cpu", compute_type="int8")
         segments, _ = model.transcribe(str(video_path), language=lang,
                                        word_timestamps=True)
         words = []
@@ -572,6 +582,7 @@ def export_clip(video_path, clip, out_path, captions_on, words,
                "-i", str(photo_path), "-filter_complex", vf,
                "-map", "[out]", "-map", "0:a?",
                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
+               "-preset", "veryfast", "-threads", "0",
                "-c:a", "aac", str(out_path)]
     else:
         vf = ("[0:v]%s,gblur=sigma=20[bg];"
@@ -582,6 +593,7 @@ def export_clip(video_path, clip, out_path, captions_on, words,
                "-filter_complex", vf,
                "-map", "[out]", "-map", "0:a?",
                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
+               "-preset", "veryfast", "-threads", "0",
                "-c:a", "aac", str(out_path)]
     if ass_path:
         # Burn the chosen caption style in. The ass filter needs the
@@ -708,12 +720,15 @@ def _fmt_time(seconds):
 
 def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       clip_duration="30 seconds", custom_duration=None,
-                      platform="YouTube Shorts"):
+                      platform="YouTube Shorts",
+                      transcribe_model="Accurate - small (best for Urdu, slowest)"):
     """Step 1: get the video, probe it, transcribe once and cache, score.
     Clip duration: 15, 30, 60 or 90 seconds, or Custom (5-90 seconds).
     90 seconds is for Facebook Reels and TikTok, not YouTube Shorts.
     Platform is selected FIRST, before upload, and the clip is cut
-    for that platform."""
+    for that platform. Transcription is the slow step on CPU: tiny
+    is ~4x faster than small, small is best for Urdu."""
+    model_size = TRANSCRIBE_MODELS.get(transcribe_model, "small")
     state = {"video": None, "words": [], "candidates": [], "transcript": ""}
     try:
         if clip_duration == "15 seconds":
@@ -762,7 +777,7 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         wav_path = CACHE_DIR / (Path(video_path).stem + ".wav")
         extract_wav(video_path, wav_path)
         rms = rms_per_second(wav_path)
-        words, note = transcribe_cached(video_path, language)
+        words, note = transcribe_cached(video_path, language, model_size)
         candidates = score_clips(info["duration"], rms, words,
                                  clip_len=clip_len)
         if not candidates:
@@ -1092,6 +1107,14 @@ def build_demo():
                 language = gr.Dropdown(
                     choices=LANGUAGES, value="auto",
                     label="Video language")
+                transcribe_model = gr.Dropdown(
+                    choices=list(TRANSCRIBE_MODELS.keys()),
+                    value="Accurate - small (best for Urdu, slowest)",
+                    label="Transcription speed (processing slow? choose Fast)",
+                    info="Tiny is about 4x faster on CPU but less "
+                         "accurate. Small is best for Urdu. First run on "
+                         "a video is slow, second run uses the cache and "
+                         "is fast.")
                 captions_on = gr.Checkbox(
                     label="Captions ON (burn captions into the video)",
                     value=False,
@@ -1236,7 +1259,8 @@ def build_demo():
         find_btn.click(
             fn=handle_find_hooks,
             inputs=[video_input, youtube_input, language, captions_on,
-                    clip_duration, custom_duration, platform],
+                    clip_duration, custom_duration, platform,
+                    transcribe_model],
             outputs=[state, status, clip_table, transcript_box, preview,
                      preview_note],
             show_progress="full").then(
