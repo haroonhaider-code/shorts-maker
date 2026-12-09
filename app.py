@@ -698,7 +698,7 @@ def build_demo():
             "<div style='font-size:28px;font-weight:800;color:#ffffff;"
             "letter-spacing:0.5px;'>Shorts Maker</div>"
             "<div style='font-size:14px;color:#FF7A00;font-weight:700;"
-            "margin-top:4px;'>FREE &bull; LOCAL &bull; NO PAID API</div>"
+            "margin-top:4px;'>Free, local, no paid API</div>"
             "<div style='font-size:14px;color:#ffffff;margin-top:8px;'>"
             "Long video in, 9:16 Shorts out. CapCut helper.</div>"
             "<div style='margin-top:12px;display:flex;gap:8px;"
