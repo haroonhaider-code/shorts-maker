@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Maker — Long video in, 9:16 Shorts out</title>
+<meta name="description" content="Free, local video clipping tool. Find the best hooks in a long video and export 9:16 Shorts for CapCut. No paid API, original voice only.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Typography (Haroon 2026-12-09): Outfit for headings/logo, Plus
+     Jakarta Sans for body/UI. Google Fonts is progressive
+     enhancement only — system-ui fallback keeps the page working
+     offline. Only these two font families, nothing else. -->
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="#000000"></path></svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Shorts Maker</span>
+        <span class="brand-tagline">Free, local, no paid API</span>
+      </span>
+      <span class="free-badge">FREE</span>
+    </div>
+    <nav class="step-tracker" aria-label="Steps">
+      <span class="tracker-step current" data-step="1">1 Upload</span>
+      <span class="tracker-sep" aria-hidden="true">&rarr;</span>
+      <span class="tracker-step" data-step="2">2 Find hooks</span>
+      <span class="tracker-sep" aria-hidden="true">&rarr;</span>
+      <span class="tracker-step" data-step="3">3 Preview</span>
+      <span class="tracker-sep" aria-hidden="true">&rarr;</span>
+      <span class="tracker-step" data-step="4">4 Export</span>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+
+  <!-- Hero -->
+  <section class="card hero" aria-labelledby="hero-title">
+    <h1 id="hero-title">Long video in, 9:16 Shorts out.</h1>
+    <p class="hero-sub">CapCut helper, original voice only. No paid API.</p>
+    <ul class="platform-pills" aria-label="Platforms">
+      <li>YouTube Shorts</li>
+      <li>Instagram Reels</li>
+      <li>TikTok</li>
+      <li>Facebook Reels</li>
+    </ul>
+    <ol class="hero-steps">
+      <li>
+        <span class="step-circle step-circle-1" aria-hidden="true">1</span>
+        <span class="hero-step-text"><strong>Upload</strong>Upload a long video or paste a YouTube URL.</span>
+      </li>
+      <li>
+        <span class="step-circle" aria-hidden="true">2</span>
+        <span class="hero-step-text"><strong>Find hooks</strong>Transcription runs once, best moments are scored.</span>
+      </li>
+      <li>
+        <span class="step-circle" aria-hidden="true">3</span>
+        <span class="hero-step-text"><strong>Preview</strong>Watch only that clip. Check if it is correct, adjust the start or end if it is not.</span>
+      </li>
+      <li>
+        <span class="step-circle" aria-hidden="true">4</span>
+        <span class="hero-step-text"><strong>Export 9:16</strong>MP4 + SRT for CapCut, titles and hashtags included.</span>
+      </li>
+    </ol>
+  </section>
+
+  <!-- Step 1 -->
+  <section class="card" aria-labelledby="step1-title">
+    <h2 id="step1-title">Step 1: Upload and find hooks</h2>
+    <p class="guide">Select the platform first, upload your video, then click Find Hooks.</p>
+
+    <div class="field">
+      <label for="platform">Platform</label>
+      <select id="platform" name="platform"></select>
+      <p class="hint" id="platformRules"></p>
+    </div>
+
+    <div class="field">
+      <label for="videoInput">Video file</label>
+      <div class="drop-area" id="dropArea" tabindex="0" role="button" aria-label="Drop a video file here or click to upload">
+        <span class="drop-text" id="dropText">Drop a video file here or click to upload</span>
+        <span class="drop-sub">MP4, MOV, MKV or WebM</span>
+      </div>
+      <input type="file" id="videoInput" accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm" hidden>
+      <p class="hint" id="fileNameLine"></p>
+    </div>
+
+    <p class="estimate" id="estimateLine">Upload a video first, then the estimated time will show here.</p>
+
+    <div class="field">
+      <label for="youtubeUrl">YouTube URL (optional)</label>
+      <input type="url" id="youtubeUrl" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
+      <p class="hint">Use your own content or content you have permission to use.</p>
+    </div>
+
+    <button type="button" class="btn btn-primary" id="findHooksBtn">Find Hooks</button>
+
+    <div class="progress-wrap" id="progressWrap" hidden>
+      <div class="progress-track" id="progressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Find Hooks progress">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <p class="progress-stage" id="progressStage"></p>
+    </div>
+
+    <div class="status-box" id="statusBox" role="status" aria-live="polite"></div>
+
+    <details class="accordion">
+      <summary>Settings &mdash; language, speed, captions, duration</summary>
+      <div class="accordion-body">
+        <div class="field">
+          <label for="language">Video language</label>
+          <select id="language" name="language"></select>
+        </div>
+        <div class="field">
+          <label for="transcribeModel">Transcription speed</label>
+          <select id="transcribeModel" name="transcribe_model"></select>
+        </div>
+        <div class="field check-field">
+          <label class="check-label">
+            <input type="checkbox" id="skipTranscription">
+            <span>Skip transcription (fastest - audio only)</span>
+          </label>
+          <p class="hint">Hooks are found from audio energy only, no text, no SRT. A 2:41 video finishes in seconds.</p>
+        </div>
+        <div class="field check-field">
+          <label class="check-label">
+            <input type="checkbox" id="captionsOn">
+            <span>Captions ON (burn captions into the video)</span>
+          </label>
+          <p class="hint">Default OFF. Transcription still runs once for hook detection.</p>
+        </div>
+        <div class="field">
+          <label for="captionStyle">Caption style</label>
+          <select id="captionStyle" name="caption_style" disabled></select>
+        </div>
+        <div class="field">
+          <label for="clipDuration">Clip duration</label>
+          <select id="clipDuration" name="clip_duration"></select>
+        </div>
+        <div class="field">
+          <label for="customDuration">Custom duration (seconds)</label>
+          <input type="text" id="customDuration" inputmode="numeric" placeholder="e.g. 45" disabled>
+        </div>
+      </div>
+    </details>
+
+    <details class="accordion">
+      <summary>Saved projects (auto-save)</summary>
+      <div class="accordion-body">
+        <div class="field">
+          <label for="savedProjects">Saved projects</label>
+          <select id="savedProjects" name="saved_projects"></select>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary" id="loadProjectBtn">Load Saved Project</button>
+          <button type="button" class="btn btn-secondary" id="deleteProjectBtn">Delete Saved Project</button>
+        </div>
+        <p class="hint">Projects auto-save when Find Hooks finishes. Close the software, reopen it, load the project.</p>
+        <p class="hint" id="projectNote"></p>
+      </div>
+    </details>
+  </section>
+
+  <!-- Step 2 -->
+  <section class="card" aria-labelledby="step2-title">
+    <h2 id="step2-title">Step 2: Clips &mdash; check and preview</h2>
+    <p class="guide">This table shows the best moments from your video. Clip is the clip number. Start and End are where the clip begins and ends. Score / 100 is how strong the hook is, higher is better. Reason says why this moment was picked. Pick the highest score first.</p>
+
+    <p class="empty-state" id="clipsEmpty"><strong>No clips yet.</strong> Upload a video in Step 1 and click Find Hooks &mdash; the best moments will appear here with a score out of 100. Pick the highest score first.</p>
+    <div class="table-wrap" id="clipsTableWrap" hidden>
+      <table class="clips-table" id="clipsTable">
+        <thead>
+          <tr>
+            <th scope="col"><span class="sr-only">Select</span></th>
+            <th scope="col">Clip</th>
+            <th scope="col">Start</th>
+            <th scope="col">End</th>
+            <th scope="col">Score / 100</th>
+            <th scope="col">Reason</th>
+          </tr>
+        </thead>
+        <tbody id="clipsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="adjustStart">Adjust start (seconds)</label>
+        <input type="text" id="adjustStart" inputmode="numeric" placeholder="e.g. 70, empty = keep">
+        <p class="hint">Only change this if the preview looks wrong.</p>
+      </div>
+      <div class="field">
+        <label for="adjustEnd">Adjust end (seconds)</label>
+        <input type="text" id="adjustEnd" inputmode="numeric" placeholder="e.g. 100, empty = keep">
+        <p class="hint">Only change this if the preview looks wrong.</p>
+      </div>
+    </div>
+
+    <button type="button" class="btn btn-primary" id="previewBtn">Preview Selected Clip</button>
+    <p class="hint" id="previewNote"></p>
+
+    <p class="empty-state" id="previewEmpty"><strong>No preview yet.</strong> Tick one clip above and click Preview Selected Clip &mdash; only that clip will play here, not the whole video.</p>
+    <div class="preview-wrap" id="previewWrap" hidden>
+      <p class="preview-label">Clip preview &mdash; check if this clip is correct before export</p>
+      <video id="previewPlayer" controls preload="metadata" playsinline></video>
+    </div>
+
+    <div class="how-preview">
+      <h3>How preview works</h3>
+      <ol>
+        <li>Tick one clip above.</li>
+        <li>Click Preview Selected Clip.</li>
+        <li>The player above shows only that clip, not the whole video. Example: Clip 2 plays only 1:10 to 1:40.</li>
+        <li>Watch it. If the clip starts too early or ends too late, change Adjust start or Adjust end and click Preview again.</li>
+        <li>When the clip looks right, go to Step 4 and click Export. Do not export before previewing.</li>
+      </ol>
+    </div>
+
+    <div class="field">
+      <label for="transcript">Transcript (edit before export &mdash; Urdu and Roman Urdu often need correction)</label>
+      <textarea id="transcript" rows="6" placeholder="The transcript appears here after Find Hooks runs."></textarea>
+    </div>
+    <button type="button" class="btn btn-secondary" id="saveTranscriptBtn">Save Edited Transcript</button>
+    <p class="hint" id="transcriptStatus"></p>
+  </section>
+
+  <!-- Step 3 -->
+  <section class="card" aria-labelledby="step3-title">
+    <details class="accordion accordion-plain">
+      <summary><span class="summary-title">Step 3: Optional extras</span></summary>
+      <div class="accordion-body">
+        <div class="field">
+          <label for="photoInput">Optional photo (placed on one side of the frame)</label>
+          <input type="file" id="photoInput" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+          <p class="hint" id="photoStatus"></p>
+        </div>
+        <div class="field">
+          <label for="photoSide">Photo side</label>
+          <select id="photoSide" name="photo_side">
+            <option value="left">Left</option>
+            <option value="right">Right</option>
+          </select>
+        </div>
+        <div class="field check-field">
+          <label class="check-label">
+            <input type="checkbox" id="memeTick">
+            <span>Add Meme (uses meme-storage folder)</span>
+          </label>
+          <p class="hint">Ticked = meme is added. Not ticked = no meme.</p>
+        </div>
+        <div class="field">
+          <label for="memeInput">Upload meme video</label>
+          <input type="file" id="memeInput" accept="video/*,.mp4,.mov,.mkv,.webm">
+        </div>
+        <button type="button" class="btn btn-secondary" id="saveMemeBtn">Save Meme to Storage</button>
+        <p class="hint" id="memeNote">Memes are stored in the meme-storage folder and reused from there.</p>
+        <div class="field">
+          <label for="memeSelect">Meme video (from meme-storage)</label>
+          <select id="memeSelect" name="meme_choice"></select>
+        </div>
+      </div>
+    </details>
+  </section>
+
+  <!-- Step 4 -->
+  <section class="card" aria-labelledby="step4-title">
+    <h2 id="step4-title">Step 4: Export</h2>
+    <p class="guide">Last step: tick the clips in Step 2, preview them first, then click Export. You get a 9:16 MP4 + SRT for CapCut, plus titles and hashtags for Facebook and TikTok.</p>
+
+    <div class="field">
+      <label for="videoSize">Video size (aspect ratio)</label>
+      <select id="videoSize" name="video_size"></select>
+      <p class="hint">9:16 is the aspect ratio for Reels, not the frame rate (30 fps). Page Reels use 9:16. Page feed video uses 16:9 or 1:1. 720p small is for fast upload.</p>
+    </div>
+
+    <div class="field check-field">
+      <label class="check-label">
+        <input type="checkbox" id="coverTick">
+        <span>Save cover thumbnail (JPG, middle frame)</span>
+      </label>
+      <p class="hint">Facebook Reels cover. Use this JPG as the cover image at upload time.</p>
+    </div>
+
+    <p class="safe-zone">Facebook safe zone: keep text in the top 70% and centre. Bottom 20% is covered by the caption and buttons, right side is covered by Like, Comment and Share.</p>
+
+    <button type="button" class="btn btn-primary" id="exportBtn">Export Selected Clips</button>
+    <div class="status-box" id="exportStatus" role="status" aria-live="polite"></div>
+
+    <p class="empty-state" id="exportEmpty"><strong>Nothing exported yet.</strong> Preview a clip in Step 2 first, tick the clips you want, then click Export Selected Clips &mdash; your 9:16 MP4, SRT and titles will appear here.</p>
+    <div class="results" id="resultsWrap" hidden>
+      <p class="results-label">Exported clip</p>
+      <video id="exportPlayer" controls preload="metadata" playsinline></video>
+      <ul class="download-links">
+        <li><a id="mp4Link" href="#" download>Download MP4</a></li>
+        <li><a id="srtLink" href="#" download hidden>Download SRT</a></li>
+        <li><a id="coverLink" href="#" download hidden>Download cover JPG</a></li>
+      </ul>
+      <div class="field">
+        <label for="titlesBox">Titles and SEO hashtags for upload time</label>
+        <textarea id="titlesBox" rows="8" readonly></textarea>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="card footer-card">
+    <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
+    <span class="footer-middle">Developed by Haroon Haider</span>
+    <span class="footer-right">Free, local, no paid API, v1.0 M1</span>
+  </footer>
+
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
