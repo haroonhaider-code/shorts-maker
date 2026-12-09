@@ -22,7 +22,11 @@ Locked rules:
 
 import json
 import mimetypes
+import inspect
+import os
+import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -38,8 +42,23 @@ import app as app_module  # noqa: E402  (app.py, the Gradio engine)
 
 from core import batch as batch_module  # noqa: E402
 from core import music as music_module  # noqa: E402
+from core import settings as settings_module  # noqa: E402
 from core import topic_video as topic_module  # noqa: E402
 from core import voiceover as voiceover_module  # noqa: E402
+
+# core/captions.py and core/export.py are imported guarded: the
+# word-by-word preset and the export_clip speed/fade kwargs are
+# sibling work that may land after this file. When a piece is
+# missing, the second page falls back gracefully instead of
+# crashing at import time.
+try:
+    from core import captions as captions_module  # noqa: E402
+except Exception:  # noqa: BLE001
+    captions_module = None
+try:
+    from core import export as export_module  # noqa: E402
+except Exception:  # noqa: BLE001
+    export_module = None
 
 from fastapi import FastAPI, File, Form, Request, UploadFile  # noqa: E402
 from fastapi.responses import (  # noqa: E402
@@ -56,18 +75,63 @@ UPLOADS_DIR = app_module.CACHE_DIR / "uploads"
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 WEB_DIR = BASE_DIR / "web"
 
+# app.py's handle_export mixes music at a fixed 0.15 today. A later
+# app.py may accept a music_volume kwarg: then POST /api/export
+# passes the slider value straight through instead of mixing the
+# music itself afterwards. Checked once, at import time.
+_HANDLE_EXPORT_ACCEPTS_MUSIC_VOLUME = (
+    "music_volume" in inspect.signature(
+        app_module.handle_export).parameters)
+
+# Word-by-word captions: core/captions.py STYLE_PRESETS gains a
+# "word_by_word" preset (sibling work). When it is there, the
+# batch page offers "Word by word" and burns it server-side (see
+# _burn_word_by_word_captions); when it is not, the option is
+# hidden and "yellow highlight" is used instead.
+_WORD_BY_WORD_AVAILABLE = bool(
+    captions_module is not None
+    and "word_by_word" in getattr(captions_module, "STYLE_PRESETS", {}))
+
+# Clip speed + fade: core/export.py export_clip() gains speed= and
+# fade_seconds= kwargs (sibling work, verified present). app.py's
+# handle_export has no such params to pass through, so the second
+# page applies speed + fade as a post-process with the same FFmpeg
+# filters (see _apply_speed_and_fade). The flags below record what
+# the running core supports; the post-process uses core's
+# _atempo_chain when available so the audio filter matches exactly.
+try:
+    _EXPORT_CLIP_ACCEPTS_SPEED_FADE = bool(
+        export_module is not None
+        and hasattr(export_module, "export_clip")
+        and "speed" in inspect.signature(
+            export_module.export_clip).parameters
+        and "fade_seconds" in inspect.signature(
+            export_module.export_clip).parameters)
+except (TypeError, ValueError):
+    _EXPORT_CLIP_ACCEPTS_SPEED_FADE = False
+_VALID_SPEEDS = tuple(getattr(export_module, "VALID_SPEEDS",
+                              (0.5, 1.0, 1.5, 2.0)))
+
 # STATES[token] = app.py state dict (video, words, candidates, transcript).
 # JOBS[job_id] = {"progress", "stage", "done", "result", "error"}.
 # PHOTOS[photo_id] = saved photo path (server-side only).
 # MUSIC[music_id] = saved music path (server-side only). The music_id
 # is the stored file name in storage/music/, so the batch page can
 # pass a name from GET /api/music straight to POST /api/export.
+# DRAFTS[draft_id] = a rendered topic-video draft awaiting approval:
+# {"video_path", "srt_path", "script", "script_note", "captions",
+# "approved", "final_path"}. The draft lives in
+# storage/outputs/drafts/; the FINAL export file is only produced
+# (moved to storage/outputs/) when POST /api/topic-video/approve
+# is called. Nothing is exported before approval.
 # Tokens and job ids are the same uuid4 hex string.
 STATES = {}
 JOBS = {}
 PHOTOS = {}
 MUSIC = {}
+DRAFTS = {}
 _JOBS_LOCK = threading.Lock()
+_DRAFTS_LOCK = threading.Lock()
 
 
 def _new_token():
@@ -317,13 +381,249 @@ def _run_batch(job_id, video_paths, options):
         job["result"] = {"videos": videos}
 
 
+def _probe_duration(path):
+    """Media duration in seconds (float), via core/export.py's
+    get_duration when available, else core/topic_video.py's."""
+    getter = None
+    if export_module is not None:
+        getter = getattr(export_module, "get_duration", None)
+    if getter is None:
+        getter = topic_module.get_duration
+    return float(getter(str(path)))
+
+
+def _has_audio_stream(path):
+    """True when ffprobe sees an audio stream in the file."""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "stream=codec_type", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "audio" in (result.stdout or "")
+
+
+def _atempo_chain(speed):
+    """atempo filter(s) for a speed, from core/export.py when
+    available so the filter matches exactly, else the plain form."""
+    if export_module is not None:
+        chain = getattr(export_module, "_atempo_chain", None)
+        if callable(chain):
+            return chain(float(speed))
+    return "atempo=%s" % (float(speed),)
+
+
+def _apply_speed_and_fade(video_path, speed=1.0, fade_seconds=0.0):
+    """Post-process an exported clip: clip speed + fade in/out.
+
+    Same FFmpeg filters core/export.py's export_clip() uses in its
+    final pass (setpts/atempo + fade/afade): the video and the
+    audio are sped up together, so burned-in captions stay in sync,
+    and the audio pitch stays natural (atempo). app.py's
+    handle_export has no speed/fade params, so this runs on the
+    exported file instead of inside the export. No-op when speed
+    is 1.0 and the fade is 0.0. The file is replaced in place.
+    Raises RuntimeError on FFmpeg failure.
+    """
+    try:
+        speed = float(speed)
+    except (TypeError, ValueError):
+        raise RuntimeError("Clip speed must be a number.")
+    if speed not in _VALID_SPEEDS:
+        raise RuntimeError(
+            "Clip speed must be one of %s, got %r."
+            % (", ".join(str(s) for s in _VALID_SPEEDS), speed))
+    fade_seconds = max(0.0, float(fade_seconds or 0.0))
+    if speed == 1.0 and fade_seconds == 0.0:
+        return str(video_path)
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError("FFmpeg is not installed or not on PATH.")
+    video_path = str(video_path)
+    duration = _probe_duration(video_path)
+    if duration <= 0:
+        raise RuntimeError("Could not read the exported clip.")
+    out_duration = duration / speed
+    has_audio = _has_audio_stream(video_path)
+    video_filters = []
+    audio_filters = []
+    if speed != 1.0:
+        video_filters.append("setpts=PTS/%s" % (speed,))
+        if has_audio:
+            audio_filters.append(_atempo_chain(speed))
+    if fade_seconds > 0:
+        v_fade = min(fade_seconds, out_duration / 2.0)
+        if v_fade > 0:
+            video_filters.append("fade=t=in:st=0:d=%s" % (v_fade,))
+            video_filters.append(
+                "fade=t=out:st=%s:d=%s" % (out_duration - v_fade, v_fade))
+        if has_audio:
+            a_fade = min(fade_seconds, out_duration / 2.0)
+            if a_fade > 0:
+                audio_filters.append("afade=t=in:st=0:d=%s" % (a_fade,))
+                audio_filters.append(
+                    "afade=t=out:st=%s:d=%s" % (out_duration - a_fade,
+                                               a_fade))
+    tmp_path = str(Path(video_path).with_name(
+        Path(video_path).stem + "_speedfade.mp4"))
+    cmd = [ffmpeg, "-y", "-v", "error", "-i", video_path]
+    if video_filters:
+        cmd += ["-vf", ",".join(video_filters)]
+    if audio_filters:
+        cmd += ["-af", ",".join(audio_filters)]
+    cmd += ["-map", "0:v"]
+    if has_audio:
+        cmd += ["-map", "0:a"]
+    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset",
+            "veryfast"]
+    if has_audio:
+        cmd += ["-c:a", "aac" if audio_filters else "copy"]
+    else:
+        cmd += ["-an"]
+    cmd += [tmp_path]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True,
+                                timeout=600)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Speed / fade pass timed out.")
+    if result.returncode != 0 or not Path(tmp_path).is_file():
+        tail = (result.stderr or "").strip().splitlines()[-5:]
+        raise RuntimeError("Speed / fade pass failed: "
+                           + " | ".join(tail))
+    os.replace(tmp_path, video_path)
+    return video_path
+
+
+def _burn_word_by_word_captions(video_path, state, clip):
+    """Burn word-by-word captions onto an exported clip.
+
+    app.py's CAPTION_STYLE_MAP has no "Word by word" entry, so
+    handle_export would silently fall back to yellow highlight.
+    This burns the word_by_word karaoke preset from
+    core/captions.py instead, when that preset exists. Words are
+    clipped to the clip range and shifted to clip-relative times,
+    the same way app.py's export_clip does it. Returns True when
+    captions were burned, False when there was nothing to burn
+    (no words in range, or the preset is missing). Raises
+    RuntimeError when the FFmpeg burn fails.
+    """
+    if not _WORD_BY_WORD_AVAILABLE:
+        return False
+    words = state.get("words") or []
+    start = float(clip["start"])
+    end = float(clip["end"])
+    clip_words = [{"start": float(w["start"]) - start,
+                   "end": float(w["end"]) - start,
+                   "text": str(w["text"])}
+                  for w in words
+                  if float(w["end"]) > start and float(w["start"]) < end]
+    if not clip_words:
+        return False
+    ass_text = captions_module.generate_ass(clip_words,
+                                            preset="word_by_word")
+    ass_path = str(Path(str(video_path)).with_suffix(".ass"))
+    tmp_path = str(Path(str(video_path)).with_name(
+        Path(str(video_path)).stem + "_wbw.mp4"))
+    try:
+        Path(ass_path).write_text(ass_text, encoding="utf-8")
+        captions_module.burn_captions(str(video_path), ass_path,
+                                      tmp_path)
+    finally:
+        try:
+            Path(ass_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+    if not Path(tmp_path).is_file():
+        raise RuntimeError("Word by word caption burn failed.")
+    os.replace(tmp_path, str(video_path))
+    return True
+
+
+_SRT_TIME_RE = re.compile(
+    r"^(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*"
+    r"(\d+):(\d+):(\d+)[,.](\d+)$")
+
+
+def _srt_seconds(hours, minutes, seconds, millis):
+    return (int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+            + int(millis) / 1000.0)
+
+
+def _fmt_srt_time(seconds):
+    """Seconds (float) to SRT time HH:MM:SS,mmm."""
+    seconds = max(0.0, float(seconds))
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    secs = int(seconds % 60)
+    millis = int(round((seconds - int(seconds)) * 1000))
+    if millis == 1000:
+        millis = 0
+        secs += 1
+    return "%02d:%02d:%02d,%03d" % (hours, minutes, secs, millis)
+
+
+def _scale_srt_file(path, speed):
+    """Scale every SRT timestamp by 1/speed, in place.
+
+    Core-engine contract (2026-12-09): the separate SRT file is NOT
+    time-scaled when speed != 1.0 (burned-in ASS captions stay in
+    sync, but the SRT times won't match a sped-up video). This
+    scales the SRT instead of omitting it, so the CapCut file stays
+    usable. Both export SRTs are clip-relative (they start near
+    00:00:00), so scaling every timestamp by 1/speed is exactly
+    right. Returns True when at least one timestamp was scaled,
+    False when the file is missing or has no timestamps. Never
+    raises: a bad SRT must not fail an otherwise good export.
+    """
+    try:
+        speed = float(speed)
+        if speed <= 0 or speed == 1.0:
+            return False
+        path = Path(str(path))
+        if not path.is_file():
+            return False
+        text = path.read_text(encoding="utf-8")
+    except (TypeError, ValueError, OSError):
+        return False
+    scaled = 0
+    out_lines = []
+    for line in text.splitlines():
+        match = _SRT_TIME_RE.match(line.strip())
+        if match:
+            start = _srt_seconds(*match.groups()[:4]) / speed
+            end = _srt_seconds(*match.groups()[4:]) / speed
+            out_lines.append("%s --> %s" % (_fmt_srt_time(start),
+                                            _fmt_srt_time(end)))
+            scaled += 1
+        else:
+            out_lines.append(line)
+    if not scaled:
+        return False
+    try:
+        path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
 def _run_topic_video(job_id, topic, script, voice, llm_provider,
-                     llm_key, pexels_key, material_paths, captions_on):
+                     llm_key, pexels_key, pixabay_key, stock_source,
+                     length, material_paths, captions_on,
+                     caption_style="yellow highlight", clip_speed=1.0,
+                     fade_in_out=True):
     """Background thread for POST /api/topic-video. Same job record
     shape as the batch job, so the existing SSE endpoint streams it
-    unchanged. Keys (llm_key, pexels_key) live only in this call's
-    arguments: they are never stored in JOBS, never logged, and
-    never written to any file. Never raises out of the thread."""
+    unchanged. Keys (llm_key, pexels_key, pixabay_key) live only in
+    this call's arguments: they are never stored in JOBS or DRAFTS,
+    never logged, and never written to any file. Never raises out
+    of the thread.
+
+    Review + approve: the pipeline renders a DRAFT into
+    storage/outputs/drafts/ and the job result carries draft_id +
+    status "awaiting approval" instead of a final video. The final
+    export file is produced ONLY by POST /api/topic-video/approve.
+    """
     def _set(progress, stage):
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
@@ -345,22 +645,61 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             script_note = "Your script was used as written."
         else:
             used_script, script_note = topic_module.generate_script(
-                topic, llm_provider, llm_key)
+                topic, llm_provider, llm_key, length=length)
         _set(0.15, "Finding material...")
-        paths = list(material_paths or [])
-        if not paths and pexels_key:
-            _set(0.20, "Fetching free stock video from Pexels...")
-            paths = topic_module.fetch_stock(topic, pexels_key)
+        paths, material_note = topic_module.choose_material(
+            topic, stock_source=stock_source, pexels_key=pexels_key,
+            pixabay_key=pixabay_key, own_paths=material_paths)
         if not paths:
-            _fail("No material video. Upload your own clips, or add "
-                  "a free Pexels key so stock video can be fetched.")
+            _fail(material_note)
             return
         _set(0.30, "Generating voiceover (free Edge TTS)...")
-        out_name = "%s_topic.mp4" % uuid.uuid4().hex[:12]
-        out_path = str(STORAGE_DIR / "outputs" / out_name)
+        draft_id = uuid.uuid4().hex[:12]
+        out_name = "%s_topic.mp4" % draft_id
+        drafts_dir = STORAGE_DIR / "outputs" / "drafts"
+        drafts_dir.mkdir(parents=True, exist_ok=True)
+        draft_path = str(drafts_dir / out_name)
         video_path, srt_path = topic_module.make_topic_video(
-            topic, used_script, voice, paths, out_path,
-            captions_on=captions_on)
+            topic, used_script, voice, paths, draft_path,
+            captions_on=captions_on, caption_style=caption_style)
+        # Clip speed + fade (second page controls): same post-process
+        # as the batch export, on the draft, so the preview shows
+        # exactly what approval will export. Video + audio speed up
+        # together, so the voiceover stays in sync; the SRT times
+        # stay in the original time base (same caveat as
+        # core/export.py).
+        try:
+            speed = float(clip_speed)
+        except (TypeError, ValueError):
+            speed = 1.0
+        fade_seconds = 0.5 if fade_in_out else 0.0
+        if speed != 1.0 or fade_seconds > 0:
+            _apply_speed_and_fade(video_path, speed, fade_seconds)
+        if speed != 1.0 and srt_path:
+            # SRT times are scaled to the clip speed (see
+            # _scale_srt_file) BEFORE the captions text is read, so
+            # the review panel shows the scaled times.
+            _scale_srt_file(str(srt_path), speed)
+        captions_text = ""
+        if srt_path:
+            try:
+                captions_text = Path(srt_path).read_text(
+                    encoding="utf-8")
+            except OSError:
+                captions_text = ""
+        with _DRAFTS_LOCK:
+            DRAFTS[draft_id] = {
+                "video_path": video_path,
+                "srt_path": srt_path,
+                "script": used_script,
+                "script_note": script_note,
+                "captions": captions_text,
+                "approved": False,
+                "final_path": None,
+                "caption_style": caption_style,
+                "clip_speed": speed,
+                "fade_in_out": bool(fade_in_out),
+            }
         _set(1.0, "Complete.")
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
@@ -369,12 +708,22 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             job["done"] = True
             job["progress"] = 1.0
             job["stage"] = "Complete."
+            status = ("Awaiting approval. Review the draft, "
+                      "then approve to export.")
+            if speed != 1.0:
+                status += " SRT times scaled to the clip speed."
             job["result"] = {
+                "draft_id": draft_id,
                 "video_url": _media_url(video_path),
                 "srt_url": _media_url(srt_path),
                 "script": used_script,
                 "script_note": script_note,
-                "status": "Topic video ready.",
+                "material_note": material_note,
+                "captions": captions_text,
+                "caption_style": caption_style,
+                "clip_speed": speed,
+                "fade_in_out": bool(fade_in_out),
+                "status": status,
             }
     except Exception as exc:  # noqa: BLE001 - job must end, not hang
         _fail(str(exc))
@@ -414,6 +763,9 @@ class ExportRequest(BaseModel):
     video_size: str = "9:16 Reel - 1080x1920"
     music_id: str | None = None
     music_tick: bool = False
+    music_volume: float = 0.15
+    clip_speed: float = 1.0
+    fade_in_out: bool = True
 
 
 # ---------------------------------------------------------------------------
@@ -447,6 +799,17 @@ def config():
         "caption_styles": list(app_module.CAPTION_STYLES),
         "languages": list(app_module.LANGUAGES),
         "safe_zone_guide": app_module.SAFE_ZONE_GUIDE,
+        "topic_lengths": list(topic_module.TOPIC_LENGTHS),
+        "topic_length_labels": dict(topic_module.TOPIC_LENGTH_LABELS),
+        "stock_sources": list(topic_module.STOCK_SOURCES),
+        "music_volume": {
+            "min": settings_module.MUSIC_VOLUME_MIN,
+            "max": settings_module.MUSIC_VOLUME_MAX,
+            "default": settings_module.MUSIC_VOLUME_DEFAULT,
+        },
+        "word_by_word_captions": _WORD_BY_WORD_AVAILABLE,
+        "clip_speeds": list(_VALID_SPEEDS),
+        "fade_seconds": 0.5,
     }
 
 
@@ -603,13 +966,28 @@ def topic_video(
     llm_provider: str = Form(""),
     llm_key: str = Form(""),
     pexels_key: str = Form(""),
+    pixabay_key: str = Form(""),
+    stock_source: str = Form("auto"),
+    length: str = Form("long"),
     captions_on: bool = Form(True),
+    caption_style: str = Form("yellow highlight"),
+    clip_speed: str = Form("1"),
+    fade_in_out: bool = Form(True),
 ):
     """Start a topic video in a background thread. Same job record
     shape as /api/batch, so the existing SSE endpoint
     GET /api/jobs/{job_id}/events streams it unchanged. The final
-    result is {"video_url", "srt_url", "script", "script_note",
-    "status"}. Keys (llm_key, pexels_key) are used ONLY inside this
+    result is a DRAFT: {"draft_id", "video_url", "srt_url",
+    "script", "script_note", "material_note", "captions",
+    "caption_style", "clip_speed", "fade_in_out",
+    "status": "Awaiting approval..."}. The final export file is
+    produced ONLY by POST /api/topic-video/approve. length is
+    "short" (~15s) / "medium" (~30s) / "long" (~60s); stock_source
+    is "auto" (Pexels, then Pixabay, then own clips) / "pexels" /
+    "pixabay". caption_style is the UI label ("Word by word" burns
+    the word_by_word karaoke preset); clip_speed is 0.5 / 1 / 1.5 /
+    2; fade_in_out adds a 0.5 second fade at both ends. Keys
+    (llm_key, pexels_key, pixabay_key) are used ONLY inside this
     one request's worker thread, never stored, never logged."""
     topic = (topic or "").strip()
     if not topic:
@@ -620,11 +998,33 @@ def topic_video(
         return JSONResponse(
             status_code=400,
             content={"error": "Unknown voice: " + str(voice)})
+    length = (length or "long").strip().lower()
+    if length not in topic_module.TOPIC_LENGTHS:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Unknown length: " + str(length)
+                     + ". Use short, medium or long."})
+    stock_source = (stock_source or "auto").strip().lower()
+    if stock_source not in topic_module.STOCK_SOURCES:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Unknown stock source: "
+                     + str(stock_source)
+                     + ". Use auto, pexels or pixabay."})
     if script:
         error = voiceover_module.validate_script(script)
         if error is not None:
             return JSONResponse(status_code=400,
                                 content={"error": error})
+    try:
+        speed = float(clip_speed)
+    except (TypeError, ValueError):
+        speed = 1.0
+    if speed not in _VALID_SPEEDS:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Clip speed must be one of %s."
+                     % ", ".join(str(s) for s in _VALID_SPEEDS)})
     saved_paths = []
     for upload in files or []:
         if upload is not None and upload.filename:
@@ -636,10 +1036,125 @@ def topic_video(
     thread = threading.Thread(
         target=_run_topic_video,
         args=(job_id, topic, script or "", voice, llm_provider,
-              llm_key, pexels_key, saved_paths, captions_on),
+              llm_key, pexels_key, pixabay_key, stock_source,
+              length, saved_paths, captions_on,
+              caption_style, speed, fade_in_out),
         daemon=True)
     thread.start()
     return {"job_id": job_id}
+
+
+class ApproveRequest(BaseModel):
+    draft_id: str = ""
+
+
+@app.post("/api/topic-video/approve")
+def approve_topic_video(body: ApproveRequest):
+    """Approve a topic-video draft and produce the final export.
+
+    The draft video + SRT are MOVED from storage/outputs/drafts/
+    to storage/outputs/ (the final export), and the draft is
+    marked approved. Before approval there is no export file:
+    GET /api/topic-video/drafts/{draft_id}/download answers 409
+    "awaiting approval". Approving twice returns the same final
+    URLs again. No auto-posting anywhere: approval only saves the
+    file, it never uploads it.
+    """
+    draft_id = (body.draft_id or "").strip()
+    with _DRAFTS_LOCK:
+        draft = DRAFTS.get(draft_id)
+    if draft is None:
+        return JSONResponse(status_code=404,
+                            content={"error": "Draft not found."})
+    if draft.get("approved"):
+        return {
+            "video_url": _media_url(draft.get("final_path")),
+            "srt_url": _media_url(draft.get("final_srt_path")),
+            "script": draft.get("script", ""),
+            "status": "Already approved. Topic video exported.",
+        }
+    video_path = Path(str(draft["video_path"]))
+    srt_path = draft.get("srt_path")
+    final_video = STORAGE_DIR / "outputs" / video_path.name
+    final_srt = None
+    try:
+        video_path.rename(final_video)
+    except OSError as exc:
+        return JSONResponse(
+            status_code=500,
+            content={"error": "Could not save the export: %s" % exc})
+    if srt_path:
+        srt_source = Path(str(srt_path))
+        if srt_source.is_file():
+            final_srt = STORAGE_DIR / "outputs" / srt_source.name
+            try:
+                srt_source.rename(final_srt)
+            except OSError:
+                final_srt = None
+    with _DRAFTS_LOCK:
+        draft["approved"] = True
+        draft["final_path"] = str(final_video)
+        draft["final_srt_path"] = (str(final_srt) if final_srt else None)
+    return {
+        "video_url": _media_url(str(final_video)),
+        "srt_url": _media_url(str(final_srt)) if final_srt else None,
+        "script": draft.get("script", ""),
+        "status": "Approved. Topic video exported.",
+    }
+
+
+@app.get("/api/topic-video/drafts/{draft_id}")
+def get_topic_draft(draft_id: str):
+    """One draft's review state: preview URLs, script, captions
+    and whether it is approved yet. Unknown ids are a 404."""
+    with _DRAFTS_LOCK:
+        draft = DRAFTS.get(draft_id)
+    if draft is None:
+        return JSONResponse(status_code=404,
+                            content={"error": "Draft not found."})
+    return {
+        "draft_id": draft_id,
+        "video_url": _media_url(draft.get("video_path")),
+        "srt_url": _media_url(draft.get("srt_path")),
+        "script": draft.get("script", ""),
+        "script_note": draft.get("script_note", ""),
+        "captions": draft.get("captions", ""),
+        "caption_style": draft.get("caption_style",
+                                   "yellow highlight"),
+        "clip_speed": draft.get("clip_speed", 1.0),
+        "fade_in_out": draft.get("fade_in_out", True),
+        "approved": bool(draft.get("approved")),
+        "status": ("Approved. Topic video exported."
+                   if draft.get("approved")
+                   else "Awaiting approval. Review the draft, "
+                        "then approve to export."),
+        "final_video_url": (_media_url(draft.get("final_path"))
+                            if draft.get("approved") else None),
+    }
+
+
+@app.get("/api/topic-video/drafts/{draft_id}/download")
+def download_topic_draft(draft_id: str):
+    """The export download for a topic video. Before approval this
+    is NOT a file: it answers 409 with status "awaiting approval".
+    After approval it serves the final exported MP4."""
+    with _DRAFTS_LOCK:
+        draft = DRAFTS.get(draft_id)
+    if draft is None:
+        return JSONResponse(status_code=404,
+                            content={"error": "Draft not found."})
+    if not draft.get("approved"):
+        return JSONResponse(
+            status_code=409,
+            content={"error": "Awaiting approval. Review the draft "
+                     "first, then approve to export.",
+                     "status": "awaiting approval"})
+    final_path = draft.get("final_path")
+    if not final_path or not Path(str(final_path)).is_file():
+        return JSONResponse(status_code=404,
+                            content={"error": "Export file not found."})
+    return FileResponse(str(final_path), media_type="video/mp4",
+                        filename=Path(str(final_path)).name)
 
 
 @app.get("/api/music")
@@ -682,6 +1197,87 @@ def upload_music(file: UploadFile = File(...)):
     MUSIC[name] = saved
     return {"music": music_module.list_music(), "name": name,
             "music_id": name}
+
+
+@app.get("/api/music/preview")
+def preview_music(name: str = ""):
+    """Stream one saved music file so the batch page can play it
+    before export. Only names from GET /api/music are served, so
+    no path can escape storage/music/ (no "..", no separators).
+    Unknown names are a 404."""
+    safe = (name or "").strip()
+    if (not safe or "/" in safe or "\\" in safe or ".." in safe
+            or safe not in music_module.list_music()):
+        return JSONResponse(status_code=404,
+                            content={"error": "Music file not found."})
+    path = music_module.music_storage_dir() / safe
+    if not path.is_file():
+        return JSONResponse(status_code=404,
+                            content={"error": "Music file not found."})
+    media_type, _ = mimetypes.guess_type(str(path))
+    return FileResponse(str(path),
+                        media_type=media_type or "audio/mpeg")
+
+
+# ---------------------------------------------------------------------------
+# Second page only: settings import / export (core/settings.py).
+# A backup never contains a key: core/settings.py strips any
+# key/token/secret/password field before it leaves the server.
+# ---------------------------------------------------------------------------
+@app.get("/api/settings/export")
+def export_settings_defaults():
+    """Download the default settings as JSON. The file carries
+    only known settings fields plus "app" / "settings_version"
+    metadata - no keys, ever. To export the CURRENT page
+    settings, POST them to this same path instead."""
+    payload = settings_module.export_settings(
+        settings_module.DEFAULT_SETTINGS)
+    return JSONResponse(
+        content=payload,
+        headers={"Content-Disposition":
+                 'attachment; filename="shorts-maker-settings.json"'})
+
+
+@app.post("/api/settings/export")
+async def export_settings_current(request: Request):
+    """Download the settings the page sends, cleaned first: only
+    known fields with valid values survive, and any key-like
+    field is stripped. The browser POSTs its current control
+    values here and downloads the response as
+    shorts-maker-settings.json."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400,
+                            content={"error": "Send JSON settings."})
+    payload = settings_module.export_settings(body)
+    return JSONResponse(
+        content=payload,
+        headers={"Content-Disposition":
+                 'attachment; filename="shorts-maker-settings.json"'})
+
+
+@app.post("/api/settings/import")
+async def import_settings(request: Request):
+    """Apply an imported settings file. Accepts the flat export
+    dict or a {"settings": {...}} wrapper. Returns the settings
+    that were applied, plus the keys that were ignored (unknown,
+    invalid, or key-like - a key can never sneak back in through
+    an edited backup file). Nothing is stored server-side: the
+    browser applies the returned settings to its controls."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400,
+                            content={"error": "Send JSON settings."})
+    applied = settings_module.import_settings(body)
+    raw = body if isinstance(body, dict) else {}
+    if isinstance(raw.get("settings"), dict):
+        raw = raw["settings"]
+    ignored = sorted(
+        k for k in (raw or {})
+        if k not in applied and k not in ("app", "settings_version"))
+    return {"settings": applied, "ignored": ignored}
 
 
 @app.get("/api/jobs/{job_id}/events")
@@ -840,16 +1436,105 @@ def export(body: ExportRequest):
                     in music_module.MUSIC_EXTS):
                 music_path = str(candidate)
                 MUSIC[body.music_id] = music_path
+    # Caption style "Word by word": app.py's CAPTION_STYLE_MAP has no
+    # such entry, so handle_export would silently fall back to yellow
+    # highlight. When the word_by_word preset exists in
+    # core/captions.py, export WITHOUT burned captions here and burn
+    # them server-side afterwards instead (see
+    # _burn_word_by_word_captions). Any other style goes through
+    # handle_export unchanged.
+    word_by_word = (
+        bool(body.captions_on)
+        and " ".join(str(body.caption_style or "").split())
+            .strip().lower() == "word by word"
+        and _WORD_BY_WORD_AVAILABLE)
+    # Clip speed + fade: handle_export has no such params, so they
+    # are applied to the exported file afterwards (see
+    # _apply_speed_and_fade). An invalid speed is a user error.
+    try:
+        clip_speed = float(body.clip_speed)
+    except (TypeError, ValueError):
+        clip_speed = 1.0
+    if clip_speed not in _VALID_SPEEDS:
+        return {"error": "Clip speed must be one of %s."
+                % ", ".join(str(s) for s in _VALID_SPEEDS)}
+    fade_seconds = 0.5 if body.fade_in_out else 0.0
+    # Music volume (second page slider, 0.05-0.30, default 0.15).
+    # handle_export mixes at a fixed 0.15, so the slider value
+    # reaches the export one of two ways: when handle_export
+    # accepts a music_volume kwarg it is passed straight through;
+    # otherwise the export runs WITHOUT music and this endpoint
+    # mixes it afterwards at the slider volume with
+    # core/music.py mix_music. Either way the exported file
+    # carries the slider volume, never a second 0.15 mix on top.
+    try:
+        music_volume = float(body.music_volume)
+    except (TypeError, ValueError):
+        music_volume = music_module.MUSIC_VOLUME
+    music_volume = max(0.05, min(0.30, music_volume))
+    music_mix_after = False
+    if body.music_tick and music_path:
+        error = music_module.validate_music(music_path)
+        if error is not None:
+            return {"error": "Background music: " + error}
+        music_mix_after = not _HANDLE_EXPORT_ACCEPTS_MUSIC_VOLUME
+    export_kwargs = {}
+    if _HANDLE_EXPORT_ACCEPTS_MUSIC_VOLUME:
+        export_kwargs["music_volume"] = music_volume
     (video, srt, status, titles, cover) = app_module.handle_export(
         state, selected, body.start_adj, body.end_adj,
-        body.captions_on, body.caption_style, body.platform,
+        body.captions_on and not word_by_word, body.caption_style,
+        body.platform,
         photo_path, body.photo_side, body.meme_tick, body.meme_choice,
         body.cover_tick, body.video_size,
-        music_tick=body.music_tick, music_path=music_path)
+        music_tick=(body.music_tick and not music_mix_after),
+        music_path=(music_path if not music_mix_after else None),
+        **export_kwargs)
     if isinstance(status, str) and status.startswith("Error:"):
         return {"error": status}
+    video_path = _unwrap(video)
+    if word_by_word and video_path:
+        first = None
+        for idx in body.clip_indexes:
+            if 0 <= idx < len(candidates):
+                first = candidates[idx]
+                break
+        if first is not None:
+            try:
+                burned = _burn_word_by_word_captions(
+                    str(video_path), state, first)
+            except RuntimeError as exc:
+                return {"error": str(exc)}
+            if burned:
+                status = (status or "").replace(
+                    "Captions OFF, SRT file provided for CapCut",
+                    "Captions burned in (Word by word)")
+    if video_path and (clip_speed != 1.0 or fade_seconds > 0):
+        try:
+            _apply_speed_and_fade(str(video_path), clip_speed,
+                                  fade_seconds)
+        except RuntimeError as exc:
+            return {"error": str(exc)}
+        if clip_speed != 1.0:
+            srt_path = _unwrap(srt)
+            if srt_path and _scale_srt_file(str(srt_path), clip_speed):
+                status = ((status or "")
+                          + " SRT times scaled to the clip speed.")
+    if music_mix_after and video_path:
+        mixed_path = Path(str(video_path)).with_name(
+            Path(str(video_path)).stem + "_music.mp4")
+        try:
+            music_module.mix_music(str(video_path), music_path,
+                                   str(mixed_path),
+                                   music_volume=music_volume)
+        except RuntimeError as exc:
+            return {"error": str(exc)}
+        os.replace(str(mixed_path), str(video_path))
+        status = ((status or "")
+                  + " Background music added (your own file, quiet, "
+                    "under the original voice).")
     return {
-        "video_url": _media_url(_unwrap(video)),
+        "video_url": _media_url(video_path),
         "srt_url": _media_url(_unwrap(srt)),
         "cover_url": _media_url(_unwrap(cover)),
         "status": status,
