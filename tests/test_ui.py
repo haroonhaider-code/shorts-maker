@@ -232,6 +232,14 @@ def test_clip_duration_options():
     _, note = app.handle_delete_project("test_video")
     assert "Deleted saved project" in note
     assert "test_video" not in app.list_saved_projects()
+    # Progress bar: Find Hooks and Export must take a Gradio
+    # progress object, so a real completion bar moves while working.
+    import inspect
+    assert "progress" in inspect.signature(app.handle_find_hooks).parameters
+    assert "progress" in inspect.signature(app.handle_export).parameters
+    src = Path(app.__file__).read_text(encoding="utf-8")
+    assert "Transcription chal rahi hai" in src
+    assert "Exporting clip" in src
     # Platform first: select platform before upload, video is edited
     # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
     assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
