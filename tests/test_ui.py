@@ -119,14 +119,24 @@ def test_meme_upload_and_storage():
 
 
 def test_colour_scheme_v2():
-    # Colour scheme v3: light, one Gradio Soft theme, pink primary.
+    # Colour scheme v3: light, one Gradio Soft theme, NEUTRAL slate.
+    # Pink primary made every label a pink chip (screenshot 2026-12-09,
+    # Haroon: frontend looked fazool). Pink now only in the header
+    # logo / FREE badge / primary buttons, where it is intentional.
     # Text slate #0F172A on white, muted #64748B, pink #DB2777.
     src = Path(app.__file__).read_text(encoding="utf-8")
     assert "#0F172A" in src  # text
-    assert "#EC4899" in src  # primary pink logo / badge
+    assert "#EC4899" in src  # primary pink logo / badge / button
     assert "#64748B" in src  # muted text
+    assert 'primary_hue="slate"' in src
+    assert 'primary_hue="pink"' not in src
+    assert "label,.label-wrap" in src
     assert "background:#0B2A5B" not in src
     assert "background:#192134" not in src
+    # Adjust start/end are Textboxes, not Numbers: Gradio 6 renders
+    # Number with value=None as 0, which looked wrong.
+    assert 'label="Adjust start (seconds)"' in src
+    assert "empty = keep" in src
 
 
 def test_handle_find_hooks_empty_input():
