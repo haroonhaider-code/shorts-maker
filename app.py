@@ -766,6 +766,14 @@ def build_demo():
         "button:focus-visible,input:focus-visible,select:focus-visible,"
         "textarea:focus-visible{outline:2px solid #DB2777 !important;"
         "outline-offset:2px !important;}"
+        ".sm-header{position:sticky;top:0;z-index:10;}"
+        ".sm-nav a{padding:9px 17px;border-radius:5px;"
+        "transition:background 0.3s ease;}"
+        ".sm-nav a:hover{background:#F1F5F9;}"
+        ".sm-footer-col{width:25%;padding:0 15px;box-sizing:border-box;}"
+        "@media(max-width:767px){.sm-footer-col{width:50%;"
+        "margin-bottom:30px;}}"
+        "@media(max-width:574px){.sm-footer-col{width:100%;}}"
     )
     with gr.Blocks(title="Shorts Maker - Free", theme=theme,
                    css=ui_css) as demo:
@@ -775,36 +783,66 @@ def build_demo():
         # FREE badge. Right: compact 4-step tracker with connectors.
         # Subtitle moved out of the header, into a quiet intro line
         # below, so the header is slim, 56-64px, left-aligned.
+        # Header + frontpage, learned from Footer-and-Header-design-
+        # Challenge (Geeky-star): Responsive Header with Nav bar And
+        # Footer template. Header: 70px, sticky, flex space-between,
+        # logo 30px bold, nav links padding 9px 17px radius 5px,
+        # hover background, transition 0.3s ease. Footer: 4 columns,
+        # pink accent bar 50px x 2px under headings, links #bbbbbb
+        # hover white + padding-left, responsive 50% / 100%.
         gr.HTML(
-            "<header style='background:#ffffff;border:1px solid #E2E8F0;"
-            "border-radius:12px;padding:12px 20px;display:flex;"
-            "align-items:center;justify-content:space-between;gap:16px;"
-            "flex-wrap:wrap;'>"
+            "<header class='sm-header' style='background:#ffffff;"
+            "border:1px solid #E2E8F0;border-radius:12px;padding:0 20px;"
+            "height:70px;display:flex;align-items:center;"
+            "justify-content:space-between;gap:16px;flex-wrap:wrap;'>"
             "<div style='display:flex;align-items:center;gap:12px;'>"
             "<svg width='36' height='36' viewBox='0 0 36 36' role='img' "
             "aria-label='Shorts Maker logo'><rect x='2' y='2' width='32' "
             "height='32' rx='8' fill='#EC4899'/><path d='M14 12 L26 18 "
             "L14 24 Z' fill='#000000'/></svg>"
-            "<div><div style='font-size:20px;font-weight:800;color:#0F172A;"
+            "<div><div style='font-size:24px;font-weight:800;color:#0F172A;"
             "line-height:1.2;'>Shorts Maker</div>"
             "<div style='font-size:13px;color:#64748B;line-height:1.2;'>"
             "Free, local, no paid API</div></div>"
             "<span style='background:#EC4899;color:#000000;font-size:12px;"
             "font-weight:800;padding:4px 8px;border-radius:6px;'>FREE</span>"
             "</div>"
-            "<nav aria-label='Steps' style='display:flex;align-items:center;"
-            "gap:8px;font-size:13px;color:#64748B;font-weight:600;'>"
-            "<span style='color:#0F172A;'>1 Upload</span>"
-            "<span aria-hidden='true' style='color:#CBD5E1;'>/</span>"
-            "<span>2 Clips</span>"
-            "<span aria-hidden='true' style='color:#CBD5E1;'>/</span>"
-            "<span>3 Extras</span>"
-            "<span aria-hidden='true' style='color:#CBD5E1;'>/</span>"
-            "<span style='color:#BE185D;'>4 Export</span>"
+            "<nav class='sm-nav' aria-label='Steps' style='display:flex;"
+            "align-items:center;gap:4px;font-size:15px;color:#64748B;"
+            "font-weight:600;'>"
+            "<a style='color:#0F172A;text-decoration:none;'>1 Upload</a>"
+            "<a style='color:#64748B;text-decoration:none;'>2 Clips</a>"
+            "<a style='color:#64748B;text-decoration:none;'>3 Extras</a>"
+            "<a style='color:#BE185D;text-decoration:none;'>4 Export</a>"
             "</nav></header>"
-            "<p style='font-size:14px;color:#64748B;margin:12px 4px 0;'>"
-            "Long video in, 9:16 Shorts out. CapCut helper, "
-            "original voice only.</p>")
+            "<section style='background:#ffffff;border:1px solid #E2E8F0;"
+            "border-radius:12px;padding:20px;margin-top:16px;'>"
+            "<h2 style='font-size:22px;color:#0F172A;margin:0 0 4px;'>"
+            "Long video in, 9:16 Shorts out.</h2>"
+            "<p style='font-size:14px;color:#64748B;margin:0 0 16px;'>"
+            "CapCut helper, original voice only. No paid API.</p>"
+            "<div style='display:flex;gap:16px;flex-wrap:wrap;'>"
+            "<div style='flex:1;min-width:180px;'>"
+            "<div style='width:50px;height:2px;background:#EC4899;"
+            "margin-bottom:8px;'></div>"
+            "<div style='font-weight:700;color:#0F172A;'>1. Upload</div>"
+            "<div style='font-size:13px;color:#64748B;'>"
+            "Upload a long video or paste a YouTube URL.</div></div>"
+            "<div style='flex:1;min-width:180px;'>"
+            "<div style='width:50px;height:2px;background:#EC4899;"
+            "margin-bottom:8px;'></div>"
+            "<div style='font-weight:700;color:#0F172A;'>"
+            "2. Find hooks</div>"
+            "<div style='font-size:13px;color:#64748B;'>"
+            "Transcription runs once, best moments are scored.</div></div>"
+            "<div style='flex:1;min-width:180px;'>"
+            "<div style='width:50px;height:2px;background:#EC4899;"
+            "margin-bottom:8px;'></div>"
+            "<div style='font-weight:700;color:#0F172A;'>"
+            "3. Export 9:16</div>"
+            "<div style='font-size:13px;color:#64748B;'>"
+            "MP4 + SRT for CapCut, titles and hashtags included.</div>"
+            "</div></div></section>")
         state = gr.State({"video": None, "words": [], "candidates": [],
                           "transcript": ""})
 
@@ -963,31 +1001,55 @@ def build_demo():
                     meme_tick, meme_choice],
             outputs=[output_video, srt_file, export_status, titles_box])
 
-        # Footer v4 (2026-12-09, Haroon: footer still not right).
-        # v3 thin line was too plain and looked unfinished, it did
-        # not match the header card. Fix: footer is a proper bar,
-        # SAME style as the header (white card, 1px border, 12px
-        # radius, 16px 20px padding), so header and footer match.
-        # Left: small logo + Shorts Maker + copyright.
-        # Middle: Developed by Haroon Haider, bold.
-        # Right: Free, local, no paid API, v1.0 M1.
+        # Footer v5 (2026-12-09, Geeky-star template learned).
+        # Full multi-column footer, dark #24262b, container 1170px,
+        # 4 columns 25%, pink accent bar 50px x 2px under headings,
+        # links #bbbbbb hover white, responsive 50% / 100%.
         gr.HTML(
-            "<footer style='margin-top:32px;background:#ffffff;"
-            "border:1px solid #E2E8F0;border-radius:12px;padding:16px 20px;"
-            "display:flex;align-items:center;justify-content:space-between;"
-            "gap:12px 24px;flex-wrap:wrap;font-size:13px;color:#64748B;"
-            "line-height:1.5;'>"
-            "<span style='display:flex;align-items:center;gap:8px;'>"
-            "<svg width='24' height='24' viewBox='0 0 36 36' role='img' "
+            "<footer style='margin-top:32px;background:#24262b;"
+            "border-radius:12px;padding:40px 20px 20px;color:#bbbbbb;'>"
+            "<div style='max-width:1170px;margin:0 auto;display:flex;"
+            "flex-wrap:wrap;'>"
+            "<div class='sm-footer-col'>"
+            "<div style='display:flex;align-items:center;gap:8px;"
+            "margin-bottom:12px;'>"
+            "<svg width='28' height='28' viewBox='0 0 36 36' role='img' "
             "aria-label='Shorts Maker logo'><rect x='2' y='2' width='32' "
             "height='32' rx='8' fill='#EC4899'/><path d='M14 12 L26 18 "
             "L14 24 Z' fill='#000000'/></svg>"
-            "<span><span style='color:#0F172A;font-weight:700;'>"
-            "Shorts Maker</span> &copy; 2026</span></span>"
-            "<span style='color:#0F172A;font-weight:600;'>"
-            "Developed by Haroon Haider</span>"
-            "<span>Free, local, no paid API &middot; v1.0 M1</span>"
-            "</footer>")
+            "<span style='font-size:18px;font-weight:700;color:#ffffff;'>"
+            "Shorts Maker</span></div>"
+            "<p style='font-size:13px;color:#bbbbbb;margin:0;'>"
+            "Long video in, 9:16 Shorts out. CapCut helper.</p></div>"
+            "<div class='sm-footer-col'>"
+            "<h4 style='font-size:16px;color:#ffffff;font-weight:500;"
+            "margin:0 0 20px;'>Product</h4>"
+            "<div style='width:50px;height:2px;background:#EC4899;"
+            "margin:-12px 0 12px;'></div>"
+            "<div style='font-size:13px;line-height:2;'>Upload<br>Find hooks"
+            "<br>Export 9:16<br>Titles and hashtags</div></div>"
+            "<div class='sm-footer-col'>"
+            "<h4 style='font-size:16px;color:#ffffff;font-weight:500;"
+            "margin:0 0 20px;'>Platforms</h4>"
+            "<div style='width:50px;height:2px;background:#EC4899;"
+            "margin:-12px 0 12px;'></div>"
+            "<div style='font-size:13px;line-height:2;'>YouTube Shorts<br>"
+            "Instagram Reels<br>TikTok<br>Facebook Reels</div></div>"
+            "<div class='sm-footer-col'>"
+            "<h4 style='font-size:16px;color:#ffffff;font-weight:500;"
+            "margin:0 0 20px;'>About</h4>"
+            "<div style='width:50px;height:2px;background:#EC4899;"
+            "margin:-12px 0 12px;'></div>"
+            "<div style='font-size:13px;line-height:2;'>"
+            "Developed by Haroon Haider<br>Free, local tool<br>"
+            "No paid API<br>v1.0 M1</div></div>"
+            "</div>"
+            "<div style='max-width:1170px;margin:24px auto 0;padding-top:16px;"
+            "border-top:1px solid rgba(255,255,255,0.1);display:flex;"
+            "justify-content:space-between;gap:12px;flex-wrap:wrap;"
+            "font-size:13px;color:#bbbbbb;'>"
+            "<span>Shorts Maker &copy; 2026</span>"
+            "<span>Free, local, no paid API</span></div></footer>")
     return demo
 
 
