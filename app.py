@@ -876,17 +876,41 @@ def handle_save_transcript(state, edited_text):
     return state, "Transcript saved. It will be used for the SRT file."
 
 
-def handle_preview_clip(state, selected):
-    """Show the selected clip range in the preview player."""
+def handle_preview_clip(state, selected, start_adj=None, end_adj=None):
+    """Preview the selected clip range in the preview player.
+    Bug fix (Haroon 2026-12-09): this used to return the FULL source
+    video path, so Gradio showed the same video from the start and
+    the preview looked like nothing happened. Now it cuts the actual
+    clip (start to end) with FFmpeg and returns that file, so the
+    player shows only the clip."""
     if not state or not state.get("video") or not selected:
         return None, "Select a clip first."
     try:
         idx = int(selected[0].split()[1]) - 1
-        clip = state["candidates"][idx]
-        return state["video"], ("Clip %d: %s to %s. Use the player above, "
-                                "or adjust start / end and export."
-                                % (idx + 1, _fmt_time(clip["start"]),
-                                   _fmt_time(clip["end"])))
+        clip = dict(state["candidates"][idx])
+        if start_adj is not None and str(start_adj).strip() != "":
+            clip["start"] = max(0.0, float(start_adj))
+        if end_adj is not None and str(end_adj).strip() != "":
+            clip["end"] = min(float(end_adj), clip["end"] + 90)
+        if clip["end"] - clip["start"] < 1:
+            return None, "Clip is too short to preview."
+        if _ffmpeg() is None:
+            return None, "FFmpeg is not installed, preview is not available."
+        preview_path = CACHE_DIR / "preview_clip.mp4"
+        duration = float(clip["end"]) - float(clip["start"])
+        rc, _, err = _run([_ffmpeg(), "-y", "-v", "error",
+                           "-ss", str(float(clip["start"])),
+                           "-t", str(duration),
+                           "-i", str(state["video"]),
+                           "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                           "-preset", "veryfast", "-crf", "24",
+                           "-c:a", "aac", str(preview_path)])
+        if rc != 0 or not preview_path.exists():
+            return None, "Preview failed. " + err[:200]
+        return str(preview_path), ("Clip %d: %s to %s. Previewing only "
+                                   "this clip in the player above."
+                                   % (idx + 1, _fmt_time(clip["start"]),
+                                      _fmt_time(clip["end"])))
     except Exception:
         return None, "Could not read the selected clip."
 
@@ -1361,7 +1385,7 @@ def build_demo():
 
         preview_btn.click(
             fn=handle_preview_clip,
-            inputs=[state, clip_select],
+            inputs=[state, clip_select, start_adj, end_adj],
             outputs=[preview, preview_note])
 
         export_btn.click(
