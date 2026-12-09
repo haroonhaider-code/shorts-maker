@@ -42,6 +42,12 @@ bugs were found during testing and fixed by Team 5 (see below).
   clips never overlap.
 - Run: python -m unittest discover -s tests -v
 
+## Team 1 tests
+- tests/test_transcription.py (pytest): 10 passed in 34 s.
+  Covers probe, audio_extract, transcribe_video, edit_transcript,
+  transcript_text, transcript_to_srt. One warning only: the `slow`
+  pytest mark is not registered (cosmetic).
+
 ## Team 3 tests
 - tests/test_team3.py: ALL PASSED.
   Reframe blur/crop/scale all 1080x1920 H.264; captions ASS (13 lines)
