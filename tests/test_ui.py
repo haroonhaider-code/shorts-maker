@@ -188,6 +188,16 @@ def test_clip_duration_options():
     assert app.TRANSCRIBE_MODELS["Accurate - small (best for Urdu, slowest)"] == "small"
     assert "Transcription speed" in src
     assert '"-preset", "veryfast"' in src
+    # Completion estimate line: shows before Find Hooks, and the
+    # status after Find Hooks / Export says how long it took.
+    assert "Estimated completion time" in src
+    assert "estimate_time" in src
+    assert "Completed in" in src
+    video = Path(app.__file__).parent / "storage" / "test_video.mp4"
+    est = app.estimate_time(str(video), "Fast - tiny (fastest, less accurate)", False)
+    assert "Estimated:" in est and "total about" in est
+    est_skip = app.estimate_time(str(video), "Accurate - small (best for Urdu, slowest)", True)
+    assert "2 seconds" in est_skip
     # Platform first: select platform before upload, video is edited
     # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
     assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
