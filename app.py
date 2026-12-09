@@ -912,17 +912,22 @@ def build_demo():
                     meme_tick, meme_choice],
             outputs=[output_video, srt_file, export_status, titles_box])
 
-        # Professional footer: thin, not a card. Left: developer,
-        # centre: product + year, right: version + terms. Muted text,
-        # one pink rule is gone, a hairline divider is enough.
+        # Footer v3 (2026-12-09, Haroon: footer nhi sai lg rha).
+        # Problem with v2: three spread zones looked like a website
+        # footer, centre zone jumped around on narrow screens.
+        # Fix: two zones only, left and right, one line on desktop.
+        # Left: product + year + developer in one sentence.
+        # Right: terms + version. Hairline divider, no card, no pink.
         gr.HTML(
-            "<footer style='margin-top:24px;padding:12px 4px;"
+            "<footer style='margin-top:32px;padding:16px 4px 8px;"
             "border-top:1px solid #E2E8F0;"
             "display:flex;align-items:center;justify-content:space-between;"
-            "gap:12px;flex-wrap:wrap;font-size:13px;color:#64748B;'>"
+            "gap:8px 24px;flex-wrap:wrap;font-size:13px;color:#64748B;"
+            "line-height:1.5;'>"
+            "<span><span style='color:#0F172A;font-weight:700;'>"
+            "Shorts Maker</span> &copy; 2026, developed by "
             "<span style='color:#0F172A;font-weight:600;'>"
-            "Developed by Haroon Haider</span>"
-            "<span>Shorts Maker &copy; 2026</span>"
+            "Haroon Haider</span></span>"
             "<span>Free, local, no paid API &middot; v1.0 M1</span>"
             "</footer>")
     return demo
