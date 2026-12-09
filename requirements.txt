@@ -28,3 +28,7 @@ uvicorn>=0.29
 
 # Optional YouTube URL download (own / permitted videos only)
 yt-dlp>=2024.1.1
+
+# Second page only: free voiceover + topic-to-video (Edge TTS, no
+# key, no account). The main page and Gradio stay original-voice-only.
+edge-tts==7.4.2
