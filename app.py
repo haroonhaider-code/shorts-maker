@@ -1046,7 +1046,9 @@ def handle_load_project(project_name):
     status = ("Loaded saved project %s (%s). %d clips ready."
               % (project_name, data.get("saved_at", ""),
                  len(state["candidates"])))
-    return (state, status, rows, state["transcript"], state["video"],
+    # Preview stays hidden (None) until the user previews a clip:
+    # showing the full video there was confusing.
+    return (state, status, rows, state["transcript"], None,
             "Select clips below, then export.")
 
 
@@ -1123,10 +1125,16 @@ def handle_preview_clip(state, selected, start_adj=None, end_adj=None):
                            "-c:a", "aac", str(preview_path)])
         if rc != 0 or not preview_path.exists():
             return None, "Preview failed. " + err[:200]
-        return str(preview_path), ("Clip %d: %s to %s. Previewing only "
-                                   "this clip in the player above."
-                                   % (idx + 1, _fmt_time(clip["start"]),
-                                      _fmt_time(clip["end"])))
+        # Show the player now (it is hidden until a preview exists).
+        try:
+            import gradio as gr
+            shown = gr.update(value=str(preview_path), visible=True)
+        except Exception:  # noqa: BLE001
+            shown = str(preview_path)
+        return shown, ("Clip %d: %s to %s. Previewing only "
+                       "this clip in the player above."
+                       % (idx + 1, _fmt_time(clip["start"]),
+                          _fmt_time(clip["end"])))
     except Exception:
         return None, "Could not read the selected clip."
 
@@ -1250,7 +1258,19 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                      note,
                      " Cover thumbnail saved." if cover_path else ""))
         _progress(progress, 1.0, "Complete - export done.")
-        return exported[0], srt_path, status, titles_text, cover_path
+        # Show the result boxes now (they are hidden until an
+        # export exists). Without Gradio, return plain values.
+        try:
+            import gradio as gr
+            return (gr.update(value=exported[0], visible=True),
+                    gr.update(value=srt_path, visible=True) if srt_path
+                    else gr.update(visible=False),
+                    status,
+                    gr.update(value=titles_text, visible=True),
+                    gr.update(value=cover_path, visible=True) if cover_path
+                    else gr.update(visible=False))
+        except Exception:  # noqa: BLE001
+            return exported[0], srt_path, status, titles_text, cover_path
     except ValueError as exc:
         return None, None, "Error: " + str(exc), "", None
     except Exception as exc:  # noqa: BLE001 - UI must never crash
@@ -1338,9 +1358,14 @@ def build_demo():
         # Footer v6 is a simple credit bar, NOT the v5 4-column dark
         # footer (removed: Gradio overrode its text to unreadable
         # dark blue on dark bg).
+        # Header: professional graphics look (Haroon 2026-12-09, rated
+        # the old look 1/10). Navy gradient bar, white text, pink play
+        # logo and FREE badge. All colours explicit so Gradio cannot
+        # override them.
         gr.HTML(
-            "<header class='sm-header' style='background:#ffffff;"
-            "border:1px solid #E2E8F0;border-radius:12px;padding:8px 20px;"
+            "<header class='sm-header' style='background:linear-gradient("
+            "90deg,#0B2A5B 0%,#1E3A8A 60%,#DB2777 100%);"
+            "border-radius:12px;padding:12px 20px;"
             "min-height:70px;display:flex;align-items:center;"
             "justify-content:space-between;gap:16px;flex-wrap:wrap;'>"
             "<div style='display:flex;align-items:center;gap:12px;'>"
@@ -1348,20 +1373,20 @@ def build_demo():
             "aria-label='Shorts Maker logo'><rect x='2' y='2' width='32' "
             "height='32' rx='8' fill='#EC4899'/><path d='M14 12 L26 18 "
             "L14 24 Z' fill='#000000'/></svg>"
-            "<div><div style='font-size:24px;font-weight:800;color:#0F172A;"
+            "<div><div style='font-size:24px;font-weight:800;color:#ffffff;"
             "line-height:1.2;'>Shorts Maker</div>"
-            "<div style='font-size:13px;color:#64748B;line-height:1.2;'>"
+            "<div style='font-size:13px;color:#DBEAFE;line-height:1.2;'>"
             "Free, local, no paid API</div></div>"
             "<span style='background:#EC4899;color:#000000;font-size:13px;"
             "font-weight:800;padding:4px 8px;border-radius:6px;'>FREE</span>"
             "</div>"
             "<nav class='sm-nav' aria-label='Steps' style='display:flex;"
-            "align-items:center;gap:4px;font-size:15px;color:#64748B;"
+            "align-items:center;gap:4px;font-size:15px;color:#ffffff;"
             "font-weight:600;'>"
-            "<span style='color:#BE185D;'>1 Upload</span>"
-            "<span style='color:#64748B;'>&rarr; 2 Find hooks</span>"
-            "<span style='color:#64748B;'>&rarr; 3 Preview</span>"
-            "<span style='color:#64748B;'>&rarr; 4 Export</span>"
+            "<span style='color:#ffffff;'>1 Upload</span>"
+            "<span style='color:#FBCFE8;'>&rarr; 2 Find hooks</span>"
+            "<span style='color:#FBCFE8;'>&rarr; 3 Preview</span>"
+            "<span style='color:#FBCFE8;'>&rarr; 4 Export</span>"
             "</nav></header>"
             "<section style='background:#ffffff;border:1px solid #E2E8F0;"
             "border-radius:12px;padding:20px;margin-top:16px;'>"
@@ -1376,29 +1401,37 @@ def build_demo():
             "<span class='sm-pill'>Facebook Reels</span></div>"
             "<div style='display:flex;gap:16px;flex-wrap:wrap;'>"
             "<div style='flex:1;min-width:180px;'>"
-            "<div style='width:50px;height:2px;background:#EC4899;"
-            "margin-bottom:8px;'></div>"
+            "<div style='width:32px;height:32px;border-radius:50%;"
+            "background:#EC4899;color:#000000;font-weight:800;"
+            "display:flex;align-items:center;justify-content:center;"
+            "margin-bottom:8px;'>1</div>"
             "<div style='font-weight:700;color:#0F172A;'>Upload</div>"
             "<div style='font-size:13px;color:#64748B;'>"
             "Upload a long video or paste a YouTube URL.</div></div>"
             "<div style='flex:1;min-width:180px;'>"
-            "<div style='width:50px;height:2px;background:#EC4899;"
-            "margin-bottom:8px;'></div>"
+            "<div style='width:32px;height:32px;border-radius:50%;"
+            "background:#0B2A5B;color:#ffffff;font-weight:800;"
+            "display:flex;align-items:center;justify-content:center;"
+            "margin-bottom:8px;'>2</div>"
             "<div style='font-weight:700;color:#0F172A;'>"
             "Find hooks</div>"
             "<div style='font-size:13px;color:#64748B;'>"
             "Transcription runs once, best moments are scored.</div></div>"
             "<div style='flex:1;min-width:180px;'>"
-            "<div style='width:50px;height:2px;background:#EC4899;"
-            "margin-bottom:8px;'></div>"
+            "<div style='width:32px;height:32px;border-radius:50%;"
+            "background:#0B2A5B;color:#ffffff;font-weight:800;"
+            "display:flex;align-items:center;justify-content:center;"
+            "margin-bottom:8px;'>3</div>"
             "<div style='font-weight:700;color:#0F172A;'>"
             "Preview</div>"
             "<div style='font-size:13px;color:#64748B;'>"
             "Watch only that clip. Check if it is correct, "
             "adjust the start or end if it is not.</div></div>"
             "<div style='flex:1;min-width:180px;'>"
-            "<div style='width:50px;height:2px;background:#EC4899;"
-            "margin-bottom:8px;'></div>"
+            "<div style='width:32px;height:32px;border-radius:50%;"
+            "background:#0B2A5B;color:#ffffff;font-weight:800;"
+            "display:flex;align-items:center;justify-content:center;"
+            "margin-bottom:8px;'>4</div>"
             "<div style='font-weight:700;color:#0F172A;'>"
             "Export 9:16</div>"
             "<div style='font-size:13px;color:#64748B;'>"
@@ -1441,22 +1474,25 @@ def build_demo():
                 video_input = gr.File(
                     label="Upload video (MP4, MOV, MKV, WebM)",
                     file_types=[".mp4", ".mov", ".mkv", ".webm"])
-                # Saved projects (auto-save): load a project after
-                # closing the software, or delete one you no longer need.
-                saved_projects = list_saved_projects()
-                project_choice = gr.Dropdown(
-                    choices=saved_projects if saved_projects
-                    else ["(no saved projects)"],
-                    value=saved_projects[0] if saved_projects
-                    else "(no saved projects)",
-                    label="Saved projects (auto-save)")
-                with gr.Row():
-                    load_project_btn = gr.Button("Load Saved Project")
-                    delete_project_btn = gr.Button("Delete Saved Project")
-                project_note = gr.Textbox(
-                    label="Saved project", lines=2, interactive=False,
-                    value="Projects auto-save when Find Hooks finishes. "
-                          "Close the software, reopen it, load the project.")
+                # Saved projects (auto-save) tucked away: most of the
+                # time the user does not need them, they made Step 1
+                # very long (Haroon screenshot 2026-12-09, rated 1/10).
+                with gr.Accordion("Saved projects (auto-save)",
+                                  open=False):
+                    saved_projects = list_saved_projects()
+                    project_choice = gr.Dropdown(
+                        choices=saved_projects if saved_projects
+                        else ["(no saved projects)"],
+                        value=saved_projects[0] if saved_projects
+                        else "(no saved projects)",
+                        label="Saved projects (auto-save)")
+                    with gr.Row():
+                        load_project_btn = gr.Button("Load Saved Project")
+                        delete_project_btn = gr.Button("Delete Saved Project")
+                    project_note = gr.Textbox(
+                        label="Saved project", lines=2, interactive=False,
+                        value="Projects auto-save when Find Hooks finishes. "
+                              "Close the software, reopen it, load the project.")
                 estimate_box = gr.Textbox(
                     label="Estimated completion time",
                     lines=2, interactive=False,
@@ -1468,40 +1504,48 @@ def build_demo():
                 gr.Markdown("Use your own content or content you have "
                             "permission to use. Downloading other creators' "
                             "videos may break platform rules.")
-                language = gr.Dropdown(
-                    choices=LANGUAGES, value="auto",
-                    label="Video language")
-                transcribe_model = gr.Dropdown(
-                    choices=list(TRANSCRIBE_MODELS.keys()),
-                    value="Accurate - small (best for Urdu, slowest)",
-                    label="Transcription speed (processing slow? choose Fast)",
-                    info="Tiny is about 4x faster on CPU but less "
-                         "accurate. Small is best for Urdu. First run on "
-                         "a video is slow, second run uses the cache and "
-                         "is fast.")
-                skip_transcription = gr.Checkbox(
-                    label="Skip transcription (fastest - audio only)",
-                    value=False,
-                    info="Tick this if processing is stuck or too slow. "
-                         "Hooks are found from audio energy only, no "
-                         "text, no SRT. A 2:41 video finishes in seconds.")
-                captions_on = gr.Checkbox(
-                    label="Captions ON (burn captions into the video)",
-                    value=False,
-                    info="Default OFF. OFF means no captions are burned in. "
-                         "Transcription still runs once for hook detection.")
-                caption_style = gr.Dropdown(
-                    choices=CAPTION_STYLES, value="yellow highlight",
-                    interactive=False,
-                    label="Caption style (only used when captions are ON)")
-                clip_duration = gr.Dropdown(
-                    choices=CLIP_DURATIONS, value="30 seconds",
-                    label="Clip duration")
-                custom_duration = gr.Number(
-                    label="Custom duration in seconds (5 to 90)",
-                    value=None, interactive=False,
-                    info="Only used when Clip duration is Custom. "
-                         "90 seconds is for Facebook Reels and TikTok.")
+                # Settings tucked away in an accordion: the main flow
+                # is platform + upload + Find Hooks, settings are used
+                # rarely and made the page very long and confusing.
+                with gr.Accordion(
+                        "Settings - language, speed, captions, duration",
+                        open=False):
+                    language = gr.Dropdown(
+                        choices=LANGUAGES, value="auto",
+                        label="Video language")
+                    transcribe_model = gr.Dropdown(
+                        choices=list(TRANSCRIBE_MODELS.keys()),
+                        value="Accurate - small (best for Urdu, slowest)",
+                        label="Transcription speed (processing slow? choose Fast)",
+                        info="Tiny is about 4x faster on CPU but less "
+                             "accurate. Small is best for Urdu. First run on "
+                             "a video is slow, second run uses the cache and "
+                             "is fast.")
+                    skip_transcription = gr.Checkbox(
+                        label="Skip transcription (fastest - audio only)",
+                        value=False,
+                        info="Tick this if processing is stuck or too slow. "
+                             "Hooks are found from audio energy only, no "
+                             "text, no SRT. A 2:41 video finishes in seconds.")
+                    captions_on = gr.Checkbox(
+                        label="Captions ON (burn captions into the video)",
+                        value=False,
+                        info="Default OFF. OFF means no captions are burned in. "
+                             "Transcription still runs once for hook detection.")
+                    caption_style = gr.Dropdown(
+                        choices=CAPTION_STYLES, value="yellow highlight",
+                        interactive=False,
+                        label="Caption style (only used when captions are ON)")
+                    clip_duration = gr.Dropdown(
+                        choices=CLIP_DURATIONS, value="30 seconds",
+                        label="Clip duration")
+                    # Textbox, not Number: Gradio 6 renders Number with
+                    # value=None as 0 (seen in Haroon's screenshot).
+                    custom_duration = gr.Textbox(
+                        label="Custom duration in seconds (5 to 90)",
+                        placeholder="e.g. 45", interactive=False,
+                        info="Only used when Clip duration is Custom. "
+                             "90 seconds is for Facebook Reels and TikTok.")
                 find_btn = gr.Button("Find Hooks", variant="primary")
                 status = gr.Textbox(label="Status", lines=3, interactive=False)
 
@@ -1543,9 +1587,12 @@ def build_demo():
                 # taake pata chale video yahan se sahi hai ya nahi).
                 # It used to be in Step 1 as "Source video preview",
                 # far from the button, so users missed it.
+                # Hidden until a preview is actually made: empty
+                # players made the page very long (Haroon 2026-12-09).
                 preview = gr.Video(
                     label="Clip preview - check if this clip is correct "
-                          "before export")
+                          "before export",
+                    visible=False)
                 # Preview guide (Haroon 2026-12-09): the preview was
                 # confusing, so how it works is written under it.
                 gr.Markdown(
@@ -1624,12 +1671,15 @@ def build_demo():
                                        variant="primary")
                 export_status = gr.Textbox(label="Export status", lines=3,
                                            interactive=False)
-                output_video = gr.Video(label="Exported clip")
-                srt_file = gr.File(label="SRT file for CapCut")
-                cover_file = gr.File(label="Cover thumbnail (JPG)")
+                # Hidden until an export exists: empty boxes made the
+                # page very long (Haroon screenshot 2026-12-09).
+                output_video = gr.Video(label="Exported clip", visible=False)
+                srt_file = gr.File(label="SRT file for CapCut", visible=False)
+                cover_file = gr.File(label="Cover thumbnail (JPG)",
+                                     visible=False)
                 titles_box = gr.Textbox(
                     label="Titles and SEO hashtags for upload time",
-                    lines=10, interactive=False)
+                    lines=10, interactive=False, visible=False)
 
         def _refresh_choices(rows_state):
             labels = []
