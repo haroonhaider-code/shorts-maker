@@ -272,6 +272,7 @@ core_captions = _try_import("core.captions")
 core_export = _try_import("core.export")
 core_meme = _try_import("core.meme")
 core_photo = _try_import("core.photo")
+core_music = _try_import("core.music")
 
 try:
     import numpy as np
@@ -1164,13 +1165,29 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                   caption_style, platform, photo_file, photo_side,
                   meme_tick, meme_choice, cover_tick=False,
                   video_size="9:16 Reel - 1080x1920",
+                  music_tick=False, music_path=None,
                   progress=_DEFAULT_PROGRESS):
     """Step 2: cut the selected clips, convert to the chosen size,
-    export MP4 + SRT. Returns (video, srt, status, titles, cover)."""
+    export MP4 + SRT. Returns (video, srt, status, titles, cover).
+    Background music (optional, default OFF): when music_tick is
+    True, the user's own music file is mixed UNDER the original
+    voice at low volume (0.15). The original voice is never replaced
+    and no voiceover is ever added."""
     if not state or not state.get("video"):
         return None, None, "No video yet. Run Find Hooks first.", "", None
     if not selected:
         return None, None, "Select at least one clip to export.", "", None
+    # Background music: validate before any export work starts.
+    stored_music = None
+    if music_tick:
+        if core_music is None:
+            return (None, None,
+                    "Error: Background music is not available "
+                    "(music module missing).", "", None)
+        try:
+            stored_music = core_music.save_music(music_path)
+        except ValueError as exc:
+            return None, None, "Error: " + str(exc), "", None
     try:
         started = time.time()
         video_path = state["video"]
@@ -1215,6 +1232,14 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                         photo_path=photo, photo_side=photo_side,
                         video_size=video_size,
                         caption_style=caption_style)
+            # Background music, tick-gated: mix the user's own music
+            # under the original voice, then replace the export.
+            if music_tick and stored_music:
+                mixed_path = out_path.with_name(
+                    out_path.stem + "_music.mp4")
+                core_music.mix_music(str(out_path), stored_music,
+                                     str(mixed_path))
+                os.replace(str(mixed_path), str(out_path))
             exported.append(str(out_path))
             if cover_tick and cover_path is None:
                 cover_name = "%s_clip%d_cover.jpg" % (stem, idx + 1)
@@ -1250,13 +1275,15 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
         status = ("Exported %d clip(s) for %s, %s, H.264 + AAC, "
                   "CRF 24. Completed in %d seconds. Captions %s. "
                   "Original voice only, no voiceover."
-                  "%s%s"
+                  "%s%s%s"
                   % (len(exported), platform, video_size,
                      int(time.time() - started),
                      "burned in (" + caption_style + ")" if captions_on
                      else "OFF, SRT file provided for CapCut",
                      note,
-                     " Cover thumbnail saved." if cover_path else ""))
+                     " Cover thumbnail saved." if cover_path else "",
+                     " Background music added (your own file, quiet, "
+                     "under the original voice)." if music_tick else ""))
         _progress(progress, 1.0, "Complete - export done.")
         # Show the result boxes now (they are hidden until an
         # export exists). Without Gradio, return plain values.
@@ -1669,6 +1696,18 @@ def build_demo():
                     gr.Markdown("No memes found in meme-storage yet. "
                                 "Upload a meme video above, or copy meme "
                                 "videos into the meme-storage folder.")
+                # Background music (MoneyPrinterTurbo feature, free
+                # version): optional, default OFF. The user's OWN
+                # music file, mixed quietly UNDER the original voice
+                # at export. No voiceover, no download, no paid API.
+                music_tick = gr.Checkbox(
+                    label="Add background music (optional, under your voice)",
+                    value=False,
+                    info="Ticked = your music plays quietly under the "
+                         "original voice. Not ticked = no music.")
+                music_upload = gr.File(
+                    label="Upload your own music file (MP3, WAV)",
+                    file_types=[".mp3", ".wav", ".ogg", ".m4a", ".flac"])
             with gr.Column(elem_classes="sm-step-card sm-step-section"):
                 gr.Markdown("## Step 4: Export")
                 gr.Markdown("Last step: tick the clips in Step 2, preview "
@@ -1796,7 +1835,8 @@ def build_demo():
             fn=handle_export,
             inputs=[state, clip_select, start_adj, end_adj, captions_on,
                     caption_style, platform, photo_input, photo_side,
-                    meme_tick, meme_choice, cover_tick, video_size],
+                    meme_tick, meme_choice, cover_tick, video_size,
+                    music_tick, music_upload],
             outputs=[output_video, srt_file, export_status, titles_box,
                      cover_file])
 
@@ -1806,11 +1846,18 @@ def build_demo():
         # screenshot. Haroon: no need for those columns, remove them.
         # Simple credit footer only, light, matching header, every
         # span has an EXPLICIT colour so Gradio cannot override it.
+        # Footer tile look (Haroon 2026-12-09, screenshot): the footer
+        # gets the SAME card look as the step tiles - soft card
+        # background, 3px gradient strip on top, soft shadow.
         gr.HTML(
-            "<footer style='margin-top:32px;background:#ffffff;"
+            "<footer style='margin-top:32px;background:#F8FAFC;"
             "border:1px solid #E2E8F0;border-radius:12px;padding:16px 20px;"
+            "position:relative;overflow:hidden;"
+            "box-shadow:0 1px 3px rgba(15,23,42,0.08);"
             "display:flex;align-items:center;justify-content:space-between;"
             "gap:12px;flex-wrap:wrap;font-size:14px;line-height:1.5;'>"
+            "<div style='position:absolute;top:0;left:0;right:0;height:3px;"
+            "background:linear-gradient(90deg,#EC4899,#0B2A5B);'></div>"
             "<span style='color:#0F172A;font-weight:700;'>"
             "Shorts Maker &copy; 2026</span>"
             "<span style='color:#0F172A;font-weight:600;'>"
