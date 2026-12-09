@@ -63,8 +63,78 @@ if str(BASE_DIR) not in sys.path:
 STORAGE_DIR = BASE_DIR / "storage"
 CACHE_DIR = STORAGE_DIR / "cache"
 OUTPUT_DIR = STORAGE_DIR / "outputs"
-for _d in (CACHE_DIR, OUTPUT_DIR):
+# Auto-save (Haroon 2026-12-09): projects + a copy of the uploaded
+# video, so closing the software does not lose the work. Gradio's
+# upload temp files disappear on restart, so the video itself must
+# be copied into storage/videos/ too.
+PROJECTS_DIR = STORAGE_DIR / "projects"
+VIDEOS_DIR = STORAGE_DIR / "videos"
+for _d in (CACHE_DIR, OUTPUT_DIR, PROJECTS_DIR, VIDEOS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
+
+
+def _safe_stem(name):
+    stem = Path(str(name)).stem
+    return "".join(c if c.isalnum() or c in ("-", "_") else "_"
+                   for c in stem) or "video"
+
+
+def save_project(state, platform="YouTube Shorts", clip_duration="30 seconds"):
+    """Auto-save a project to storage/projects/<stem>.json.
+    Saves video path, words, candidates, transcript, platform and
+    clip duration. Never raises: a failed save must not fail the run."""
+    if not state or not state.get("video"):
+        return None
+    try:
+        video_path = Path(str(state["video"]))
+        size = video_path.stat().st_size if video_path.exists() else 0
+        data = {
+            "video": str(state["video"]),
+            "stem": _safe_stem(video_path.name),
+            "file_size": size,
+            "platform": platform,
+            "clip_duration": clip_duration,
+            "words": state.get("words", []),
+            "candidates": state.get("candidates", []),
+            "transcript": state.get("transcript", ""),
+            "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        path = PROJECTS_DIR / (data["stem"] + ".json")
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                        encoding="utf-8")
+        return str(path)
+    except Exception:
+        return None
+
+
+def load_project(video_path):
+    """Load an auto-saved project for a video, or None.
+    Matches by stem + file size, so a different video with the same
+    name does not restore stale clips."""
+    try:
+        path = Path(str(video_path))
+        project_file = PROJECTS_DIR / (_safe_stem(path.name) + ".json")
+        if not project_file.exists():
+            return None
+        data = json.loads(project_file.read_text(encoding="utf-8"))
+        if data.get("file_size") and path.exists():
+            if int(data["file_size"]) != int(path.stat().st_size):
+                return None
+        if not data.get("candidates"):
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def list_saved_projects():
+    """Names of auto-saved projects, newest first."""
+    try:
+        files = sorted(PROJECTS_DIR.glob("*.json"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)
+        return [p.stem for p in files]
+    except Exception:
+        return []
 
 # Meme storage: shorts-maker/meme-storage/
 # BUG FIX 2026-12-09: old code checked BASE_DIR.parent first.
@@ -818,6 +888,37 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         else:
             return (state, "Please upload a video file or paste a YouTube URL.",
                     [], "", None, "No video yet.")
+        # Auto-save: copy the uploaded video into storage/videos/,
+        # so it survives a restart (Gradio temp uploads do not).
+        # YouTube downloads are already in storage/, keep them there.
+        try:
+            src = Path(str(video_path))
+            saved_copy = VIDEOS_DIR / src.name
+            if src.exists() and src.resolve() != saved_copy.resolve():
+                if not saved_copy.exists() or (
+                        saved_copy.stat().st_size != src.stat().st_size):
+                    shutil.copy(str(src), str(saved_copy))
+                video_path = str(saved_copy)
+        except Exception:
+            pass
+        # Auto-save restore: same video already processed? Load the
+        # saved clips instead of transcribing again (seconds, not minutes).
+        saved = load_project(video_path)
+        if saved is not None:
+            words = saved.get("words", [])
+            candidates = saved.get("candidates", [])
+            transcript_text = saved.get("transcript", "")
+            state.update({"video": str(video_path), "words": words,
+                          "candidates": candidates,
+                          "transcript": transcript_text})
+            rows = [[i + 1, _fmt_time(c["start"]), _fmt_time(c["end"]),
+                     c["score"], c["reason"]]
+                    for i, c in enumerate(candidates)]
+            status = ("Project restored from auto-save (%s). Found %d "
+                      "clips. No re-transcription needed."
+                      % (saved.get("saved_at", ""), len(candidates)))
+            return (state, status, rows, transcript_text, video_path,
+                    "Select clips below, then export.")
         info = probe_video(video_path)
         if not info["has_audio"]:
             return (state, "Error: this video has no audio track. "
@@ -843,6 +944,7 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         transcript_text = " ".join(w["text"] for w in words) if words else ""
         state.update({"video": str(video_path), "words": words,
                       "candidates": candidates, "transcript": transcript_text})
+        save_project(state, platform, clip_duration)
         rows = [[i + 1, _fmt_time(c["start"]), _fmt_time(c["end"]),
                  c["score"], c["reason"]] for i, c in enumerate(candidates)]
         labels = ["Clip %d - %s to %s - Score %s" % (i + 1, _fmt_time(c["start"]),
@@ -850,8 +952,8 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                                                       c["score"])
                   for i, c in enumerate(candidates)]
         status = ("Found %d clips of %s seconds for %s from a %s video "
-                  "(%dx%d). Completed in %d seconds. %s Captions are %s, "
-                  "so captions will %sbe burned in."
+                  "(%dx%d). Completed in %d seconds. Project auto-saved. "
+                  "%s Captions are %s, so captions will %sbe burned in."
                   % (len(candidates), int(clip_len), platform,
                      _fmt_time(info["duration"]),
                      info["width"], info["height"],
@@ -868,12 +970,81 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
 
 def handle_save_transcript(state, edited_text):
     """Save the edited transcript text. Word timestamps stay the same;
-    the edited text is what the SRT file will use."""
+    the edited text is what the SRT file will use. Also auto-saves
+    the project, so the edit survives closing the software."""
     if not state or not state.get("words"):
         return state, "No transcript to save yet. Run Find Hooks first."
     state = dict(state)
     state["transcript"] = edited_text or ""
-    return state, "Transcript saved. It will be used for the SRT file."
+    save_project(state)
+    return state, "Transcript saved and project auto-saved. It will be used for the SRT file."
+
+
+def handle_load_project(project_name):
+    """Load a saved project by name. Returns (state, status, rows,
+    transcript, preview video, preview note)."""
+    empty = ({"video": None, "words": [], "candidates": [], "transcript": ""},
+             "Select a saved project first.", [], "", None, "No project loaded.")
+    if not project_name:
+        return empty
+    try:
+        data = json.loads((PROJECTS_DIR / (str(project_name) + ".json"))
+                          .read_text(encoding="utf-8"))
+    except Exception:
+        return empty[0], "Could not load that project.", [], "", None, "Load failed."
+    state = {"video": data.get("video"), "words": data.get("words", []),
+             "candidates": data.get("candidates", []),
+             "transcript": data.get("transcript", "")}
+    rows = [[i + 1, _fmt_time(c["start"]), _fmt_time(c["end"]),
+             c["score"], c["reason"]]
+            for i, c in enumerate(state["candidates"])]
+    status = ("Loaded saved project %s (%s). %d clips ready."
+              % (project_name, data.get("saved_at", ""),
+                 len(state["candidates"])))
+    return (state, status, rows, state["transcript"], state["video"],
+            "Select clips below, then export.")
+
+
+def handle_delete_project(project_name):
+    """Delete a saved project (Haroon 2026-12-09: delete option bhi).
+    Deletes the project JSON and the saved video copy in
+    storage/videos/ (the user's original file is untouched).
+    Exported clips in storage/outputs/ are NOT deleted.
+    Returns (dropdown update, note)."""
+    if not project_name:
+        return gr_update_project_dropdown(), "Select a saved project to delete first."
+    try:
+        project_file = PROJECTS_DIR / (str(project_name) + ".json")
+        video_name = None
+        if project_file.exists():
+            try:
+                data = json.loads(project_file.read_text(encoding="utf-8"))
+                video_name = Path(str(data.get("video", ""))).name
+            except Exception:
+                video_name = None
+            project_file.unlink()
+        if video_name:
+            video_copy = VIDEOS_DIR / video_name
+            if video_copy.exists():
+                video_copy.unlink()
+        return (gr_update_project_dropdown(),
+                "Deleted saved project %s. Exported clips were kept."
+                % project_name)
+    except Exception as exc:  # noqa: BLE001
+        return gr_update_project_dropdown(), "Could not delete: %s" % exc
+
+
+def gr_update_project_dropdown():
+    """Dropdown update for the saved projects list."""
+    try:
+        import gradio as gr
+        projects = list_saved_projects()
+        if projects:
+            return gr.update(choices=projects, value=projects[0])
+        return gr.update(choices=["(no saved projects)"],
+                         value="(no saved projects)")
+    except Exception:
+        return None
 
 
 def handle_preview_clip(state, selected, start_adj=None, end_adj=None):
@@ -1183,6 +1354,22 @@ def build_demo():
                 video_input = gr.File(
                     label="Upload video (MP4, MOV, MKV, WebM)",
                     file_types=[".mp4", ".mov", ".mkv", ".webm"])
+                # Saved projects (auto-save): load a project after
+                # closing the software, or delete one you no longer need.
+                saved_projects = list_saved_projects()
+                project_choice = gr.Dropdown(
+                    choices=saved_projects if saved_projects
+                    else ["(no saved projects)"],
+                    value=saved_projects[0] if saved_projects
+                    else "(no saved projects)",
+                    label="Saved projects (auto-save)")
+                with gr.Row():
+                    load_project_btn = gr.Button("Load Saved Project")
+                    delete_project_btn = gr.Button("Delete Saved Project")
+                project_note = gr.Textbox(
+                    label="Saved project", lines=1, interactive=False,
+                    value="Projects auto-save when Find Hooks finishes. "
+                          "Close the software, reopen it, load the project.")
                 estimate_box = gr.Textbox(
                     label="Estimated completion time",
                     lines=2, interactive=False,
@@ -1384,6 +1571,18 @@ def build_demo():
             fn=handle_save_transcript,
             inputs=[state, transcript_box],
             outputs=[state, save_note])
+
+        load_project_btn.click(
+            fn=handle_load_project,
+            inputs=[project_choice],
+            outputs=[state, status, clip_table, transcript_box, preview,
+                     preview_note]).then(
+            fn=_refresh_choices, inputs=[state], outputs=[clip_select])
+
+        delete_project_btn.click(
+            fn=handle_delete_project,
+            inputs=[project_choice],
+            outputs=[project_choice, project_note])
 
         meme_upload_btn.click(
             fn=handle_upload_meme,
