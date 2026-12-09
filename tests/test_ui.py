@@ -200,16 +200,31 @@ def test_clip_duration_options():
     assert app.TRANSCRIBE_MODELS["Accurate - small (best for Urdu, slowest)"] == "small"
     assert "Transcription speed" in src
     assert '"-preset", "veryfast"' in src
-    # Completion estimate line: shows before Find Hooks, and the
-    # status after Find Hooks / Export says how long it took.
-    assert "Estimated completion time" in src
+    # Completion line (Haroon 2026-12-09): the old "Estimated
+    # completion time" processing count under the pasted link was
+    # replaced with a completion line. estimate_time still exists
+    # (used in the progress bar text), and the status after Find
+    # Hooks / Export says how long it took.
+    assert "Estimated completion time" not in src
     assert "estimate_time" in src
     assert "Completed in" in src
+    assert "completion_box" in src
+    assert 'label="Completion"' in src
     video = Path(app.__file__).parent / "storage" / "test_video.mp4"
     est = app.estimate_time(str(video), "Fast - tiny (fastest, less accurate)", False)
     assert "Estimated:" in est and "total about" in est
     est_skip = app.estimate_time(str(video), "Accurate - small (best for Urdu, slowest)", True)
     assert "2 seconds" in est_skip
+    assert app._completion_line(
+        "Found 2 clips of 30 seconds for YouTube Shorts from a 1:00 "
+        "video (478x850). Completed in 12 seconds. Project auto-saved."
+    ) == "Completed in 12 seconds - 2 clips found."
+    assert app._completion_line(
+        "No clips found. The video may be too short."
+    ) == "Completed - no clips found."
+    assert app._completion_line(
+        "Error: something broke.") == "Not completed - see status."
+    assert app._completion_line("") == "Not completed yet."
     # Preview must return a cut clip file, not the full source video.
     state = {"video": str(video), "words": [],
              "candidates": [{"start": 0.0, "end": 30.0, "score": 50,
