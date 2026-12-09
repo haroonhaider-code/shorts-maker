@@ -10,8 +10,10 @@ Design notes (read before changing):
   BASE_DIR and CREATE storage/ (projects, videos, outputs, cache)
   under it at runtime. In a onefile bundle __file__ points into a
   read-only temp dir (_MEIPASS) and every write would fail. In onedir
-  mode the exe runs from the bundle folder, so storage/ is created
-  next to ShortsMaker.exe and the app works unchanged, no code edits.
+  mode the frozen modules live in _internal/, so storage/ is created
+  at _internal/storage next to the bundled code and the app works
+  unchanged, no code edits. (Verified in the Linux VM smoke test:
+  _internal/storage was created and Find Hooks saved a project there.)
 - Entry point is launcher.py (not server.py): it starts uvicorn on
   127.0.0.1:8000 and opens the browser at the main page once ready.
 - web/ is bundled as data so the custom frontend + second page work.
