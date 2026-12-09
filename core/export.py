@@ -42,6 +42,19 @@ PRESETS = {
     },
 }
 
+# Clip speeds export_clip() accepts. atempo keeps the pitch natural
+# (no chipmunk effect). 2.0x chains two atempo filters at sqrt(2)
+# each instead of one atempo=2.0 at the edge of its range.
+VALID_SPEEDS = (0.5, 1.0, 1.5, 2.0)
+
+
+def _atempo_chain(speed):
+    """atempo filter chain for a speed: one filter, except 2.0x which
+    chains two sqrt(2) filters (product 2.0)."""
+    if speed == 2.0:
+        return "atempo=1.41421356,atempo=1.41421356"
+    return "atempo=%s" % (speed,)
+
 
 def _run(cmd):
     """Run FFmpeg, raise a readable error on failure."""
@@ -95,7 +108,8 @@ def cut_clip(input_path, output_path, start, end, crf=DEFAULT_CRF):
 def export_clip(input_path, output_path, start, end, preset="youtube_shorts",
                 reframe_mode="blur", ass_path=None, photo_path=None,
                 photo_side="right", meme_path=None, meme_at=None,
-                meme_ticked=False, srt_path=None, words=None):
+                meme_ticked=False, srt_path=None, words=None,
+                speed=1.0, fade_seconds=0.0):
     """Full export pipeline for one clip. Returns a result dict.
 
     Steps, in order: cut -> reframe to 9:16 -> photo (optional, skipped
@@ -104,18 +118,39 @@ def export_clip(input_path, output_path, start, end, preset="youtube_shorts",
     Each step writes a temp file, so a failure points at one step.
     If srt_path and words are given, the separate SRT for CapCut is
     also written.
+    speed: clip speed, one of 0.5 / 1.0 / 1.5 / 2.0. The output
+    duration is (end - start) / speed. Default 1.0 keeps today's
+    behaviour. Applied in the final pass only, so the cut / reframe /
+    photo / meme / caption steps all work in the original time base
+    and stay in sync (captions are burned before this pass, so they
+    speed up with the video). Audio pitch stays natural (atempo).
+    fade_seconds: fade in at the clip start and fade out at the clip
+    end, video + audio, in seconds. 0.0 (default) means no fade.
+    A fade longer than half the clip is clamped to half the clip.
+    Note: the separate SRT is written from words as given; with
+    speed != 1.0 its times no longer match the sped-up video.
     """
     from core.captions import write_srt  # local import, avoids cycles
     from core.meme import insert_meme
     from core.photo import place_photo
     from core.reframe import reframe_video
 
+    speed = float(speed)
+    if speed not in VALID_SPEEDS:
+        raise ValueError(
+            "speed must be one of 0.5, 1.0, 1.5, 2.0, got %r." % (speed,))
+    fade_seconds = float(fade_seconds)
+    if fade_seconds < 0:
+        raise ValueError(
+            "fade_seconds must be >= 0, got %r." % (fade_seconds,))
+
     preset_info = PRESETS.get(preset, PRESETS["youtube_shorts"])
     crf = int(preset_info["crf"])
     duration = float(end) - float(start)
-    if duration > float(preset_info["max_duration_sec"]):
+    out_duration = duration / speed
+    if out_duration > float(preset_info["max_duration_sec"]):
         raise ValueError(
-            f"Clip is {duration:.1f}s, over the "
+            f"Clip is {out_duration:.1f}s, over the "
             f"{preset_info['label']} limit of {preset_info['max_duration_sec']}s."
         )
 
@@ -159,6 +194,35 @@ def export_clip(input_path, output_path, start, end, preset="youtube_shorts",
         # in sync). No -shortest: if a meme insert made the video
         # longer, the audio simply ends earlier instead of truncating
         # the video.
+        #
+        # Speed + fade are applied here only. setpts/atempo change the
+        # time base, so the fade-out start is computed from the sped
+        # durations: the video may be longer than the audio when a
+        # meme insert extended it, so each stream gets its own.
+        # With speed=1.0 and fade_seconds=0.0 both lists stay empty
+        # and the FFmpeg command is exactly the old one.
+        video_filters = []
+        audio_filters = []
+        if speed != 1.0:
+            video_filters.append("setpts=PTS/%s" % (speed,))
+            audio_filters.append(_atempo_chain(speed))
+        if fade_seconds > 0:
+            try:
+                video_src_duration = get_duration(current)
+            except Exception:
+                video_src_duration = duration
+            video_out = video_src_duration / speed
+            audio_out = duration / speed
+            v_fade = min(fade_seconds, video_out / 2.0)
+            a_fade = min(fade_seconds, audio_out / 2.0)
+            if v_fade > 0:
+                video_filters.append("fade=t=in:st=0:d=%s" % (v_fade,))
+                video_filters.append(
+                    "fade=t=out:st=%s:d=%s" % (video_out - v_fade, v_fade))
+            if a_fade > 0:
+                audio_filters.append("afade=t=in:st=0:d=%s" % (a_fade,))
+                audio_filters.append(
+                    "afade=t=out:st=%s:d=%s" % (audio_out - a_fade, a_fade))
         cut_has_audio = False
         try:
             probe_result = _run([
@@ -171,24 +235,34 @@ def export_clip(input_path, output_path, start, end, preset="youtube_shorts",
         except Exception:
             cut_has_audio = False
         if cut_has_audio:
-            _run([
+            cmd = [
                 "ffmpeg", "-y",
                 "-i", str(current),
                 "-i", str(cut),
                 "-map", "0:v", "-map", "1:a",
+            ]
+            if video_filters:
+                cmd += ["-vf", ",".join(video_filters)]
+            if audio_filters:
+                cmd += ["-af", ",".join(audio_filters)]
+            cmd += [
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", str(crf),
                 "-preset", "veryfast",
                 "-c:a", "aac", "-movflags", "+faststart",
                 str(output_path),
-            ])
+            ]
+            _run(cmd)
         else:
-            _run([
-                "ffmpeg", "-y", "-i", str(current),
+            cmd = ["ffmpeg", "-y", "-i", str(current)]
+            if video_filters:
+                cmd += ["-vf", ",".join(video_filters)]
+            cmd += [
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", str(crf),
                 "-preset", "veryfast",
                 "-c:a", "aac", "-movflags", "+faststart",
                 str(output_path),
-            ])
+            ]
+            _run(cmd)
 
     w, h = get_dimensions(output_path)
     size_mb = Path(output_path).stat().st_size / (1024 * 1024)
@@ -196,10 +270,12 @@ def export_clip(input_path, output_path, start, end, preset="youtube_shorts",
         "output": str(output_path),
         "width": w,
         "height": h,
-        "duration_sec": round(duration, 2),
+        "duration_sec": round(out_duration, 2),
         "size_mb": round(size_mb, 2),
         "preset": preset_info["label"],
         "crf": crf,
+        "speed": speed,
+        "fade_seconds": fade_seconds,
         "photo_applied": bool(photo_path) and photo_applied,
         "meme_applied": bool(meme_applied),
         "captions_burned": bool(ass_path),
