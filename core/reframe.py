@@ -22,7 +22,7 @@ TARGET_H = 1920
 
 def _run(cmd):
     """Run an FFmpeg/ffprobe command, raise a readable error on failure."""
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
         tail = (result.stderr or "").strip().splitlines()[-5:]
         raise RuntimeError(
