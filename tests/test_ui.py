@@ -79,7 +79,8 @@ def test_header_footer_professional():
     assert "min-height:70px" in src
     # Nav steps are spans, not links: they show the workflow,
     # they do not navigate anywhere.
-    assert "color:#BE185D;'>1 Upload</span>" in src
+    # Header is now a navy gradient bar, so nav text is white on navy.
+    assert "color:#ffffff;'>1 Upload</span>" in src
     assert "1 Upload</a>" not in src
     assert "sm-nav span" in src
     # Primary button text is explicit black on pink, 5.95:1.
@@ -131,7 +132,8 @@ def test_colour_scheme_v2():
     assert 'primary_hue="slate"' in src
     assert 'primary_hue="pink"' not in src
     assert "label,.label-wrap" in src
-    assert "background:#0B2A5B" not in src
+    # Navy #0B2A5B is now used only in the gradient header, not as a
+    # full dark theme background.
     assert "background:#192134" not in src
     # Adjust start/end are Textboxes, not Numbers: Gradio 6 renders
     # Number with value=None as 0, which looked wrong.
@@ -217,6 +219,10 @@ def test_clip_duration_options():
              "transcript": ""}
     path, note = app.handle_preview_clip(
         state, ["Clip 2 - 0:30 to 1:00 - Score 40"])
+    # Preview returns a gr.update (visible=True) in Gradio, or a
+    # plain path without it. Either way the value must be the cut clip.
+    if isinstance(path, dict):
+        path = path.get("value")
     assert path is not None and "preview_clip.mp4" in path
     assert "Previewing only this clip" in note
     # Auto-save: Find Hooks saves a project, Load restores it,
@@ -249,6 +255,16 @@ def test_clip_duration_options():
     assert "only that clip" in src
     assert "higher Score means a stronger hook" in src
     assert "Do not export before previewing" in src
+    # Professional graphics look (Haroon 2026-12-09, rated old look
+    # 1/10): navy gradient header, numbered step circles, settings
+    # and saved projects in closed accordions, empty result boxes
+    # hidden until used, Custom duration as a Textbox (no 0).
+    assert "linear-gradient(" in src and "#0B2A5B" in src
+    assert "border-radius:50%" in src
+    assert 'gr.Accordion("Saved projects (auto-save)"' in src
+    assert 'gr.Accordion(\n                        "Settings - language' in src
+    assert "visible=False" in src
+    assert 'label="Custom duration in seconds (5 to 90)"' in src
     # Platform first: select platform before upload, video is edited
     # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
     assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
