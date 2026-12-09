@@ -502,6 +502,12 @@ def handle_upload_meme(meme_file):
     try:
         name = Path(str(meme_file)).name
         dest = MEME_DIR / name
+        # No duplicate upload: same name already in storage.
+        if dest.exists():
+            memes = list_memes()
+            return (gr_update_meme_dropdown(memes),
+                    "%s is already in meme-storage, not uploaded again. "
+                    "%d meme(s) in storage." % (name, len(memes)))
         shutil.copy(str(meme_file), str(dest))
         memes = list_memes()
         return (gr_update_meme_dropdown(memes),
@@ -792,8 +798,8 @@ def build_demo():
         # hover white + padding-left, responsive 50% / 100%.
         gr.HTML(
             "<header class='sm-header' style='background:#ffffff;"
-            "border:1px solid #E2E8F0;border-radius:12px;padding:0 20px;"
-            "height:70px;display:flex;align-items:center;"
+            "border:1px solid #E2E8F0;border-radius:12px;padding:8px 20px;"
+            "min-height:70px;display:flex;align-items:center;"
             "justify-content:space-between;gap:16px;flex-wrap:wrap;'>"
             "<div style='display:flex;align-items:center;gap:12px;'>"
             "<svg width='36' height='36' viewBox='0 0 36 36' role='img' "
@@ -810,10 +816,10 @@ def build_demo():
             "<nav class='sm-nav' aria-label='Steps' style='display:flex;"
             "align-items:center;gap:4px;font-size:15px;color:#64748B;"
             "font-weight:600;'>"
-            "<a style='color:#0F172A;text-decoration:none;'>1 Upload</a>"
+            "<a style='color:#BE185D;text-decoration:none;'>1 Upload</a>"
             "<a style='color:#64748B;text-decoration:none;'>2 Clips</a>"
             "<a style='color:#64748B;text-decoration:none;'>3 Extras</a>"
-            "<a style='color:#BE185D;text-decoration:none;'>4 Export</a>"
+            "<a style='color:#64748B;text-decoration:none;'>4 Export</a>"
             "</nav></header>"
             "<section style='background:#ffffff;border:1px solid #E2E8F0;"
             "border-radius:12px;padding:20px;margin-top:16px;'>"
@@ -1001,55 +1007,24 @@ def build_demo():
                     meme_tick, meme_choice],
             outputs=[output_video, srt_file, export_status, titles_box])
 
-        # Footer v5 (2026-12-09, Geeky-star template learned).
-        # Full multi-column footer, dark #24262b, container 1170px,
-        # 4 columns 25%, pink accent bar 50px x 2px under headings,
-        # links #bbbbbb hover white, responsive 50% / 100%.
+        # Footer v6 (2026-12-09, Haroon screenshot).
+        # v5 dark 4-column footer was unreadable in Gradio: Gradio
+        # overrode the #bbbbbb text to dark blue on dark bg, see
+        # screenshot. Haroon: no need for those columns, remove them.
+        # Simple credit footer only, light, matching header, every
+        # span has an EXPLICIT colour so Gradio cannot override it.
         gr.HTML(
-            "<footer style='margin-top:32px;background:#24262b;"
-            "border-radius:12px;padding:40px 20px 20px;color:#bbbbbb;'>"
-            "<div style='max-width:1170px;margin:0 auto;display:flex;"
-            "flex-wrap:wrap;'>"
-            "<div class='sm-footer-col'>"
-            "<div style='display:flex;align-items:center;gap:8px;"
-            "margin-bottom:12px;'>"
-            "<svg width='28' height='28' viewBox='0 0 36 36' role='img' "
-            "aria-label='Shorts Maker logo'><rect x='2' y='2' width='32' "
-            "height='32' rx='8' fill='#EC4899'/><path d='M14 12 L26 18 "
-            "L14 24 Z' fill='#000000'/></svg>"
-            "<span style='font-size:18px;font-weight:700;color:#ffffff;'>"
-            "Shorts Maker</span></div>"
-            "<p style='font-size:13px;color:#bbbbbb;margin:0;'>"
-            "Long video in, 9:16 Shorts out. CapCut helper.</p></div>"
-            "<div class='sm-footer-col'>"
-            "<h4 style='font-size:16px;color:#ffffff;font-weight:500;"
-            "margin:0 0 20px;'>Product</h4>"
-            "<div style='width:50px;height:2px;background:#EC4899;"
-            "margin:-12px 0 12px;'></div>"
-            "<div style='font-size:13px;line-height:2;'>Upload<br>Find hooks"
-            "<br>Export 9:16<br>Titles and hashtags</div></div>"
-            "<div class='sm-footer-col'>"
-            "<h4 style='font-size:16px;color:#ffffff;font-weight:500;"
-            "margin:0 0 20px;'>Platforms</h4>"
-            "<div style='width:50px;height:2px;background:#EC4899;"
-            "margin:-12px 0 12px;'></div>"
-            "<div style='font-size:13px;line-height:2;'>YouTube Shorts<br>"
-            "Instagram Reels<br>TikTok<br>Facebook Reels</div></div>"
-            "<div class='sm-footer-col'>"
-            "<h4 style='font-size:16px;color:#ffffff;font-weight:500;"
-            "margin:0 0 20px;'>About</h4>"
-            "<div style='width:50px;height:2px;background:#EC4899;"
-            "margin:-12px 0 12px;'></div>"
-            "<div style='font-size:13px;line-height:2;'>"
-            "Developed by Haroon Haider<br>Free, local tool<br>"
-            "No paid API<br>v1.0 M1</div></div>"
-            "</div>"
-            "<div style='max-width:1170px;margin:24px auto 0;padding-top:16px;"
-            "border-top:1px solid rgba(255,255,255,0.1);display:flex;"
-            "justify-content:space-between;gap:12px;flex-wrap:wrap;"
-            "font-size:13px;color:#bbbbbb;'>"
-            "<span>Shorts Maker &copy; 2026</span>"
-            "<span>Free, local, no paid API</span></div></footer>")
+            "<footer style='margin-top:32px;background:#ffffff;"
+            "border:1px solid #E2E8F0;border-radius:12px;padding:16px 20px;"
+            "display:flex;align-items:center;justify-content:space-between;"
+            "gap:12px;flex-wrap:wrap;font-size:14px;line-height:1.5;'>"
+            "<span style='color:#0F172A;font-weight:700;'>"
+            "Shorts Maker &copy; 2026</span>"
+            "<span style='color:#0F172A;font-weight:600;'>"
+            "Developed by Haroon Haider</span>"
+            "<span style='color:#64748B;'>"
+            "Free, local, no paid API &middot; v1.0 M1</span>"
+            "</footer>")
     return demo
 
 
