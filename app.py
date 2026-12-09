@@ -1313,6 +1313,12 @@ def build_demo():
     except Exception:
         theme = None
     ui_css = (
+        # Typography (Haroon 2026-12-09, typography-font topics):
+        # headings + logo in Outfit, body in Plus Jakarta Sans.
+        "@import url('https://fonts.googleapis.com/css2?"
+        "family=Outfit:wght@700;800&display=swap');"
+        "h1,h2,h3,.sm-header{font-family:'Outfit','Plus Jakarta Sans',"
+        "system-ui,sans-serif;}"
         ".gradio-container{font-family:'Plus Jakarta Sans',system-ui,"
         "sans-serif;font-size:16px;line-height:1.5;max-width:1200px;"
         "margin:0 auto;padding:16px;}"
