@@ -67,6 +67,8 @@ def test_header_footer_professional():
     assert "v1.0 M1" in src
     assert "border-top:2px solid #EC4899" not in src
     assert "border-top:1px solid #E2E8F0" in src
+    # Footer v3: two zones, one sentence left, terms right.
+    assert "Shorts Maker</span> &copy; 2026, developed by" in src
 
 
 def test_colour_scheme_v2():
