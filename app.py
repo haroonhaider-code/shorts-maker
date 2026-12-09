@@ -680,6 +680,11 @@ def build_demo():
         ".gradio-container{font-family:'Plus Jakarta Sans',system-ui,"
         "sans-serif;font-size:16px;line-height:1.5;max-width:1200px;"
         "margin:0 auto;padding:16px;}"
+        "@media (max-width:768px){.gradio-container{padding:12px;}"
+        "h2{font-size:20px !important;}}"
+        "@media (min-width:1024px){.gradio-container{padding:24px;}}"
+        "@media (prefers-reduced-motion:reduce){"
+        "*{transition:none !important;animation:none !important;}}"
         "button{min-height:44px !important;cursor:pointer;"
         "border-radius:10px !important;"
         "transition:background 150ms ease,opacity 150ms ease !important;}"
@@ -703,16 +708,16 @@ def build_demo():
             "Long video in, 9:16 Shorts out. CapCut helper.</div>"
             "<div style='margin-top:12px;display:flex;gap:8px;"
             "justify-content:center;flex-wrap:wrap;'>"
-            "<span style='background:#ffffff;color:#0B2A5B;font-size:12px;"
+            "<span style='background:#ffffff;color:#0B2A5B;font-size:13px;"
             "font-weight:700;padding:6px 12px;border-radius:20px;'>"
             "1 Upload</span>"
-            "<span style='background:#ffffff;color:#0B2A5B;font-size:12px;"
+            "<span style='background:#ffffff;color:#0B2A5B;font-size:13px;"
             "font-weight:700;padding:6px 12px;border-radius:20px;'>"
             "2 Clips</span>"
-            "<span style='background:#ffffff;color:#0B2A5B;font-size:12px;"
+            "<span style='background:#ffffff;color:#0B2A5B;font-size:13px;"
             "font-weight:700;padding:6px 12px;border-radius:20px;'>"
             "3 Extras</span>"
-            "<span style='background:#FF7A00;color:#0B2A5B;font-size:12px;"
+            "<span style='background:#FF7A00;color:#0B2A5B;font-size:13px;"
             "font-weight:700;padding:6px 12px;border-radius:20px;'>"
             "4 Export</span></div></div>")
         state = gr.State({"video": None, "words": [], "candidates": [],
@@ -720,7 +725,7 @@ def build_demo():
 
         with gr.Row():
             with gr.Column():
-                gr.Markdown("## Step 1 - Upload and Find Hooks")
+                gr.Markdown("## Step 1: Upload and find hooks")
                 video_input = gr.File(
                     label="Upload video (MP4, MOV, MKV, WebM)",
                     file_types=[".mp4", ".mov", ".mkv", ".webm"])
@@ -740,18 +745,22 @@ def build_demo():
                          "Transcription still runs once for hook detection.")
                 caption_style = gr.Dropdown(
                     choices=CAPTION_STYLES, value="yellow highlight",
+                    interactive=False,
                     label="Caption style (only used when captions are ON)")
                 find_btn = gr.Button("Find Hooks", variant="primary")
                 status = gr.Textbox(label="Status", lines=3, interactive=False)
                 preview = gr.Video(label="Source video preview")
 
             with gr.Column():
-                gr.Markdown("## Step 2 - Clips")
+                gr.Markdown("## Step 2: Clips")
                 clip_table = gr.Dataframe(
                     headers=["Clip", "Start", "End", "Score / 100", "Reason"],
-                    label="Hook clips found", interactive=False)
+                    label="Hook clips found", interactive=False, wrap=True)
+                gr.Markdown("No clips yet. Upload a video and choose "
+                            "Find Hooks.")
                 clip_select = gr.CheckboxGroup(
                     label="Select clips to export (one or more)",
+                    info="Tick the clips you want. No tick, no export.",
                     choices=[])
                 with gr.Row():
                     start_adj = gr.Number(label="Adjust start (seconds)",
@@ -770,7 +779,7 @@ def build_demo():
 
         with gr.Row():
             with gr.Column():
-                gr.Markdown("## Step 3 - Optional Extras")
+                gr.Markdown("## Step 3: Optional extras")
                 photo_input = gr.File(
                     label="Optional photo (placed on one side of the frame)",
                     file_types=[".jpg", ".jpeg", ".png"])
@@ -789,7 +798,7 @@ def build_demo():
                                 "Upload meme videos to the meme-storage "
                                 "folder first.")
             with gr.Column():
-                gr.Markdown("## Step 4 - Export")
+                gr.Markdown("## Step 4: Export")
                 platform = gr.Dropdown(choices=PLATFORMS,
                                        value="YouTube Shorts",
                                        label="Platform preset")
@@ -812,11 +821,19 @@ def build_demo():
                                      _fmt_time(c["end"]), c["score"]))
             return gr.CheckboxGroup(choices=labels)
 
+        # Progressive disclosure: caption style only matters when
+        # captions are ON. Dev-skills code-review: do not show a control
+        # that does nothing in the current state.
+        captions_on.change(
+            fn=lambda on: gr.update(interactive=bool(on)),
+            inputs=[captions_on], outputs=[caption_style])
+
         find_btn.click(
             fn=handle_find_hooks,
             inputs=[video_input, youtube_input, language, captions_on],
             outputs=[state, status, clip_table, transcript_box, preview,
-                     preview_note]).then(
+                     preview_note],
+            show_progress="full").then(
             fn=_refresh_choices, inputs=[state], outputs=[clip_select])
 
         save_transcript_btn.click(
@@ -841,9 +858,9 @@ def build_demo():
             "border-top:2px solid #FF7A00;text-align:center;'>"
             "<div style='font-size:14px;font-weight:700;color:#0B2A5B;'>"
             "Developed by Haroon Haider</div>"
-            "<div style='font-size:12px;color:#666666;margin-top:4px;'>"
-            "Shorts Maker &copy; 2026 &bull; Free local tool &bull; "
-            "No paid API &bull; Original voice only</div></div>")
+            "<div style='font-size:13px;color:#475569;margin-top:4px;'>"
+            "Shorts Maker &copy; 2026. Free local tool. "
+            "No paid API. Original voice only.</div></div>")
     return demo
 
 
