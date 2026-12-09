@@ -23,7 +23,8 @@ Band karne ke liye console window band kar do.
   FFmpeg install karke PATH mein daalo (jaise source run mein bhi tha).
 - **Whisper model pehli run par download hota hai** (~466 MB, small model),
   internet ek dafa chahiye. Uske baad offline chalta hai.
-- **Videos/projects/settings** `dist\ShortsMaker\storage` mein rehte hain.
+- **Videos/projects/settings** `dist\ShortsMaker\_internal\storage` mein
+  rehte hain (exe ke saath wale `_internal` folder mein).
   Purani `D:\shorts-maker\storage` wali files wahan copy kar sakte ho.
 - **.exe ko GitHub par commit NAHI karna** — folder bohot bara hota hai
   (hundreds of MB). Repo mein sirf `shorts-maker.spec`, `launcher.py`,
@@ -48,8 +49,13 @@ Band karne ke liye console window band kar do.
 ## Build status
 
 - Spec + launcher + build script: reviewed, committed 2026-12-09.
-- VM build: attempted in the Linux VM on 2026-12-09 — see the
-  coordinator report for whether it completed there. Windows build
-  is the supported path (PyInstaller Windows .exe must be built on
-  Windows anyway for a real Haroon laptop run; a Linux-built exe
-  would not run on Windows).
+- Linux VM build (2026-12-09): PyInstaller 6.22.3, build completed
+  (exit 0, 397 MB onedir bundle). Smoke test passed: the built exe
+  served `/` 200, `/batch` 200, `/api/health` ok, and a real Find
+  Hooks job on the 60 s test video returned 2 clips with 0 tracebacks
+  (librosa audio analysis works inside the bundle). This Linux binary
+  will NOT run on Windows — the real Haroon run needs the Windows
+  build from `build_windows.bat` on his laptop. Build log warnings:
+  "Hidden import librosa/yt_dlp/sse_starlette not found" proved to be
+  false alarms (those modules were collected via other paths and the
+  exe works); "ntdll/user32/msvcrt not found" is Linux-only noise.
