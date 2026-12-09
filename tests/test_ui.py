@@ -51,13 +51,17 @@ def test_no_template_tells_in_ui():
     assert "FREE &bull; LOCAL" not in src
     assert "Free, local, no paid API" in src
     assert "Step 1: Upload and find hooks" in src
-    assert "Shorts Maker &copy; 2026. Free local tool." in src
+    # Footer v5: bottom bar is two spans, not the old v3 one-liner.
+    assert "Shorts Maker &copy; 2026</span>" in src
+    assert "Developed by Haroon Haider" in src
 
 
 def test_header_footer_professional():
     # Header: SVG logo (not emoji), left-aligned app bar, slim,
     # step tracker with nav label, subtitle out of the header.
-    # Footer: thin hairline, three zones, not a card box.
+    # Footer v6: simple credit footer only. v5 dark 4-column footer
+    # was unreadable in Gradio (dark blue text on dark bg, screenshot),
+    # Haroon said remove those columns, credit below only.
     src = Path(app.__file__).read_text(encoding="utf-8")
     assert "<svg" in src
     assert "aria-label='Shorts Maker logo'" in src
@@ -66,14 +70,14 @@ def test_header_footer_professional():
     assert "Developed by Haroon Haider" in src
     assert "v1.0 M1" in src
     assert "border-top:2px solid #EC4899" not in src
-    # Footer v5: Geeky-star template, dark multi-column footer.
-    assert "Developed by Haroon Haider" in src
-    assert "background:#24262b" in src
-    assert "sm-footer-col" in src
+    assert "background:#24262b" not in src
     assert "Facebook Reels" in src
-    # Header v5: sticky 70px, nav links 9px 17px, frontpage hero.
+    # Header v5: sticky, min-height 70px (fixed height would clip the
+    # nav when it wraps on narrow screens), nav links 9px 17px,
+    # frontpage hero. Step 1 is the highlighted step on a fresh page.
     assert "sm-header" in src
-    assert "height:70px" in src
+    assert "min-height:70px" in src
+    assert "color:#BE185D;text-decoration:none;'>1 Upload</a>" in src
     assert "Long video in, 9:16 Shorts out." in src
 
 
@@ -93,6 +97,10 @@ def test_meme_upload_and_storage():
         update, note = app.handle_upload_meme(tmp.name)
         assert "Saved" in note
         assert Path(tmp.name).name in app.list_memes()
+        # Duplicate upload: same file again must NOT save again.
+        update2, note2 = app.handle_upload_meme(tmp.name)
+        assert "already" in note2.lower()
+        assert "not uploaded again" in note2
     finally:
         # Clean up the test meme so it does not ship.
         dest = app.MEME_DIR / Path(tmp.name).name
