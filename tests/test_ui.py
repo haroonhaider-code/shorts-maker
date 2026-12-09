@@ -31,12 +31,17 @@ def test_build_demo_returns_demo():
 def test_css_has_accessibility_rules():
     # UI UX Pro Max: 44px touch, focus visible, reduced motion,
     # responsive padding, no horizontal scroll (max-width).
+    # v3: one consistent Gradio Soft theme, minimal custom CSS.
+    # No dark overrides that fight Gradio's native components.
     src = Path(app.__file__).read_text(encoding="utf-8")
     assert "min-height:44px" in src
-    assert "outline:2px solid #EC4899" in src
+    assert "outline:2px solid #DB2777" in src
     assert "prefers-reduced-motion" in src
     assert "max-width:1200px" in src
     assert "@media (max-width:768px)" in src
+    assert "gr.themes.Soft" in src
+    assert "background:#0F172A !important" not in src
+    assert "color:#FFFFFF !important" not in src
 
 
 def test_no_template_tells_in_ui():
@@ -61,20 +66,18 @@ def test_header_footer_professional():
     assert "Developed by Haroon Haider" in src
     assert "v1.0 M1" in src
     assert "border-top:2px solid #EC4899" not in src
+    assert "border-top:1px solid #E2E8F0" in src
 
 
 def test_colour_scheme_v2():
-    # Colour scheme v2: Short Video Editor palette, dark studio.
-    # Old GharZay navy/orange must NOT be the Shorts Maker scheme.
+    # Colour scheme v3: light, one Gradio Soft theme, pink primary.
+    # Text slate #0F172A on white, muted #64748B, pink #DB2777.
     src = Path(app.__file__).read_text(encoding="utf-8")
-    assert "#0F172A" in src  # background
-    assert "#EC4899" in src  # primary pink
-    assert "#192134" in src  # card
-    assert "#2563EB" in src or "#F9A8D4" in src
+    assert "#0F172A" in src  # text
+    assert "#EC4899" in src  # primary pink logo / badge
+    assert "#64748B" in src  # muted text
     assert "background:#0B2A5B" not in src
-    # Pink button uses black text, white on pink fails contrast (3.53).
-    assert ".primary{background:#EC4899" in src
-    assert "color:#000000" in src
+    assert "background:#192134" not in src
 
 
 def test_handle_find_hooks_empty_input():
