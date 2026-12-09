@@ -42,7 +42,7 @@ def list_memes():
 
 
 def _run(cmd):
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
         tail = (result.stderr or "").strip().splitlines()[-5:]
         raise RuntimeError("Meme insert failed: " + " | ".join(tail))
@@ -86,7 +86,7 @@ def insert_meme(main_path, meme_path, output_path, insert_at=3.0,
     probe = subprocess.run(
         ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
          "-of", "csv=p=0", str(main_path)],
-        capture_output=True, text=True,
+        capture_output=True, text=True, timeout=60,
     )
     try:
         duration = float(probe.stdout.strip())
