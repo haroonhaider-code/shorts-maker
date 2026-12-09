@@ -21,7 +21,8 @@ av==15.1.0
 librosa==0.11.0
 numpy>=1.26
 
-# Optional API layer (used later, not required for the Gradio UI)
+# Custom frontend API layer (server.py) - FastAPI backend for the
+# plain HTML/CSS/JS frontend in web/. Local only, 127.0.0.1:8000.
 fastapi>=0.110
 uvicorn>=0.29
 
