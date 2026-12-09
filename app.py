@@ -56,6 +56,33 @@ import time
 import wave
 from pathlib import Path
 
+# Progress bar (Haroon 2026-12-09): processing ke dauran koi
+# completion bar nahi chal rahi thi, sirf spinner tha. Gradio ka
+# gr.Progress yahan inject hota hai, taake har stage par bar aage
+# badhe. Gradio na ho (system python, tests) to dummy progress,
+# jo kuch nahi karta.
+try:
+    import gradio as _gr
+    _DEFAULT_PROGRESS = _gr.Progress(track_tqdm=True)
+except Exception:  # noqa: BLE001
+    _gr = None
+
+    class _DummyProgress:
+        def __call__(self, *args, **kwargs):
+            return None
+
+    _DEFAULT_PROGRESS = _DummyProgress()
+
+
+def _progress(progress, value, desc):
+    """Update the Gradio progress bar, never crash the run if the
+    progress object is missing or Gradio is not installed."""
+    try:
+        if progress is not None:
+            progress(value, desc=desc)
+    except Exception:  # noqa: BLE001
+        pass
+
 BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
@@ -841,7 +868,8 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       clip_duration="30 seconds", custom_duration=None,
                       platform="YouTube Shorts",
                       transcribe_model="Accurate - small (best for Urdu, slowest)",
-                      skip_transcription=False):
+                      skip_transcription=False,
+                      progress=_DEFAULT_PROGRESS):
     """Step 1: get the video, probe it, transcribe once and cache, score.
     Clip duration: 15, 30, 60 or 90 seconds, or Custom (5-90 seconds).
     90 seconds is for Facebook Reels and TikTok, not YouTube Shorts.
@@ -901,10 +929,12 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                 video_path = str(saved_copy)
         except Exception:
             pass
+        _progress(progress, 0.05, "Video check ho rahi hai...")
         # Auto-save restore: same video already processed? Load the
         # saved clips instead of transcribing again (seconds, not minutes).
         saved = load_project(video_path)
         if saved is not None:
+            _progress(progress, 1.0, "Complete - saved project restored.")
             words = saved.get("words", [])
             candidates = saved.get("candidates", [])
             transcript_text = saved.get("transcript", "")
@@ -927,6 +957,7 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         if info["duration"] <= 0:
             return (state, "Error: could not read the video duration.",
                     [], "", None, "Could not read this video.")
+        _progress(progress, 0.10, "Audio extract ho raha hai...")
         wav_path = CACHE_DIR / (Path(video_path).stem + ".wav")
         extract_wav(video_path, wav_path)
         rms = rms_per_second(wav_path)
@@ -934,10 +965,22 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
             words, note = [], ("Transcription skipped (audio only). "
                                "Hook scoring used audio energy only, "
                                "no text. SRT will be empty.")
+            _progress(progress, 0.60, "Audio analysis ho raha hai...")
         else:
+            # Transcription is the long step: show the estimate in
+            # the bar text, so the user knows it is working and how
+            # long it may take. The bar stays at 25% during it,
+            # Whisper does not report per-second progress.
+            est = estimate_time(video_path, transcribe_model, False,
+                                clip_duration, custom_duration)
+            _progress(progress, 0.25,
+                      "Transcription chal rahi hai... " + est)
             words, note = transcribe_cached(video_path, language, model_size)
+            _progress(progress, 0.70, "Transcription complete. "
+                                       "Hooks score ho rahe hain...")
         candidates = score_clips(info["duration"], rms, words,
                                  clip_len=clip_len)
+        _progress(progress, 0.90, "Project auto-save ho raha hai...")
         if not candidates:
             return (state, "No clips found. The video may be too short.",
                     [], "", None, "No clips found.")
@@ -960,6 +1003,8 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                      int(time.time() - started), note,
                      "ON" if captions_on else "OFF (default)",
                      "" if captions_on else "NOT "))
+        _progress(progress, 1.0, "Complete - %d clips found."
+                  % len(candidates))
         return (state, status, rows, transcript_text, video_path,
                 "Select clips below, then export.")
     except ValueError as exc:
@@ -1110,7 +1155,8 @@ def export_thumbnail(video_path, clip, out_path,
 def handle_export(state, selected, start_adj, end_adj, captions_on,
                   caption_style, platform, photo_file, photo_side,
                   meme_tick, meme_choice, cover_tick=False,
-                  video_size="9:16 Reel - 1080x1920"):
+                  video_size="9:16 Reel - 1080x1920",
+                  progress=_DEFAULT_PROGRESS):
     """Step 2: cut the selected clips, convert to the chosen size,
     export MP4 + SRT. Returns (video, srt, status, titles, cover)."""
     if not state or not state.get("video"):
@@ -1126,11 +1172,14 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
         srt_path = None
         cover_path = None
         titles_text = ""
-        for label in selected:
+        for n, label in enumerate(selected):
             try:
                 idx = int(label.split()[1]) - 1
             except Exception:
                 continue
+            _progress(progress, 0.1 + 0.8 * n / max(len(selected), 1),
+                      "Exporting clip %d of %d..."
+                      % (n + 1, len(selected)))
             clip = dict(state["candidates"][idx])
             # Team D fix: float() accepts nan/inf, which then breaks
             # FFmpeg with a confusing error. Reject them clearly.
@@ -1200,6 +1249,7 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                      else "OFF, SRT file provided for CapCut",
                      note,
                      " Cover thumbnail saved." if cover_path else ""))
+        _progress(progress, 1.0, "Complete - export done.")
         return exported[0], srt_path, status, titles_text, cover_path
     except ValueError as exc:
         return None, None, "Error: " + str(exc), "", None
