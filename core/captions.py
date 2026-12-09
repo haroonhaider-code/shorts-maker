@@ -11,6 +11,12 @@ Style presets:
 - "yellow_highlight": current word yellow, rest white.
 - "white": all words white, no highlight colour.
 - "green": current word green, rest white.
+- "pink_highlight": current word pink #EC4899, rest white.
+- "orange_highlight": current word orange #FF7A00, rest white.
+- "blue_highlight": current word blue #2563EB, rest white.
+- "cyan_highlight": current word cyan #00E5FF, rest white.
+- "red_highlight": current word red, rest white.
+- "yellow_all": all words yellow, no karaoke highlight.
 
 Urdu font note: Urdu script needs a Nastaliq font, for example
 "Noto Nastaliq Urdu". If that font is not installed, FFmpeg will
@@ -55,6 +61,72 @@ STYLE_PRESETS = {
         "font_size": 48,
         "primary_colour": "&H00FFFFFF",
         "secondary_colour": "&H0000FF00",  # green, current word
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,
+        "outline": 2,
+        "shadow": 1,
+    },
+    "pink_highlight": {
+        "font_name": "Arial",
+        "font_size": 48,
+        "primary_colour": "&H00FFFFFF",
+        "secondary_colour": "&H009948EC",  # pink #EC4899, current word
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,
+        "outline": 2,
+        "shadow": 1,
+    },
+    "orange_highlight": {
+        "font_name": "Arial",
+        "font_size": 48,
+        "primary_colour": "&H00FFFFFF",
+        "secondary_colour": "&H00007AFF",  # orange #FF7A00, current word
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,
+        "outline": 2,
+        "shadow": 1,
+    },
+    "blue_highlight": {
+        "font_name": "Arial",
+        "font_size": 48,
+        "primary_colour": "&H00FFFFFF",
+        "secondary_colour": "&H00EB6325",  # blue #2563EB, current word
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,
+        "outline": 2,
+        "shadow": 1,
+    },
+    "cyan_highlight": {
+        "font_name": "Arial",
+        "font_size": 48,
+        "primary_colour": "&H00FFFFFF",
+        "secondary_colour": "&H00FFE500",  # cyan #00E5FF, current word
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,
+        "outline": 2,
+        "shadow": 1,
+    },
+    "red_highlight": {
+        "font_name": "Arial",
+        "font_size": 48,
+        "primary_colour": "&H00FFFFFF",
+        "secondary_colour": "&H000000FF",  # red, current word
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,
+        "outline": 2,
+        "shadow": 1,
+    },
+    "yellow_all": {
+        "font_name": "Arial",
+        "font_size": 48,
+        "primary_colour": "&H0000FFFF",  # yellow, all words
+        "secondary_colour": "&H0000FFFF",
         "outline_colour": "&H00000000",
         "back_colour": "&H80000000",
         "bold": -1,
