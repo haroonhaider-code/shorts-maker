@@ -52,7 +52,11 @@
     clip_durations: ["15 seconds", "30 seconds", "45 seconds", "60 seconds", "Custom"],
     transcribe_models: ["Fast - tiny (fastest, less accurate)",
       "Balanced - base (fast)",
-      "Accurate - small (best for Urdu, slowest)"]
+      "Accurate - small (best for Urdu, slowest)"],
+    caption_styles: ["yellow highlight", "white", "green",
+      "pink highlight", "orange highlight", "blue highlight",
+      "cyan highlight", "red highlight", "yellow all"],
+    word_by_word_captions: false
   };
 
   var config = fallbackConfig;
@@ -95,6 +99,12 @@
     fillSelect(el("transcribeModel"), config.transcribe_models || fallbackConfig.transcribe_models,
       "Accurate - small (best for Urdu, slowest)");
     updatePlatformRules();
+    var styles = (config.caption_styles || fallbackConfig.caption_styles).slice();
+    if (config.word_by_word_captions && styles.indexOf("Word by word") === -1) {
+      styles.push("Word by word");
+    }
+    fillSelect(el("captionStyle"), styles, "yellow highlight");
+    fillSelect(el("topicCaptionStyle"), styles, "yellow highlight");
   }
 
   /* ---------- File picker ---------- */
@@ -315,7 +325,30 @@
     if (ticked && !musicId) {
       return { error: "Tick the music box only after choosing a music file below, or untick it." };
     }
-    return { musicTick: ticked, musicId: ticked ? musicId : null };
+    var volume = parseFloat(el("musicVolume").value);
+    if (isNaN(volume)) volume = 0.15;
+    volume = Math.max(0.05, Math.min(0.30, volume));
+    return { musicTick: ticked, musicId: ticked ? musicId : null, musicVolume: volume };
+  }
+
+  function updateMusicVolumeLabel() {
+    var volume = parseFloat(el("musicVolume").value);
+    if (isNaN(volume)) volume = 0.15;
+    el("musicVolumeValue").textContent = volume.toFixed(2);
+  }
+
+  function updateMusicPreview() {
+    var name = el("musicSelect").value || "";
+    var audio = el("musicPreview");
+    if (!name) {
+      audio.removeAttribute("src");
+      audio.hidden = true;
+      el("musicPreviewHint").textContent = "Choose a saved music file above to listen before export.";
+      return;
+    }
+    audio.src = "/api/music/preview?name=" + encodeURIComponent(name);
+    audio.hidden = false;
+    el("musicPreviewHint").textContent = "Preview: " + name + ". The volume slider sets how loud it sits under your voice in the export.";
   }
 
   function exportBest(index, button) {
@@ -336,8 +369,10 @@
       body: JSON.stringify({
         token: video.token,
         clip_indexes: [best],
-        captions_on: false,
-        caption_style: "yellow highlight",
+        captions_on: el("batchCaptions").checked,
+        caption_style: el("captionStyle").value || "yellow highlight",
+        clip_speed: parseFloat(el("clipSpeed").value) || 1,
+        fade_in_out: el("fadeToggle").checked,
         platform: currentPlatform(),
         photo_side: "Left",
         meme_tick: false,
@@ -345,7 +380,8 @@
         cover_tick: false,
         video_size: "9:16 Reel - 1080x1920",
         music_tick: music.musicTick,
-        music_id: music.musicId
+        music_id: music.musicId,
+        music_volume: music.musicVolume
       })
     })
       .then(function (res) { return res.json(); })
@@ -420,8 +456,10 @@
       body: JSON.stringify({
         token: video.token,
         clip_indexes: [best],
-        captions_on: false,
-        caption_style: "yellow highlight",
+        captions_on: el("batchCaptions").checked,
+        caption_style: el("captionStyle").value || "yellow highlight",
+        clip_speed: parseFloat(el("clipSpeed").value) || 1,
+        fade_in_out: el("fadeToggle").checked,
         platform: currentPlatform(),
         photo_side: "Left",
         meme_tick: false,
@@ -429,7 +467,8 @@
         cover_tick: false,
         video_size: "9:16 Reel - 1080x1920",
         music_tick: music.musicTick,
-        music_id: music.musicId
+        music_id: music.musicId,
+        music_volume: music.musicVolume
       })
     })
       .then(function (res) { return res.json(); })
@@ -558,6 +597,7 @@
     if (!names.length) {
       el("musicEmpty").textContent = "No music saved yet. Upload a file above first.";
       el("musicTick").checked = false;
+      updateMusicPreview();
       return;
     }
     el("musicEmpty").textContent = "";
@@ -567,6 +607,7 @@
       option.textContent = name;
       select.appendChild(option);
     });
+    updateMusicPreview();
   }
 
   function uploadMusic() {
@@ -590,6 +631,7 @@
         el("musicStatus").textContent = "Saved: " + (data.name || file.name);
         renderMusic(data.music || []);
         if (data.name) el("musicSelect").value = data.name;
+        updateMusicPreview();
       })
       .catch(function (err) {
         el("uploadMusicBtn").disabled = false;
@@ -600,6 +642,7 @@
   /* ---------- Voiceover (second page only) ---------- */
 
   var topicEventSource = null;
+  var currentDraftId = null;
 
   function loadVoices() {
     fetch("/api/voices")
@@ -673,9 +716,9 @@
       return;
     }
     var material = el("topicMaterial").files;
-    if (!material.length && !el("pexelsKey").value.trim()) {
+    if (!material.length && !el("pexelsKey").value.trim() && !el("pixabayKey").value.trim()) {
       setStatus(el("topicStatus"),
-        "Upload your own clips below, or add a free Pexels key so stock video can be fetched.",
+        "Upload your own clips below, or add a free Pexels or Pixabay key so stock video can be fetched.",
         "error");
       return;
     }
@@ -694,7 +737,13 @@
     form.append("llm_provider", el("llmProvider").value);
     form.append("llm_key", el("llmKey").value.trim());
     form.append("pexels_key", el("pexelsKey").value.trim());
+    form.append("pixabay_key", el("pixabayKey").value.trim());
+    form.append("stock_source", el("stockSource").value);
+    form.append("length", el("topicLength").value);
     form.append("captions_on", el("topicCaptions").checked ? "true" : "false");
+    form.append("caption_style", el("topicCaptionStyle").value || "yellow highlight");
+    form.append("clip_speed", el("topicClipSpeed").value || "1");
+    form.append("fade_in_out", el("topicFadeToggle").checked ? "true" : "false");
 
     fetch("/api/topic-video", { method: "POST", body: form })
       .then(function (res) {
@@ -734,9 +783,12 @@
         }
         if (data.result) {
           var result = data.result;
+          currentDraftId = result.draft_id || null;
           var video = el("topicVideo");
           video.src = result.video_url || "";
           el("topicResult").hidden = false;
+          el("topicDownloadRow").hidden = true;
+          el("approveTopicBtn").disabled = false;
           var srtLink = el("topicSrtLink");
           if (result.srt_url) {
             srtLink.href = result.srt_url;
@@ -744,10 +796,16 @@
           } else {
             srtLink.parentElement.hidden = true;
           }
-          el("topicScriptNote").textContent = result.script_note || "";
+          el("topicScriptNote").textContent = (result.script_note || "")
+            + (result.material_note ? " " + result.material_note : "");
           el("topicScriptBox").textContent = result.script || "";
+          el("topicCaptionsBox").textContent = result.captions || "No captions for this draft.";
+          el("topicDraftSettings").textContent =
+            "Captions: " + (result.caption_style || "yellow highlight")
+            + " - Speed: " + (result.clip_speed || 1) + "x"
+            + " - Fade: " + (result.fade_in_out ? "on" : "off") + ".";
           setStatus(el("topicStatus"),
-            result.status || "Topic video ready.", "success");
+            result.status || "Awaiting approval.", "success");
         }
         return;
       }
@@ -765,14 +823,183 @@
     };
   }
 
+  /* ---------- Topic draft review + approve ---------- */
+
+  function approveTopicDraft() {
+    if (!currentDraftId) return;
+    el("approveTopicBtn").disabled = true;
+    setStatus(el("topicStatus"), "Approving draft and exporting...");
+    fetch("/api/topic-video/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ draft_id: currentDraftId })
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (data.error) {
+          el("approveTopicBtn").disabled = false;
+          setStatus(el("topicStatus"), data.error, "error");
+          return;
+        }
+        var link = el("topicDownloadLink");
+        link.href = data.video_url || "";
+        el("topicDownloadRow").hidden = false;
+        setStatus(el("topicStatus"),
+          data.status || "Approved. Topic video exported.", "success");
+      })
+      .catch(function (err) {
+        el("approveTopicBtn").disabled = false;
+        setStatus(el("topicStatus"), err.message || "Approve failed.", "error");
+      });
+  }
+
+  function regenerateTopic() {
+    generateTopicVideo();
+  }
+
+  /* ---------- Settings backup (second page only) ---------- */
+
+  function currentSettings() {
+    return {
+      platform: currentPlatform(),
+      clip_duration: el("clipDuration").value,
+      caption_style: el("captionStyle").value || "yellow highlight",
+      clip_speed: parseFloat(el("clipSpeed").value) || 1,
+      music_choice: el("musicSelect").value || "",
+      music_volume: parseFloat(el("musicVolume").value) || 0.15,
+      voice: el("topicVoice").value || el("voVoice").value || "",
+      topic_length: el("topicLength").value,
+      stock_source: el("stockSource").value,
+      fade_in_out: el("fadeToggle").checked
+    };
+  }
+
+  function exportSettings() {
+    setStatus(el("settingsStatus"), "Preparing settings file...");
+    fetch("/api/settings/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(currentSettings())
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Export failed (HTTP " + res.status + ").");
+        return res.blob();
+      })
+      .then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = "shorts-maker-settings.json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        setStatus(el("settingsStatus"), "Settings exported. No keys are ever in the file.", "success");
+      })
+      .catch(function (err) {
+        setStatus(el("settingsStatus"), err.message || "Export failed.", "error");
+      });
+  }
+
+  function importSettingsFile(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data;
+      try { data = JSON.parse(reader.result); }
+      catch (e) {
+        setStatus(el("settingsStatus"), "That file is not valid JSON.", "error");
+        return;
+      }
+      fetch("/api/settings/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data)
+      })
+        .then(function (res) { return res.json(); })
+        .then(function (result) {
+          if (result.error) {
+            setStatus(el("settingsStatus"), result.error, "error");
+            return;
+          }
+          applySettings(result.settings || {});
+          var ignored = result.ignored || [];
+          setStatus(el("settingsStatus"),
+            "Settings applied." + (ignored.length ? " Ignored: " + ignored.join(", ") + "." : ""),
+            "success");
+        })
+        .catch(function (err) {
+          setStatus(el("settingsStatus"), err.message || "Import failed.", "error");
+        });
+    };
+    reader.readAsText(file);
+  }
+
+  function setSelectValue(select, value) {
+    if (!select || value === undefined || value === null || value === "") return;
+    for (var i = 0; i < select.options.length; i++) {
+      if (select.options[i].value === String(value)) {
+        select.value = String(value);
+        return;
+      }
+    }
+  }
+
+  function applySettings(settings) {
+    if (!settings) return;
+    if (settings.platform) {
+      setSelectValue(el("platform"), settings.platform);
+      updatePlatformRules();
+    }
+    setSelectValue(el("clipDuration"), settings.clip_duration);
+    setSelectValue(el("captionStyle"), settings.caption_style);
+    setSelectValue(el("topicCaptionStyle"), settings.caption_style);
+    if (settings.clip_speed !== undefined) {
+      setSelectValue(el("clipSpeed"), settings.clip_speed);
+      setSelectValue(el("topicClipSpeed"), settings.clip_speed);
+    }
+    if (settings.music_choice !== undefined) {
+      setSelectValue(el("musicSelect"), settings.music_choice);
+      updateMusicPreview();
+    }
+    if (settings.music_volume !== undefined) {
+      el("musicVolume").value = settings.music_volume;
+      updateMusicVolumeLabel();
+    }
+    if (settings.voice) {
+      setSelectValue(el("voVoice"), settings.voice);
+      setSelectValue(el("topicVoice"), settings.voice);
+    }
+    setSelectValue(el("topicLength"), settings.topic_length);
+    setSelectValue(el("stockSource"), settings.stock_source);
+    if (settings.fade_in_out !== undefined) {
+      el("fadeToggle").checked = !!settings.fade_in_out;
+      el("topicFadeToggle").checked = !!settings.fade_in_out;
+    }
+  }
+
   /* ---------- Init ---------- */
 
   el("platform").addEventListener("change", updatePlatformRules);
   el("runBatchBtn").addEventListener("click", runBatch);
   el("exportAllBtn").addEventListener("click", exportAllBest);
   el("uploadMusicBtn").addEventListener("click", uploadMusic);
+  el("musicVolume").addEventListener("input", updateMusicVolumeLabel);
+  el("musicSelect").addEventListener("change", updateMusicPreview);
+  el("batchCaptions").addEventListener("change", function () {
+    el("captionStyle").disabled = !el("batchCaptions").checked;
+  });
   el("generateVoBtn").addEventListener("click", generateVoiceover);
   el("generateTopicBtn").addEventListener("click", generateTopicVideo);
+  el("approveTopicBtn").addEventListener("click", approveTopicDraft);
+  el("regenerateTopicBtn").addEventListener("click", regenerateTopic);
+  el("exportSettingsBtn").addEventListener("click", exportSettings);
+  el("importSettingsBtn").addEventListener("click", function () { el("importSettingsInput").click(); });
+  el("importSettingsInput").addEventListener("change", function () {
+    importSettingsFile(el("importSettingsInput").files[0]);
+    el("importSettingsInput").value = "";
+  });
+  updateMusicVolumeLabel();
   loadConfig();
   loadVoices();
   refreshHistory();
