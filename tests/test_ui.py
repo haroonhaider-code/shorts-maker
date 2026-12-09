@@ -33,7 +33,7 @@ def test_css_has_accessibility_rules():
     # responsive padding, no horizontal scroll (max-width).
     src = Path(app.__file__).read_text(encoding="utf-8")
     assert "min-height:44px" in src
-    assert "outline:2px solid #FF7A00" in src
+    assert "outline:2px solid #EC4899" in src
     assert "prefers-reduced-motion" in src
     assert "max-width:1200px" in src
     assert "@media (max-width:768px)" in src
@@ -47,6 +47,20 @@ def test_no_template_tells_in_ui():
     assert "Free, local, no paid API" in src
     assert "Step 1: Upload and find hooks" in src
     assert "Shorts Maker &copy; 2026. Free local tool." in src
+
+
+def test_colour_scheme_v2():
+    # Colour scheme v2: Short Video Editor palette, dark studio.
+    # Old GharZay navy/orange must NOT be the Shorts Maker scheme.
+    src = Path(app.__file__).read_text(encoding="utf-8")
+    assert "#0F172A" in src  # background
+    assert "#EC4899" in src  # primary pink
+    assert "#192134" in src  # card
+    assert "#2563EB" in src or "#F9A8D4" in src
+    assert "background:#0B2A5B" not in src
+    # Pink button uses black text, white on pink fails contrast (3.53).
+    assert ".primary{background:#EC4899" in src
+    assert "color:#000000" in src
 
 
 def test_handle_find_hooks_empty_input():
