@@ -721,13 +721,15 @@ def _fmt_time(seconds):
 def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       clip_duration="30 seconds", custom_duration=None,
                       platform="YouTube Shorts",
-                      transcribe_model="Accurate - small (best for Urdu, slowest)"):
+                      transcribe_model="Accurate - small (best for Urdu, slowest)",
+                      skip_transcription=False):
     """Step 1: get the video, probe it, transcribe once and cache, score.
     Clip duration: 15, 30, 60 or 90 seconds, or Custom (5-90 seconds).
     90 seconds is for Facebook Reels and TikTok, not YouTube Shorts.
     Platform is selected FIRST, before upload, and the clip is cut
     for that platform. Transcription is the slow step on CPU: tiny
-    is ~4x faster than small, small is best for Urdu."""
+    is ~4x faster than small, small is best for Urdu. Skip
+    transcription = audio-only hook scoring, seconds not minutes."""
     model_size = TRANSCRIBE_MODELS.get(transcribe_model, "small")
     state = {"video": None, "words": [], "candidates": [], "transcript": ""}
     try:
@@ -777,7 +779,12 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         wav_path = CACHE_DIR / (Path(video_path).stem + ".wav")
         extract_wav(video_path, wav_path)
         rms = rms_per_second(wav_path)
-        words, note = transcribe_cached(video_path, language, model_size)
+        if skip_transcription:
+            words, note = [], ("Transcription skipped (audio only). "
+                               "Hook scoring used audio energy only, "
+                               "no text. SRT will be empty.")
+        else:
+            words, note = transcribe_cached(video_path, language, model_size)
         candidates = score_clips(info["duration"], rms, words,
                                  clip_len=clip_len)
         if not candidates:
@@ -1115,6 +1122,12 @@ def build_demo():
                          "accurate. Small is best for Urdu. First run on "
                          "a video is slow, second run uses the cache and "
                          "is fast.")
+                skip_transcription = gr.Checkbox(
+                    label="Skip transcription (fastest - audio only)",
+                    value=False,
+                    info="Tick this if processing is stuck or too slow. "
+                         "Hooks are found from audio energy only, no "
+                         "text, no SRT. A 2:41 video finishes in seconds.")
                 captions_on = gr.Checkbox(
                     label="Captions ON (burn captions into the video)",
                     value=False,
@@ -1260,7 +1273,7 @@ def build_demo():
             fn=handle_find_hooks,
             inputs=[video_input, youtube_input, language, captions_on,
                     clip_duration, custom_duration, platform,
-                    transcribe_model],
+                    transcribe_model, skip_transcription],
             outputs=[state, status, clip_table, transcript_box, preview,
                      preview_note],
             show_progress="full").then(
