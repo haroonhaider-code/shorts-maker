@@ -250,7 +250,9 @@ def test_clip_duration_options():
     # the preview was confusing, Step 2 was unclear. A plain-words
     # How to use guide, a preview guide, and a clips explanation
     # must be in the UI.
-    assert "How to use (4 steps)" in src
+    # "How to use (4 steps)" list was removed (Haroon 2026-12-09:
+    # "4 steps hi fazool hai"). The hero circles show the flow.
+    assert '"### How to use (4 steps)"' not in src
     assert "How preview works" in src
     assert "only that clip" in src
     assert "higher Score means a stronger hook" in src
