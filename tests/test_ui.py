@@ -66,9 +66,32 @@ def test_header_footer_professional():
     assert "Developed by Haroon Haider" in src
     assert "v1.0 M1" in src
     assert "border-top:2px solid #EC4899" not in src
-    assert "border-top:1px solid #E2E8F0" in src
-    # Footer v3: two zones, one sentence left, terms right.
-    assert "Shorts Maker</span> &copy; 2026, developed by" in src
+    # Footer v4: proper bar, same card style as header.
+    assert "Developed by Haroon Haider" in src
+    assert "background:#ffffff;" in src
+
+
+def test_meme_upload_and_storage():
+    # Meme storage must be BASE_DIR / meme-storage, not parent.
+    # On Haroon's laptop that is D:\\shorts-maker\\meme-storage.
+    assert 'MEME_DIR = BASE_DIR / "meme-storage"' in Path(
+        app.__file__).read_text(encoding="utf-8")
+    assert app.MEME_DIR.name == "meme-storage"
+    assert app.MEME_DIR.exists()
+    # Upload handler saves a file into meme-storage and lists it.
+    import tempfile
+    tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
+    tmp.write(b"fake meme")
+    tmp.close()
+    try:
+        update, note = app.handle_upload_meme(tmp.name)
+        assert "Saved" in note
+        assert Path(tmp.name).name in app.list_memes()
+    finally:
+        # Clean up the test meme so it does not ship.
+        dest = app.MEME_DIR / Path(tmp.name).name
+        if dest.exists():
+            dest.unlink()
 
 
 def test_colour_scheme_v2():
