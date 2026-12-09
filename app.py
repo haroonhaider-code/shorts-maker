@@ -1360,11 +1360,16 @@ def build_demo():
         # a shadow, rounded corners and a gentle hover lift, so the
         # 4 steps look like designed cards, not plain text columns.
         ".sm-step-card{background:#F8FAFC;border:1px solid #E2E8F0;"
-        "border-radius:12px;padding:16px;"
+        "border-radius:12px;padding:16px;position:relative;overflow:hidden;"
         "box-shadow:0 1px 3px rgba(15,23,42,0.08);"
         "transition:transform 0.15s ease,box-shadow 0.15s ease;}"
         ".sm-step-card:hover{transform:translateY(-2px);"
         "box-shadow:0 6px 16px rgba(15,23,42,0.12);}"
+        # Card design (Haroon 2026-12-09, card-design topics): a thin
+        # gradient strip on top of each card, accent not background.
+        ".sm-step-card::before{content:'';position:absolute;top:0;left:0;"
+        "right:0;height:3px;background:linear-gradient(90deg,#EC4899,"
+        "#0B2A5B);}"
     )
     with gr.Blocks(title="Shorts Maker - Free", theme=theme,
                    css=ui_css) as demo:
