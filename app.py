@@ -1437,21 +1437,11 @@ def build_demo():
             "<div style='font-size:13px;color:#64748B;'>"
             "MP4 + SRT for CapCut, titles and hashtags included.</div>"
             "</div></div></section>")
-        # How to use guide (Haroon 2026-12-09): the flow was not
-        # clear and the preview was confusing, so the steps are
-        # written out in plain words at the top of the page.
-        gr.Markdown(
-            "### How to use (4 steps)\n"
-            "1. **Upload:** Select the platform first, upload your video, "
-            "click **Find Hooks**. Wait for the progress bar to finish.\n"
-            "2. **Clips:** The table in Step 2 shows the best moments. "
-            "**Score** is out of 100, higher means a stronger hook. "
-            "**Reason** says why that moment was picked.\n"
-            "3. **Preview:** Tick one clip, click **Preview Selected Clip**, "
-            "watch it in the player below the button. If it is wrong, "
-            "change Adjust start / end and preview again.\n"
-            "4. **Export:** When the clip looks right, go to Step 4 and "
-            "click **Export**. You get a 9:16 MP4 + SRT for CapCut.")
+        # The "How to use (4 steps)" text block was removed
+        # (Haroon 2026-12-09: "4 steps hi fazool hai"). The hero
+        # already shows the 4 steps as numbered circles, and each
+        # step has its own short guide, so the long list was
+        # redundant text taking up space.
         state = gr.State({"video": None, "words": [], "candidates": [],
                           "transcript": ""})
 
