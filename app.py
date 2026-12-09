@@ -72,7 +72,8 @@ if not MEME_DIR.exists():
 
 LANGUAGES = ["auto", "Urdu", "Hindi", "English"]
 CAPTION_STYLES = ["yellow highlight", "white", "green"]
-PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok"]
+PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok",
+             "Facebook Reels"]
 PHOTO_SIDES = ["Left", "Right"]
 
 KEYWORDS_EN = ["secret", "mistake", "never", "stop", "free", "best", "worst",
