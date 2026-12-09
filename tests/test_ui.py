@@ -240,6 +240,15 @@ def test_clip_duration_options():
     src = Path(app.__file__).read_text(encoding="utf-8")
     assert "Transcription chal rahi hai" in src
     assert "Exporting clip" in src
+    # User-friendly flow (Haroon 2026-12-09): the flow was not clear,
+    # the preview was confusing, Step 2 was unclear. A plain-words
+    # How to use guide, a preview guide, and a clips explanation
+    # must be in the UI.
+    assert "How to use (4 steps)" in src
+    assert "How preview works" in src
+    assert "only that clip" in src
+    assert "higher Score means a stronger hook" in src
+    assert "Do not export before previewing" in src
     # Platform first: select platform before upload, video is edited
     # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
     assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
