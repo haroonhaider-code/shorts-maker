@@ -29,6 +29,9 @@ def place_photo(video_path, photo_path, output_path, side="right",
     """
     if not photo_path or not Path(photo_path).exists():
         return str(video_path), False
+    # Team D fix: app.py passes "Left"/"Right" (capitalised), this
+    # module only accepted lowercase, so the photo path was dead code.
+    side = str(side).strip().lower()
     if side not in SIDES:
         raise ValueError("Unknown photo side: " + str(side))
 
@@ -65,7 +68,7 @@ def place_photo(video_path, photo_path, output_path, side="right",
         "-c:v", "libx264", "-pix_fmt", "yuv420p",
         "-c:a", "aac", str(output_path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
         tail = (result.stderr or "").strip().splitlines()[-5:]
         raise RuntimeError("Photo placement failed: " + " | ".join(tail))
