@@ -1,0 +1,773 @@
+/* Shorts Maker — custom frontend logic.
+   Plain fetch / EventSource, no frameworks, no emojis.
+   All API text is inserted with textContent, never innerHTML. */
+
+(function () {
+  "use strict";
+
+  /* ---------- Element helpers ---------- */
+
+  function el(id) { return document.getElementById(id); }
+
+  function setStatus(box, message, kind) {
+    box.textContent = message || "";
+    box.classList.remove("error", "success");
+    if (kind) box.classList.add(kind);
+  }
+
+  function setTrackerStep(n) {
+    var steps = document.querySelectorAll(".tracker-step");
+    steps.forEach(function (s) {
+      s.classList.toggle("current", s.getAttribute("data-step") === String(n));
+    });
+  }
+
+  /* ---------- State ---------- */
+
+  var token = null;          // job token from find-hooks / project load
+  var photoId = null;        // photo_id from /api/photo
+  var videoDuration = null;  // seconds, from the chosen video file
+  var videoFileName = "";
+  var config = null;
+  var eventSource = null;
+
+  /* ---------- Fallback config (used only if GET /api/config fails) ---------- */
+
+  var FALLBACK_CONFIG = {
+    platforms: ["YouTube Shorts", "Instagram Reels", "TikTok", "Facebook Reels"],
+    platform_rules: {
+      "YouTube Shorts": { max_seconds: 60, durations: [15, 30, 60, "Custom"], note: "YouTube Shorts: clips up to 60 seconds." },
+      "Instagram Reels": { max_seconds: 90, durations: [15, 30, 60, 90, "Custom"], note: "Instagram Reels: clips up to 90 seconds." },
+      "TikTok": { max_seconds: 90, durations: [15, 30, 60, 90, "Custom"], note: "TikTok: clips up to 90 seconds." },
+      "Facebook Reels": { max_seconds: 90, durations: [15, 30, 60, 90, "Custom"], note: "Facebook Reels: clips up to 90 seconds." }
+    },
+    clip_durations: [15, 30, 60, 90, "Custom"],
+    transcribe_models: [
+      { id: "tiny", label: "Fast - tiny (fastest, less accurate)" },
+      { id: "base", label: "Balanced - base (fast)" },
+      { id: "small", label: "Accurate - small (best for Urdu, slowest)" }
+    ],
+    video_sizes: [
+      "9:16 Reel - 1080x1920",
+      "9:16 Small - 720x1280",
+      "16:9 Feed - 1920x1080",
+      "1:1 Square - 1080x1080",
+      "4:5 Portrait - 1080x1350"
+    ],
+    caption_styles: [
+      "yellow highlight", "white", "green", "pink highlight",
+      "orange highlight", "blue highlight", "cyan highlight",
+      "red highlight", "yellow all"
+    ],
+    languages: ["auto", "Urdu", "Hindi", "English"],
+    safe_zone_guide: "Facebook safe zone: keep text in the top 70% and centre. Bottom 20% is covered by the caption and buttons, right side is covered by Like, Comment and Share."
+  };
+
+  /* ---------- Select helpers (config values may be strings or objects) ---------- */
+
+  function optionValue(item) {
+    if (item && typeof item === "object") return String(item.id || item.value || item.name);
+    return String(item);
+  }
+
+  function optionLabel(item) {
+    if (item && typeof item === "object") return String(item.label || item.name || item.id || item.value);
+    return String(item);
+  }
+
+  function fillSelect(select, items, defaultValue) {
+    select.textContent = "";
+    items.forEach(function (item) {
+      var opt = document.createElement("option");
+      opt.value = optionValue(item);
+      opt.textContent = optionLabel(item);
+      select.appendChild(opt);
+    });
+    if (defaultValue !== undefined && defaultValue !== null) {
+      select.value = String(defaultValue);
+    }
+  }
+
+  function fillDurationSelect(select, durations, defaultValue) {
+    select.textContent = "";
+    durations.forEach(function (d) {
+      var opt = document.createElement("option");
+      if (d === "Custom" || String(d).toLowerCase() === "custom") {
+        opt.value = "Custom";
+        opt.textContent = "Custom";
+      } else {
+        opt.value = String(d);
+        opt.textContent = String(d) + " seconds";
+      }
+      select.appendChild(opt);
+    });
+    if (defaultValue !== undefined && defaultValue !== null) {
+      select.value = String(defaultValue);
+    }
+  }
+
+  /* ---------- Platform rules + durations ---------- */
+
+  function currentPlatform() { return el("platform").value; }
+
+  function updatePlatformUI() {
+    var name = currentPlatform();
+    var rules = config && config.platform_rules ? config.platform_rules[name] : null;
+    var rulesLine = el("platformRules");
+    if (rules && rules.note) {
+      rulesLine.textContent = rules.note;
+    } else if (rules && rules.max_seconds) {
+      rulesLine.textContent = name + ": clips up to " + rules.max_seconds + " seconds.";
+    } else {
+      rulesLine.textContent = "";
+    }
+    var durations = (rules && rules.durations) || (config && config.clip_durations) || FALLBACK_CONFIG.clip_durations;
+    var keep = el("clipDuration").value;
+    var allowed = durations.map(function (d) { return String(d); });
+    var next = allowed.indexOf(keep) !== -1 ? keep : (allowed.indexOf("30") !== -1 ? "30" : allowed[0]);
+    fillDurationSelect(el("clipDuration"), durations, next);
+    updateCustomDurationState();
+    updateEstimate();
+  }
+
+  function updateCustomDurationState() {
+    var isCustom = el("clipDuration").value === "Custom";
+    el("customDuration").disabled = !isCustom;
+    if (!isCustom) el("customDuration").value = "";
+  }
+
+  /* ---------- Estimate ---------- */
+
+  function formatClock(totalSeconds) {
+    totalSeconds = Math.max(0, Math.round(totalSeconds));
+    var m = Math.floor(totalSeconds / 60);
+    var s = totalSeconds % 60;
+    return m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  function selectedClipLength() {
+    if (el("clipDuration").value === "Custom") {
+      var custom = parseFloat(el("customDuration").value);
+      if (isFinite(custom) && custom > 0) return custom;
+      return 30;
+    }
+    var d = parseFloat(el("clipDuration").value);
+    return isFinite(d) && d > 0 ? d : 30;
+  }
+
+  function modelFactor() {
+    var model = el("transcribeModel").value;
+    if (model === "tiny" || model.indexOf("tiny") !== -1) return 0.4;
+    if (model === "base" || model.indexOf("base") !== -1) return 0.8;
+    return 1.2; // small
+  }
+
+  function updateEstimate() {
+    var line = el("estimateLine");
+    if (videoDuration === null || !isFinite(videoDuration) || videoDuration <= 0) {
+      line.textContent = "Upload a video first, then the estimated time will show here.";
+      return;
+    }
+    var transcription;
+    if (el("skipTranscription").checked) {
+      transcription = 2;
+    } else {
+      transcription = Math.round(modelFactor() * videoDuration) + 10;
+    }
+    var exportPerClip = Math.round(selectedClipLength()) + 5;
+    var total = transcription + exportPerClip;
+    line.textContent =
+      "Estimated: transcription about " + transcription +
+      " seconds, export about " + exportPerClip +
+      " seconds per clip, total about " + total +
+      " seconds (" + formatClock(total) + "). " +
+      "First run is slower, second run on the same video uses the cache and is fast.";
+  }
+
+  /* ---------- Video file input ---------- */
+
+  function onVideoChosen(file) {
+    if (!file) return;
+    videoFileName = file.name;
+    el("fileNameLine").textContent = "Selected: " + file.name;
+    el("dropText").textContent = file.name;
+    el("youtubeUrl").value = "";
+    var url = URL.createObjectURL(file);
+    var probe = document.createElement("video");
+    probe.preload = "metadata";
+    probe.onloadedmetadata = function () {
+      videoDuration = probe.duration;
+      URL.revokeObjectURL(url);
+      updateEstimate();
+    };
+    probe.onerror = function () {
+      videoDuration = null;
+      URL.revokeObjectURL(url);
+      updateEstimate();
+    };
+    probe.src = url;
+    updateEstimate();
+  }
+
+  /* ---------- Clips table ---------- */
+
+  function renderClips(clips) {
+    var body = el("clipsBody");
+    body.textContent = "";
+    // New clips = fresh run: hide the old preview and export results,
+    // show their "what to do next" empty states again.
+    el("previewWrap").hidden = true;
+    el("previewEmpty").hidden = false;
+    el("resultsWrap").hidden = true;
+    el("exportEmpty").hidden = false;
+    if (!clips || clips.length === 0) {
+      el("clipsEmpty").hidden = false;
+      el("clipsTableWrap").hidden = true;
+      return;
+    }
+    el("clipsEmpty").hidden = true;
+    el("clipsTableWrap").hidden = false;
+    clips.forEach(function (clip) {
+      var index = (clip.index !== undefined && clip.index !== null) ? clip.index : clips.indexOf(clip);
+      var label = clip.label || ("Clip " + (index + 1));
+      var start = clip.start_fmt || clip.start;
+      var end = clip.end_fmt || clip.end;
+      var tr = document.createElement("tr");
+
+      var tdCheck = document.createElement("td");
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "clip-check";
+      cb.value = String(index);
+      cb.setAttribute("aria-label", "Select " + label);
+      cb.addEventListener("change", function () {
+        tr.classList.toggle("selected", cb.checked);
+      });
+      tdCheck.appendChild(cb);
+      tr.appendChild(tdCheck);
+
+      var tdLabel = document.createElement("td");
+      tdLabel.textContent = label;
+      tr.appendChild(tdLabel);
+
+      var tdStart = document.createElement("td");
+      tdStart.textContent = String(start);
+      tr.appendChild(tdStart);
+
+      var tdEnd = document.createElement("td");
+      tdEnd.textContent = String(end);
+      tr.appendChild(tdEnd);
+
+      // Score as a coloured badge + bar: high score = pink, low = grey.
+      var tdScore = document.createElement("td");
+      tdScore.className = "score-cell";
+      var scoreNum = parseFloat(clip.score);
+      if (!isFinite(scoreNum)) scoreNum = 0;
+      var badge = document.createElement("span");
+      badge.className = "score-badge " + (scoreNum >= 50 ? "score-high" : scoreNum >= 25 ? "score-mid" : "score-low");
+      badge.textContent = String(clip.score) + " / 100";
+      tdScore.appendChild(badge);
+      var bar = document.createElement("div");
+      bar.className = "score-bar";
+      var fill = document.createElement("div");
+      fill.className = "score-fill " + (scoreNum >= 50 ? "score-fill-high" : scoreNum >= 25 ? "score-fill-mid" : "");
+      fill.style.width = Math.max(0, Math.min(100, scoreNum)) + "%";
+      bar.appendChild(fill);
+      tdScore.appendChild(bar);
+      tr.appendChild(tdScore);
+
+      var tdReason = document.createElement("td");
+      tdReason.textContent = clip.reason || "";
+      tr.appendChild(tdReason);
+
+      body.appendChild(tr);
+    });
+  }
+
+  function selectedClipIndexes() {
+    var out = [];
+    document.querySelectorAll(".clip-check:checked").forEach(function (cb) {
+      out.push(parseInt(cb.value, 10));
+    });
+    return out;
+  }
+
+  function firstSelectedClipIndex() {
+    var list = selectedClipIndexes();
+    return list.length ? list[0] : null;
+  }
+
+  /* ---------- Progress ---------- */
+
+  function showProgress(progress, stage) {
+    el("progressWrap").hidden = false;
+    var pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
+    el("progressFill").style.width = pct + "%";
+    el("progressBar").setAttribute("aria-valuenow", String(pct));
+    if (stage !== undefined && stage !== null) el("progressStage").textContent = stage;
+  }
+
+  function hideProgress() { el("progressWrap").hidden = true; }
+
+  /* ---------- Find Hooks ---------- */
+
+  function closeEventSource() {
+    if (eventSource) { eventSource.close(); eventSource = null; }
+  }
+
+  function handleFindHooksResult(result) {
+    token = result.token || token;
+    if (result.status) setStatus(el("statusBox"), result.status, "success");
+    renderClips(result.clips || []);
+    el("transcript").value = result.transcript || "";
+    if (!result.clips || result.clips.length === 0) {
+      setStatus(el("statusBox"), "No clips found. Try a different video or a different duration.", "error");
+      return;
+    }
+    setTrackerStep(2);
+  }
+
+  function runFindHooks() {
+    var file = el("videoInput").files[0];
+    var youtubeUrl = el("youtubeUrl").value.trim();
+    if (!file && !youtubeUrl) {
+      setStatus(el("statusBox"), "Upload a video file or paste a YouTube URL first.", "error");
+      return;
+    }
+    closeEventSource();
+    setStatus(el("statusBox"), "Finding hooks. This can take a while on the first run.");
+    el("findHooksBtn").disabled = true;
+    showProgress(0.02, "Starting...");
+
+    var form = new FormData();
+    if (file) form.append("file", file);
+    if (youtubeUrl) form.append("youtube_url", youtubeUrl);
+    form.append("language", el("language").value);
+    form.append("captions_on", el("captionsOn").checked ? "true" : "false");
+    // Backend expects the full label ("15 seconds", "30 seconds", ...),
+    // the select itself keeps bare numbers for the estimate maths.
+    var durValue = el("clipDuration").value;
+    form.append("clip_duration", durValue === "Custom" ? "Custom" : durValue + " seconds");
+    form.append("custom_duration", el("customDuration").value.trim());
+    form.append("platform", currentPlatform());
+    // Backend expects the full model label; the fallback config uses
+    // short ids ("tiny"/"base"/"small"), so map them to labels here.
+    var modelValue = el("transcribeModel").value;
+    var modelLabels = {
+      "tiny": "Fast - tiny (fastest, less accurate)",
+      "base": "Balanced - base (fast)",
+      "small": "Accurate - small (best for Urdu, slowest)"
+    };
+    form.append("transcribe_model", modelLabels[modelValue] || modelValue);
+    form.append("skip_transcription", el("skipTranscription").checked ? "true" : "false");
+
+    fetch("/api/find-hooks", { method: "POST", body: form })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Find Hooks failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        if (!data.job_id) throw new Error("Find Hooks failed: no job id returned.");
+        token = data.token || token;
+        listenForJobEvents(data.job_id);
+      })
+      .catch(function (err) {
+        el("findHooksBtn").disabled = false;
+        hideProgress();
+        setStatus(el("statusBox"), err.message || "Find Hooks failed. Try again.", "error");
+      });
+  }
+
+  function listenForJobEvents(jobId) {
+    eventSource = new EventSource("/api/jobs/" + encodeURIComponent(jobId) + "/events");
+    eventSource.onmessage = function (event) {
+      var data;
+      try { data = JSON.parse(event.data); } catch (e) { return; }
+      if (data.done) {
+        closeEventSource();
+        el("findHooksBtn").disabled = false;
+        hideProgress();
+        if (data.error) {
+          setStatus(el("statusBox"), data.error, "error");
+          return;
+        }
+        if (data.result) {
+          handleFindHooksResult(data.result);
+          refreshProjects();
+        }
+        return;
+      }
+      if (typeof data.progress === "number") {
+        showProgress(data.progress, data.stage || "");
+      } else if (data.stage) {
+        el("progressStage").textContent = data.stage;
+      }
+    };
+    eventSource.onerror = function () {
+      closeEventSource();
+      el("findHooksBtn").disabled = false;
+      hideProgress();
+      setStatus(el("statusBox"), "Connection to the job was lost. Try Find Hooks again.", "error");
+    };
+  }
+
+  /* ---------- Preview ---------- */
+
+  function runPreview() {
+    if (!token) {
+      el("previewNote").textContent = "Run Find Hooks first.";
+      return;
+    }
+    var clipIndex = firstSelectedClipIndex();
+    if (clipIndex === null) {
+      el("previewNote").textContent = "Tick one clip in the table first.";
+      return;
+    }
+    el("previewNote").textContent = "Cutting preview clip...";
+    fetch("/api/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: token,
+        clip_index: clipIndex,
+        start_adj: el("adjustStart").value.trim(),
+        end_adj: el("adjustEnd").value.trim()
+      })
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Preview failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        if (!data.preview_url) throw new Error("Preview failed: no preview video returned.");
+        el("previewPlayer").src = data.preview_url;
+        el("previewWrap").hidden = false;
+        el("previewEmpty").hidden = true;
+        el("previewNote").textContent = data.note || "Preview ready. Watch it, then adjust or export.";
+        setTrackerStep(3);
+      })
+      .catch(function (err) {
+        el("previewNote").textContent = err.message || "Preview failed. Try again.";
+      });
+  }
+
+  /* ---------- Transcript ---------- */
+
+  function saveTranscript() {
+    if (!token) {
+      el("transcriptStatus").textContent = "Run Find Hooks first.";
+      return;
+    }
+    el("transcriptStatus").textContent = "Saving...";
+    fetch("/api/transcript", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: token, transcript: el("transcript").value })
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Save failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        el("transcriptStatus").textContent = data.message || "Transcript saved.";
+      })
+      .catch(function (err) {
+        el("transcriptStatus").textContent = err.message || "Save failed. Try again.";
+      });
+  }
+
+  /* ---------- Photo ---------- */
+
+  function uploadPhoto() {
+    var file = el("photoInput").files[0];
+    if (!file) return;
+    el("photoStatus").textContent = "Uploading photo...";
+    var form = new FormData();
+    form.append("file", file);
+    fetch("/api/photo", { method: "POST", body: form })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Photo upload failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        photoId = data.photo_id || null;
+        el("photoStatus").textContent = "Photo selected: " + file.name;
+      })
+      .catch(function (err) {
+        el("photoStatus").textContent = err.message || "Photo upload failed. Try again.";
+      });
+  }
+
+  /* ---------- Memes ---------- */
+
+  function fillMemeSelect(memes) {
+    var select = el("memeSelect");
+    select.textContent = "";
+    var none = document.createElement("option");
+    none.value = "";
+    none.textContent = "No meme";
+    select.appendChild(none);
+    (memes || []).forEach(function (m) {
+      var opt = document.createElement("option");
+      opt.value = optionValue(m);
+      opt.textContent = optionLabel(m);
+      select.appendChild(opt);
+    });
+  }
+
+  function refreshMemes() {
+    fetch("/api/memes")
+      .then(function (res) { return res.json(); })
+      .then(function (data) { fillMemeSelect(data.memes || []); })
+      .catch(function () { fillMemeSelect([]); });
+  }
+
+  function saveMeme() {
+    var file = el("memeInput").files[0];
+    if (!file) {
+      el("memeNote").textContent = "Choose a meme video file first.";
+      return;
+    }
+    el("memeNote").textContent = "Saving meme to storage...";
+    var form = new FormData();
+    form.append("file", file);
+    fetch("/api/memes", { method: "POST", body: form })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Meme save failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        fillMemeSelect(data.memes || []);
+        el("memeNote").textContent = data.note || "Meme saved to storage.";
+      })
+      .catch(function (err) {
+        el("memeNote").textContent = err.message || "Meme save failed. Try again.";
+      });
+  }
+
+  /* ---------- Export ---------- */
+
+  function runExport() {
+    if (!token) {
+      setStatus(el("exportStatus"), "Run Find Hooks first.", "error");
+      return;
+    }
+    var indexes = selectedClipIndexes();
+    if (indexes.length === 0) {
+      setStatus(el("exportStatus"), "Tick at least one clip in Step 2 first.", "error");
+      return;
+    }
+    setStatus(el("exportStatus"), "Exporting " + indexes.length + " clip(s)...");
+    el("exportBtn").disabled = true;
+    fetch("/api/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: token,
+        clip_indexes: indexes,
+        start_adj: el("adjustStart").value.trim(),
+        end_adj: el("adjustEnd").value.trim(),
+        captions_on: el("captionsOn").checked,
+        caption_style: el("captionStyle").value,
+        platform: currentPlatform(),
+        photo_id: photoId,
+        photo_side: el("photoSide").value,
+        meme_tick: el("memeTick").checked,
+        meme_choice: el("memeSelect").value,
+        cover_tick: el("coverTick").checked,
+        video_size: el("videoSize").value
+      })
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Export failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        el("exportBtn").disabled = false;
+        if (data.error) throw new Error(data.error);
+        if (!data.video_url) throw new Error("Export failed: no video returned.");
+        setStatus(el("exportStatus"), data.status || "Export complete.", "success");
+        el("exportPlayer").src = data.video_url;
+        el("mp4Link").href = data.video_url;
+        var srt = el("srtLink");
+        if (data.srt_url) { srt.href = data.srt_url; srt.hidden = false; } else { srt.hidden = true; }
+        var cover = el("coverLink");
+        if (data.cover_url) { cover.href = data.cover_url; cover.hidden = false; } else { cover.hidden = true; }
+        el("titlesBox").value = data.titles || "";
+        el("resultsWrap").hidden = false;
+        el("exportEmpty").hidden = true;
+        setTrackerStep(4);
+      })
+      .catch(function (err) {
+        el("exportBtn").disabled = false;
+        setStatus(el("exportStatus"), err.message || "Export failed. Try again.", "error");
+      });
+  }
+
+  /* ---------- Saved projects ---------- */
+
+  function refreshProjects() {
+    fetch("/api/projects")
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        var select = el("savedProjects");
+        select.textContent = "";
+        var projects = data.projects || [];
+        if (projects.length === 0) {
+          var none = document.createElement("option");
+          none.value = "";
+          none.textContent = "No saved projects yet";
+          select.appendChild(none);
+          return;
+        }
+        projects.forEach(function (p) {
+          var opt = document.createElement("option");
+          opt.value = p.name;
+          opt.textContent = p.saved_at ? p.name + " (" + p.saved_at + ")" : p.name;
+          select.appendChild(opt);
+        });
+      })
+      .catch(function () { /* projects list is optional; leave as-is */ });
+  }
+
+  function loadProject() {
+    var name = el("savedProjects").value;
+    if (!name) {
+      el("projectNote").textContent = "No saved project selected.";
+      return;
+    }
+    el("projectNote").textContent = "Loading project...";
+    fetch("/api/projects/" + encodeURIComponent(name) + "/load", { method: "POST" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Load failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        token = data.token || token;
+        renderClips(data.clips || []);
+        el("transcript").value = data.transcript || "";
+        setStatus(el("statusBox"), data.status || ("Loaded project: " + (data.video_name || name)), "success");
+        el("projectNote").textContent = "Loaded: " + name;
+        setTrackerStep(2);
+      })
+      .catch(function (err) {
+        el("projectNote").textContent = err.message || "Load failed. Try again.";
+      });
+  }
+
+  function deleteProject() {
+    var name = el("savedProjects").value;
+    if (!name) {
+      el("projectNote").textContent = "No saved project selected.";
+      return;
+    }
+    el("projectNote").textContent = "Deleting project...";
+    fetch("/api/projects/" + encodeURIComponent(name), { method: "DELETE" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Delete failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        el("projectNote").textContent = data.message || "Project deleted.";
+        refreshProjects();
+      })
+      .catch(function (err) {
+        el("projectNote").textContent = err.message || "Delete failed. Try again.";
+      });
+  }
+
+  /* ---------- Config load ---------- */
+
+  function applyConfig(cfg) {
+    config = cfg;
+    fillSelect(el("platform"), cfg.platforms || FALLBACK_CONFIG.platforms, "YouTube Shorts");
+    fillSelect(el("language"), cfg.languages || FALLBACK_CONFIG.languages, "auto");
+    fillSelect(el("transcribeModel"), cfg.transcribe_models || FALLBACK_CONFIG.transcribe_models, "small");
+    fillSelect(el("captionStyle"), cfg.caption_styles || FALLBACK_CONFIG.caption_styles);
+    fillSelect(el("videoSize"), cfg.video_sizes || FALLBACK_CONFIG.video_sizes);
+    if (cfg.safe_zone_guide) {
+      var safeZone = document.querySelector(".safe-zone");
+      if (safeZone) safeZone.textContent = cfg.safe_zone_guide;
+    }
+    updatePlatformUI();
+  }
+
+  function loadConfig() {
+    fetch("/api/config")
+      .then(function (res) {
+        if (!res.ok) throw new Error("config HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (cfg) { applyConfig(cfg); })
+      .catch(function () {
+        // Backend not reachable yet: fall back to built-in defaults so the
+        // page stays usable and the estimate still works.
+        applyConfig(FALLBACK_CONFIG);
+      });
+  }
+
+  /* ---------- Wire up ---------- */
+
+  function init() {
+    loadConfig();
+    refreshMemes();
+    refreshProjects();
+
+    el("platform").addEventListener("change", updatePlatformUI);
+    el("clipDuration").addEventListener("change", function () {
+      updateCustomDurationState();
+      updateEstimate();
+    });
+    el("customDuration").addEventListener("input", updateEstimate);
+    el("transcribeModel").addEventListener("change", updateEstimate);
+    el("skipTranscription").addEventListener("change", updateEstimate);
+
+    el("captionsOn").addEventListener("change", function () {
+      el("captionStyle").disabled = !el("captionsOn").checked;
+    });
+
+    // Drop area
+    var dropArea = el("dropArea");
+    var videoInput = el("videoInput");
+    dropArea.addEventListener("click", function () { videoInput.click(); });
+    dropArea.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); videoInput.click(); }
+    });
+    dropArea.addEventListener("dragover", function (e) {
+      e.preventDefault();
+      dropArea.classList.add("drag-over");
+    });
+    dropArea.addEventListener("dragleave", function () { dropArea.classList.remove("drag-over"); });
+    dropArea.addEventListener("drop", function (e) {
+      e.preventDefault();
+      dropArea.classList.remove("drag-over");
+      var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) {
+        videoInput.files = e.dataTransfer.files;
+        onVideoChosen(file);
+      }
+    });
+    videoInput.addEventListener("change", function () { onVideoChosen(videoInput.files[0]); });
+
+    el("findHooksBtn").addEventListener("click", runFindHooks);
+    el("previewBtn").addEventListener("click", runPreview);
+    el("saveTranscriptBtn").addEventListener("click", saveTranscript);
+    el("photoInput").addEventListener("change", uploadPhoto);
+    el("saveMemeBtn").addEventListener("click", saveMeme);
+    el("exportBtn").addEventListener("click", runExport);
+    el("loadProjectBtn").addEventListener("click", loadProject);
+    el("deleteProjectBtn").addEventListener("click", deleteProject);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
