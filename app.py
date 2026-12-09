@@ -271,12 +271,21 @@ def transcribe_cached(video_path, language):
     Never crashes if Whisper is missing - returns ([], note) instead."""
     stem = Path(video_path).stem
     cache_file = CACHE_DIR / (stem + ".transcript.json")
-    if cache_file.exists():
+    # Legacy cache: older runs saved stem_transcript.json with
+    # {"words": [{"word": ...}]} instead of {"words": [{"text": ...}]}.
+    # Accept both names and both keys, so a cached transcript is
+    # never lost to a filename mismatch (Team C finding).
+    cache_files = [cache_file, CACHE_DIR / (stem + "_transcript.json")]
+    for legacy_file in cache_files:
+        if not legacy_file.exists():
+            continue
         try:
-            data = json.loads(cache_file.read_text(encoding="utf-8"))
+            data = json.loads(legacy_file.read_text(encoding="utf-8"))
             words = [{"start": float(w["start"]), "end": float(w["end"]),
-                      "text": str(w["text"])} for w in data.get("words", [])]
-            return words, "Transcript loaded from cache."
+                      "text": str(w.get("text") or w.get("word") or "")}
+                     for w in data.get("words", [])]
+            if words:
+                return words, "Transcript loaded from cache."
         except Exception:
             pass
     if core_transcribe is not None and hasattr(core_transcribe, "transcribe"):
@@ -780,10 +789,22 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             except Exception:
                 continue
             clip = dict(state["candidates"][idx])
+            # Team D fix: float() accepts nan/inf, which then breaks
+            # FFmpeg with a confusing error. Reject them clearly.
             if start_adj is not None and str(start_adj).strip() != "":
-                clip["start"] = max(0.0, float(start_adj))
+                start_val = float(start_adj)
+                if not math.isfinite(start_val):
+                    return (None, None,
+                            "Error: Adjust start must be a number, "
+                            "not nan or inf.", "", None)
+                clip["start"] = max(0.0, start_val)
             if end_adj is not None and str(end_adj).strip() != "":
-                clip["end"] = min(float(end_adj), clip["end"] + 90)
+                end_val = float(end_adj)
+                if not math.isfinite(end_val):
+                    return (None, None,
+                            "Error: Adjust end must be a number, "
+                            "not nan or inf.", "", None)
+                clip["end"] = min(end_val, clip["end"] + 90)
             if clip["end"] - clip["start"] < 5:
                 continue
             out_name = "%s_clip%d_1080x1920.mp4" % (stem, idx + 1)
