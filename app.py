@@ -1356,6 +1356,15 @@ def build_demo():
         ".sm-pill{display:inline-block;background:#F1F5F9;color:#0F172A;"
         "font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;"
         "margin:4px 4px 0 0;}"
+        # Step cards polish (Haroon 2026-12-09): soft card look with
+        # a shadow, rounded corners and a gentle hover lift, so the
+        # 4 steps look like designed cards, not plain text columns.
+        ".sm-step-card{background:#F8FAFC;border:1px solid #E2E8F0;"
+        "border-radius:12px;padding:16px;"
+        "box-shadow:0 1px 3px rgba(15,23,42,0.08);"
+        "transition:transform 0.15s ease,box-shadow 0.15s ease;}"
+        ".sm-step-card:hover{transform:translateY(-2px);"
+        "box-shadow:0 6px 16px rgba(15,23,42,0.12);}"
     )
     with gr.Blocks(title="Shorts Maker - Free", theme=theme,
                    css=ui_css) as demo:
@@ -1414,7 +1423,7 @@ def build_demo():
             "<span class='sm-pill'>TikTok</span>"
             "<span class='sm-pill'>Facebook Reels</span></div>"
             "<div style='display:flex;gap:16px;flex-wrap:wrap;'>"
-            "<div style='flex:1;min-width:180px;'>"
+            "<div class='sm-step-card' style='flex:1;min-width:180px;'>"
             "<div style='width:32px;height:32px;border-radius:50%;"
             "background:#EC4899;color:#000000;font-weight:800;"
             "display:flex;align-items:center;justify-content:center;"
@@ -1422,7 +1431,7 @@ def build_demo():
             "<div style='font-weight:700;color:#0F172A;'>Upload</div>"
             "<div style='font-size:13px;color:#64748B;'>"
             "Upload a long video or paste a YouTube URL.</div></div>"
-            "<div style='flex:1;min-width:180px;'>"
+            "<div class='sm-step-card' style='flex:1;min-width:180px;'>"
             "<div style='width:32px;height:32px;border-radius:50%;"
             "background:#0B2A5B;color:#ffffff;font-weight:800;"
             "display:flex;align-items:center;justify-content:center;"
@@ -1431,7 +1440,7 @@ def build_demo():
             "Find hooks</div>"
             "<div style='font-size:13px;color:#64748B;'>"
             "Transcription runs once, best moments are scored.</div></div>"
-            "<div style='flex:1;min-width:180px;'>"
+            "<div class='sm-step-card' style='flex:1;min-width:180px;'>"
             "<div style='width:32px;height:32px;border-radius:50%;"
             "background:#0B2A5B;color:#ffffff;font-weight:800;"
             "display:flex;align-items:center;justify-content:center;"
@@ -1441,7 +1450,7 @@ def build_demo():
             "<div style='font-size:13px;color:#64748B;'>"
             "Watch only that clip. Check if it is correct, "
             "adjust the start or end if it is not.</div></div>"
-            "<div style='flex:1;min-width:180px;'>"
+            "<div class='sm-step-card' style='flex:1;min-width:180px;'>"
             "<div style='width:32px;height:32px;border-radius:50%;"
             "background:#0B2A5B;color:#ffffff;font-weight:800;"
             "display:flex;align-items:center;justify-content:center;"
