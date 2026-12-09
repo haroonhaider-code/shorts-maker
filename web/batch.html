@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Maker — Batch &amp; History</title>
+<meta name="description" content="Batch generation, task history and background music for Shorts Maker. Free, local, no paid API, original voice only.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Same typography as the main page: Outfit for headings/logo,
+     Plus Jakarta Sans for body/UI. Google Fonts is progressive
+     enhancement only — system-ui fallback keeps the page working
+     offline. Only these two font families, nothing else. -->
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="#000000"></path></svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Shorts Maker</span>
+        <span class="brand-tagline">Free, local, no paid API</span>
+      </span>
+      <span class="free-badge">FREE</span>
+    </div>
+    <nav class="page-nav" aria-label="Pages">
+      <a href="/">Main</a>
+      <a href="/batch" class="current" aria-current="page">Batch &amp; History</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+
+  <!-- Batch generation -->
+  <section class="card" aria-labelledby="batch-title">
+    <h2 id="batch-title">Batch generation</h2>
+    <p class="guide">Run Find Hooks on several videos in one go. Each video is processed the same way as on the main page, and a failed video never stops the rest.</p>
+
+    <div class="field">
+      <label for="platform">Platform</label>
+      <select id="platform" name="platform"></select>
+      <p class="hint" id="platformRules"></p>
+    </div>
+
+    <div class="field">
+      <label for="batchInput">Video files</label>
+      <div class="drop-area" id="dropArea" tabindex="0" role="button" aria-label="Drop video files here or click to upload">
+        <span class="drop-text" id="dropText">Drop video files here or click to upload</span>
+        <span class="drop-sub">MP4, MOV, MKV or WebM — select more than one</span>
+      </div>
+      <input type="file" id="batchInput" accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm" multiple hidden>
+      <p class="hint" id="fileNameLine"></p>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="clipDuration">Clip duration</label>
+        <select id="clipDuration" name="clip_duration"></select>
+      </div>
+      <div class="field">
+        <label for="transcribeModel">Transcription speed</label>
+        <select id="transcribeModel" name="transcribe_model"></select>
+      </div>
+    </div>
+
+    <div class="field check-field">
+      <label class="check-label">
+        <input type="checkbox" id="skipTranscription">
+        <span>Skip transcription (fastest - audio only)</span>
+      </label>
+      <p class="hint">Hooks are found from audio energy only, no text, no SRT.</p>
+    </div>
+
+    <button type="button" class="btn btn-primary" id="runBatchBtn">Run Batch</button>
+
+    <div class="progress-wrap" id="progressWrap" hidden>
+      <div class="progress-track" id="progressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Batch progress">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <p class="progress-stage" id="progressStage"></p>
+    </div>
+
+    <div class="status-box" id="statusBox" role="status" aria-live="polite"></div>
+
+    <p class="empty-state" id="resultsEmpty"><strong>No batch results yet.</strong> Select your videos above and click Run Batch — each video will appear here with its clip count and best score.</p>
+    <div class="table-wrap" id="resultsTableWrap" hidden>
+      <table class="clips-table" id="resultsTable">
+        <thead>
+          <tr>
+            <th scope="col">Video</th>
+            <th scope="col">Clips</th>
+            <th scope="col">Best score / 100</th>
+            <th scope="col">Status</th>
+            <th scope="col"><span class="sr-only">Export</span></th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="btn-row" id="exportAllRow" hidden>
+      <button type="button" class="btn btn-secondary" id="exportAllBtn">Export all best clips</button>
+    </div>
+
+    <div class="batch-exports" id="exportsWrap" hidden>
+      <p class="results-label">Exported clips</p>
+      <ul class="download-links" id="exportsList"></ul>
+      <p class="hint" id="exportsNote"></p>
+    </div>
+  </section>
+
+  <!-- Task history -->
+  <section class="card" aria-labelledby="history-title">
+    <h2 id="history-title">Task history</h2>
+    <p class="guide">Projects auto-save when Find Hooks finishes. Load one to export its best clip, or delete it when you no longer need it.</p>
+
+    <p class="empty-state" id="historyEmpty"><strong>No saved projects yet.</strong> Run Find Hooks on the main page or a batch here — the project will appear in this list.</p>
+    <div class="table-wrap" id="historyTableWrap" hidden>
+      <table class="clips-table" id="historyTable">
+        <thead>
+          <tr>
+            <th scope="col">Video</th>
+            <th scope="col">Saved</th>
+            <th scope="col">Clips</th>
+            <th scope="col">Platform</th>
+            <th scope="col"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+    </div>
+    <div class="status-box" id="historyStatus" role="status" aria-live="polite"></div>
+  </section>
+
+  <!-- Background music -->
+  <section class="card" aria-labelledby="music-title">
+    <h2 id="music-title">Background music</h2>
+    <p class="guide">Your own music file only. It is mixed quietly under your original voice in exports — the original voice stays full volume.</p>
+
+    <div class="field">
+      <label for="musicInput">Upload your own music file</label>
+      <input type="file" id="musicInput" accept=".mp3,.wav,.ogg,.m4a,.flac,audio/mpeg,audio/wav,audio/ogg,audio/x-flac,audio/mp4">
+      <p class="hint">MP3, WAV, OGG, M4A or FLAC. No music is downloaded or generated.</p>
+    </div>
+    <button type="button" class="btn btn-secondary" id="uploadMusicBtn">Save Music</button>
+    <p class="hint" id="musicStatus"></p>
+
+    <div class="field">
+      <label for="musicSelect">Music for exports</label>
+      <select id="musicSelect" name="music"></select>
+      <p class="hint" id="musicEmpty">No music saved yet. Upload a file above first.</p>
+    </div>
+
+    <div class="field check-field">
+      <label class="check-label">
+        <input type="checkbox" id="musicTick">
+        <span>Add background music to exports (optional, under your voice)</span>
+      </label>
+      <p class="hint">Default OFF. Your own file only. Original voice stays full volume.</p>
+    </div>
+  </section>
+
+  <!-- Voiceover (second page only) -->
+  <section class="card" aria-labelledby="voiceover-title">
+    <h2 id="voiceover-title">Voiceover <span class="page-only">Second page only</span></h2>
+    <p class="guide">Turn a script into spoken audio with free Edge TTS. No key, no account. Original-voice mode on the main page is unchanged.</p>
+
+    <div class="field">
+      <label for="voScript">Script (max 2000 characters)</label>
+      <textarea id="voScript" rows="5" maxlength="2000" placeholder="Write the script to speak..."></textarea>
+    </div>
+
+    <div class="field">
+      <label for="voVoice">Voice</label>
+      <select id="voVoice" name="voice"></select>
+    </div>
+
+    <button type="button" class="btn btn-primary" id="generateVoBtn">Generate Voiceover</button>
+    <div class="status-box" id="voStatus" role="status" aria-live="polite"></div>
+    <p class="hint">Free Edge TTS, needs internet. The audio is saved as an MP3 you can listen to below.</p>
+    <audio id="voAudio" controls hidden></audio>
+  </section>
+
+  <!-- Topic video (second page only) -->
+  <section class="card" aria-labelledby="topic-title">
+    <h2 id="topic-title">Topic video <span class="page-only">Second page only</span></h2>
+    <p class="guide">Type a topic and get a 9:16 video with a free voiceover and captions. The script is written for you, or paste your own below.</p>
+
+    <div class="field">
+      <label for="topicInput">Topic</label>
+      <input type="text" id="topicInput" placeholder="e.g. Morning routine for students" maxlength="200">
+    </div>
+
+    <div class="field">
+      <label for="topicScript">Your script (optional - overrides the generated script)</label>
+      <textarea id="topicScript" rows="4" maxlength="2000" placeholder="Leave empty to use the generated script"></textarea>
+    </div>
+
+    <div class="field">
+      <label for="topicVoice">Voice</label>
+      <select id="topicVoice" name="voice"></select>
+    </div>
+
+    <div class="field">
+      <label for="llmProvider">Script writer (optional)</label>
+      <select id="llmProvider" name="llm_provider">
+        <option value="">Template script (no key needed)</option>
+        <option value="groq">Groq free model</option>
+        <option value="gemini">Gemini free model</option>
+      </select>
+      <p class="hint">Without a key, the built-in template script is used.</p>
+    </div>
+
+    <div class="field">
+      <label for="llmKey">Your free LLM key (optional)</label>
+      <input type="password" id="llmKey" autocomplete="off" placeholder="Optional - your own FREE key only, never stored">
+      <p class="hint">Used only for this one video. Never stored, never logged.</p>
+    </div>
+
+    <div class="field">
+      <label for="pexelsKey">Your free Pexels key (optional)</label>
+      <input type="password" id="pexelsKey" autocomplete="off" placeholder="Optional - your own FREE Pexels key">
+      <p class="hint">Without it, upload your own clips below as material. Key is used only for this one video, never stored.</p>
+    </div>
+
+    <div class="field">
+      <label for="topicMaterial">Your own clips (material)</label>
+      <input type="file" id="topicMaterial" accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm" multiple>
+      <p class="hint">Used as the video behind the voiceover. Skip this only if you gave a Pexels key above.</p>
+    </div>
+
+    <div class="field check-field">
+      <label class="check-label">
+        <input type="checkbox" id="topicCaptions" checked>
+        <span>Burn captions into the video (plus a separate SRT file)</span>
+      </label>
+    </div>
+
+    <button type="button" class="btn btn-primary" id="generateTopicBtn">Generate Topic Video</button>
+
+    <div class="progress-wrap" id="topicProgressWrap" hidden>
+      <div class="progress-track" id="topicProgressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Topic video progress">
+        <div class="progress-fill" id="topicProgressFill"></div>
+      </div>
+      <p class="progress-stage" id="topicProgressStage"></p>
+    </div>
+
+    <div class="status-box" id="topicStatus" role="status" aria-live="polite"></div>
+
+    <div id="topicResult" hidden>
+      <video id="topicVideo" controls playsinline></video>
+      <p class="download-links"><a id="topicSrtLink" href="#" download>Download captions (SRT)</a></p>
+      <p class="results-label">Script used</p>
+      <p class="hint" id="topicScriptNote"></p>
+      <pre class="script-box" id="topicScriptBox"></pre>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="card footer-card">
+    <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
+    <span class="footer-middle">Developed by Haroon Haider</span>
+    <span class="footer-right">Free, local, no paid API, v1.0 M1</span>
+  </footer>
+
+</main>
+
+<script src="batch.js"></script>
+</body>
+</html>
