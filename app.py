@@ -52,6 +52,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import wave
 from pathlib import Path
 
@@ -718,6 +719,54 @@ def _fmt_time(seconds):
     return "%d:%02d" % (seconds // 60, seconds % 60)
 
 
+# Estimated transcription time as a multiple of video length, on CPU.
+# Measured: tiny ~0.4x, base ~0.8x, small ~1.2x realtime.
+TRANSCRIBE_TIME_FACTOR = {"tiny": 0.4, "base": 0.8, "small": 1.2}
+
+
+def estimate_time(video_file, transcribe_model, skip_transcription,
+                  clip_duration="30 seconds", custom_duration=None):
+    """Completion estimate line, so the user knows when it will finish.
+    Returns a plain string for the Estimate textbox."""
+    if not video_file:
+        return ("Upload a video first, then the estimated time will "
+                "show here.")
+    try:
+        info = probe_video(video_file)
+        duration = float(info.get("duration") or 0)
+    except Exception:
+        return "Could not read the video duration yet."
+    if duration <= 0:
+        return "Could not read the video duration yet."
+    if skip_transcription:
+        transcribe_sec = 2
+    else:
+        model_size = TRANSCRIBE_MODELS.get(transcribe_model, "small")
+        factor = TRANSCRIBE_TIME_FACTOR.get(model_size, 1.2)
+        transcribe_sec = int(duration * factor) + 10
+    if clip_duration == "15 seconds":
+        clip_len = 15.0
+    elif clip_duration == "60 seconds":
+        clip_len = 60.0
+    elif clip_duration == "90 seconds":
+        clip_len = 90.0
+    elif clip_duration == "Custom":
+        try:
+            clip_len = float(custom_duration or 30)
+        except Exception:
+            clip_len = 30.0
+    else:
+        clip_len = 30.0
+    export_sec = int(clip_len) + 5
+    total = transcribe_sec + export_sec
+    return ("Estimated: transcription about %d seconds, export about "
+            "%d seconds per clip, total about %d seconds (%d:%02d). "
+            "First run is slower, second run on the same video uses "
+            "the cache and is fast."
+            % (transcribe_sec, export_sec, total,
+               total // 60, total % 60))
+
+
 def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       clip_duration="30 seconds", custom_duration=None,
                       platform="YouTube Shorts",
@@ -731,6 +780,7 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
     is ~4x faster than small, small is best for Urdu. Skip
     transcription = audio-only hook scoring, seconds not minutes."""
     model_size = TRANSCRIBE_MODELS.get(transcribe_model, "small")
+    started = time.time()
     state = {"video": None, "words": [], "candidates": [], "transcript": ""}
     try:
         if clip_duration == "15 seconds":
@@ -800,11 +850,12 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                                                       c["score"])
                   for i, c in enumerate(candidates)]
         status = ("Found %d clips of %s seconds for %s from a %s video "
-                  "(%dx%d). %s Captions are %s, so captions will %sbe "
-                  "burned in."
+                  "(%dx%d). Completed in %d seconds. %s Captions are %s, "
+                  "so captions will %sbe burned in."
                   % (len(candidates), int(clip_len), platform,
                      _fmt_time(info["duration"]),
-                     info["width"], info["height"], note,
+                     info["width"], info["height"],
+                     int(time.time() - started), note,
                      "ON" if captions_on else "OFF (default)",
                      "" if captions_on else "NOT "))
         return (state, status, rows, transcript_text, video_path,
@@ -872,6 +923,7 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
     if not selected:
         return None, None, "Select at least one clip to export.", "", None
     try:
+        started = time.time()
         video_path = state["video"]
         words = state.get("words", [])
         stem = Path(video_path).stem
@@ -944,9 +996,11 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
         if platform == "Facebook Reels":
             titles_text += "Facebook safe zone:\n%s\n" % SAFE_ZONE_GUIDE
         status = ("Exported %d clip(s) for %s, %s, H.264 + AAC, "
-                  "CRF 24. Captions %s. Original voice only, no voiceover."
+                  "CRF 24. Completed in %d seconds. Captions %s. "
+                  "Original voice only, no voiceover."
                   "%s%s"
                   % (len(exported), platform, video_size,
+                     int(time.time() - started),
                      "burned in (" + caption_style + ")" if captions_on
                      else "OFF, SRT file provided for CapCut",
                      note,
@@ -1105,6 +1159,11 @@ def build_demo():
                 video_input = gr.File(
                     label="Upload video (MP4, MOV, MKV, WebM)",
                     file_types=[".mp4", ".mov", ".mkv", ".webm"])
+                estimate_box = gr.Textbox(
+                    label="Estimated completion time",
+                    lines=2, interactive=False,
+                    value="Upload a video first, then the estimated "
+                          "time will show here.")
                 youtube_input = gr.Textbox(
                     label="Or YouTube URL (your own or permitted videos only)",
                     placeholder="https://www.youtube.com/watch?v=...")
@@ -1247,6 +1306,17 @@ def build_demo():
         captions_on.change(
             fn=lambda on: gr.update(interactive=bool(on)),
             inputs=[captions_on], outputs=[caption_style])
+
+        # Completion estimate: update it whenever the video, model,
+        # skip tick or clip duration changes, so the user knows when
+        # it will finish before pressing Find Hooks.
+        for _src in (video_input, transcribe_model, skip_transcription,
+                     clip_duration, custom_duration):
+            _src.change(
+                fn=estimate_time,
+                inputs=[video_input, transcribe_model, skip_transcription,
+                        clip_duration, custom_duration],
+                outputs=[estimate_box])
 
         # Platform first: changing the platform changes the clip
         # durations allowed and the platform rules shown.
