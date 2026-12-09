@@ -129,20 +129,30 @@ def test_handle_find_hooks_empty_input():
 
 
 def test_clip_duration_options():
-    # 15, 30, 60 and Custom. score_clips must respect clip_len.
+    # 15, 30, 60, 90 and Custom. score_clips must respect clip_len.
+    # 90 seconds is for Facebook Reels and TikTok, not YouTube Shorts.
     assert "15 seconds" in app.CLIP_DURATIONS
     assert "30 seconds" in app.CLIP_DURATIONS
     assert "60 seconds" in app.CLIP_DURATIONS
+    assert "90 seconds" in app.CLIP_DURATIONS
     assert "Custom" in app.CLIP_DURATIONS
     assert "Facebook Reels" in app.PLATFORMS
     rms = [50.0] * 120
     clips15 = app.score_clips(120, rms, [], clip_len=15.0)
     clips60 = app.score_clips(120, rms, [], clip_len=60.0)
+    clips90 = app.score_clips(120, rms, [], clip_len=90.0)
     assert clips15 and clips15[0]["end"] - clips15[0]["start"] == 15.0
     assert clips60 and clips60[0]["end"] - clips60[0]["start"] == 60.0
+    assert clips90 and clips90[0]["end"] - clips90[0]["start"] == 90.0
     # Custom out of range is a clear error, not a crash.
     state, status, rows, t, p, n = app.handle_find_hooks(
         None, "", "auto", False, "Custom", 100)
     # No video yet, so the video error comes first; custom is checked
     # before video, so this must be the custom error.
-    assert "5 to 60" in status
+    assert "5 to 90" in status
+    # Facebook safe zone guide and cover thumbnail exist.
+    src = Path(app.__file__).read_text(encoding="utf-8")
+    assert "SAFE_ZONE_GUIDE" in src
+    assert "Facebook safe zone" in src
+    assert "Save cover thumbnail" in src
+    assert "export_thumbnail" in src
