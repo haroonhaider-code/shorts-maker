@@ -1,7 +1,10 @@
 """
 Shorts Maker - FastAPI backend for the custom frontend (plain HTML/CSS/JS).
 
-Free, local only. No paid API, no voiceover, original voice only.
+Free, local only. No paid API. The main page is original voice
+only; the SECOND page (Batch & History) adds free voiceover
+(Edge TTS, no key) and free topic-to-video (Groq / Gemini free
+key or template script, Pexels free key or own clips).
 Serves the static frontend in web/, plus a JSON + SSE API that reuses
 all business logic from app.py (Gradio handlers). Nothing here
 re-implements hook scoring, transcription or export: it only adapts
@@ -33,6 +36,11 @@ if str(BASE_DIR) not in sys.path:
 
 import app as app_module  # noqa: E402  (app.py, the Gradio engine)
 
+from core import batch as batch_module  # noqa: E402
+from core import music as music_module  # noqa: E402
+from core import topic_video as topic_module  # noqa: E402
+from core import voiceover as voiceover_module  # noqa: E402
+
 from fastapi import FastAPI, File, Form, Request, UploadFile  # noqa: E402
 from fastapi.responses import (  # noqa: E402
     FileResponse,
@@ -51,10 +59,14 @@ WEB_DIR = BASE_DIR / "web"
 # STATES[token] = app.py state dict (video, words, candidates, transcript).
 # JOBS[job_id] = {"progress", "stage", "done", "result", "error"}.
 # PHOTOS[photo_id] = saved photo path (server-side only).
+# MUSIC[music_id] = saved music path (server-side only). The music_id
+# is the stored file name in storage/music/, so the batch page can
+# pass a name from GET /api/music straight to POST /api/export.
 # Tokens and job ids are the same uuid4 hex string.
 STATES = {}
 JOBS = {}
 PHOTOS = {}
+MUSIC = {}
 _JOBS_LOCK = threading.Lock()
 
 
@@ -149,8 +161,11 @@ def _video_info(state):
 
 
 def _projects_list():
-    """[{"name", "saved_at"}] from PROJECTS_DIR/*.json, newest first.
-    Unreadable files are skipped, never crash the list."""
+    """[{"name", "saved_at", "clips", "platform"}] from
+    PROJECTS_DIR/*.json, newest first. Unreadable files are skipped,
+    never crash the list. "clips" is the number of saved candidates,
+    "platform" the platform the project was saved for ("" when the
+    file does not record one)."""
     projects = []
     try:
         files = sorted(app_module.PROJECTS_DIR.glob("*.json"),
@@ -160,8 +175,12 @@ def _projects_list():
     for path in files:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            projects.append({"name": path.stem,
-                             "saved_at": str(data.get("saved_at", ""))})
+            projects.append({
+                "name": path.stem,
+                "saved_at": str(data.get("saved_at", "")),
+                "clips": len(data.get("candidates") or []),
+                "platform": str(data.get("platform") or ""),
+            })
         except Exception:
             continue
     return projects
@@ -241,9 +260,132 @@ def _run_find_hooks(job_id, token, video_path, youtube_url, language,
         }
 
 
+def _run_batch(job_id, video_paths, options):
+    """Background thread for POST /api/batch. Runs core.batch.run_batch
+    (one video at a time, a failed video never stops the batch) and
+    writes the final result into the job record. Never raises out of
+    the thread. Each successful video gets a fresh token in STATES,
+    so its best clip can be exported from the batch page."""
+    def _progress(index, total, value, desc):
+        try:
+            overall = (index + float(value)) / max(1, total)
+        except (TypeError, ValueError):
+            overall = index / max(1, total)
+        with _JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is not None:
+                job["progress"] = max(0.0, min(1.0, overall))
+                job["stage"] = ("Video %d of %d: %s"
+                                % (index + 1, total, desc or ""))
+
+    try:
+        results = batch_module.run_batch(video_paths, options,
+                                         progress_cb=_progress)
+    except Exception as exc:  # noqa: BLE001 - job must end, not hang
+        with _JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is not None:
+                job["done"] = True
+                job["error"] = str(exc)
+        return
+    videos = []
+    for record in results:
+        state = record.get("state")
+        entry = {
+            "name": record.get("name", ""),
+            "status": record.get("status", ""),
+            "clips": [],
+            "transcript": record.get("transcript", "") or "",
+            "token": None,
+            "video": None,
+            "error": record.get("error"),
+        }
+        if state and state.get("video") and state.get("candidates"):
+            token = _new_token()
+            STATES[token] = state
+            entry["token"] = token
+            entry["clips"] = _clips_from_state(state)
+            entry["video"] = _video_info(state)
+        videos.append(entry)
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job is None:
+            return
+        job["done"] = True
+        job["progress"] = 1.0
+        job["stage"] = "Complete."
+        job["result"] = {"videos": videos}
+
+
+def _run_topic_video(job_id, topic, script, voice, llm_provider,
+                     llm_key, pexels_key, material_paths, captions_on):
+    """Background thread for POST /api/topic-video. Same job record
+    shape as the batch job, so the existing SSE endpoint streams it
+    unchanged. Keys (llm_key, pexels_key) live only in this call's
+    arguments: they are never stored in JOBS, never logged, and
+    never written to any file. Never raises out of the thread."""
+    def _set(progress, stage):
+        with _JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is not None:
+                job["progress"] = progress
+                job["stage"] = stage
+
+    def _fail(message):
+        with _JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is not None:
+                job["done"] = True
+                job["error"] = message
+
+    try:
+        _set(0.05, "Writing script...")
+        if script:
+            used_script = script
+            script_note = "Your script was used as written."
+        else:
+            used_script, script_note = topic_module.generate_script(
+                topic, llm_provider, llm_key)
+        _set(0.15, "Finding material...")
+        paths = list(material_paths or [])
+        if not paths and pexels_key:
+            _set(0.20, "Fetching free stock video from Pexels...")
+            paths = topic_module.fetch_stock(topic, pexels_key)
+        if not paths:
+            _fail("No material video. Upload your own clips, or add "
+                  "a free Pexels key so stock video can be fetched.")
+            return
+        _set(0.30, "Generating voiceover (free Edge TTS)...")
+        out_name = "%s_topic.mp4" % uuid.uuid4().hex[:12]
+        out_path = str(STORAGE_DIR / "outputs" / out_name)
+        video_path, srt_path = topic_module.make_topic_video(
+            topic, used_script, voice, paths, out_path,
+            captions_on=captions_on)
+        _set(1.0, "Complete.")
+        with _JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is None:
+                return
+            job["done"] = True
+            job["progress"] = 1.0
+            job["stage"] = "Complete."
+            job["result"] = {
+                "video_url": _media_url(video_path),
+                "srt_url": _media_url(srt_path),
+                "script": used_script,
+                "script_note": script_note,
+                "status": "Topic video ready.",
+            }
+    except Exception as exc:  # noqa: BLE001 - job must end, not hang
+        _fail(str(exc))
+
+
 # ---------------------------------------------------------------------------
 # Request bodies (JSON endpoints).
 # ---------------------------------------------------------------------------
+class VoiceoverRequest(BaseModel):
+    script: str = ""
+    voice: str = "en-US-AriaNeural"
 class PreviewRequest(BaseModel):
     token: str
     clip_index: int
@@ -270,6 +412,8 @@ class ExportRequest(BaseModel):
     meme_choice: str = ""
     cover_tick: bool = False
     video_size: str = "9:16 Reel - 1080x1920"
+    music_id: str | None = None
+    music_tick: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -364,6 +508,180 @@ def find_hooks(
         daemon=True)
     thread.start()
     return {"job_id": token, "token": token}
+
+
+@app.post("/api/batch", status_code=202)
+def batch(
+    files: list[UploadFile] = File(...),
+    language: str = Form("auto"),
+    captions_on: bool = Form(False),
+    clip_duration: str = Form("30 seconds"),
+    custom_duration: str = Form(""),
+    platform: str = Form("YouTube Shorts"),
+    transcribe_model: str = Form(
+        "Accurate - small (best for Urdu, slowest)"),
+    skip_transcription: bool = Form(False),
+):
+    """Start batch Find Hooks in a background thread. Same job record
+    shape as /api/find-hooks, so the existing SSE endpoint
+    GET /api/jobs/{job_id}/events streams it unchanged. The final
+    result is {"videos": [...]} with one entry per uploaded video;
+    a failed video carries its error and never fails the batch."""
+    saved_paths = []
+    for upload in files or []:
+        if upload is not None and upload.filename:
+            saved_paths.append(_save_upload(upload, UPLOADS_DIR))
+    if not saved_paths:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Upload at least one video file."})
+    job_id = _new_token()
+    with _JOBS_LOCK:
+        JOBS[job_id] = {"progress": 0.0, "stage": "Starting...",
+                        "done": False, "result": None, "error": None}
+    options = {
+        "language": language,
+        "captions_on": captions_on,
+        "clip_duration": clip_duration,
+        "custom_duration": custom_duration or None,
+        "platform": platform,
+        "transcribe_model": transcribe_model,
+        "skip_transcription": skip_transcription,
+    }
+    thread = threading.Thread(target=_run_batch,
+                              args=(job_id, saved_paths, options),
+                              daemon=True)
+    thread.start()
+    return {"job_id": job_id}
+
+
+# ---------------------------------------------------------------------------
+# Second page only: free voiceover + free topic-to-video.
+# The main page and Gradio app.py stay original-voice-only.
+# ---------------------------------------------------------------------------
+@app.get("/api/voices")
+def list_voices():
+    """The curated free Edge TTS voice list (hardcoded, no network)."""
+    return {"voices": voiceover_module.list_voices()}
+
+
+@app.post("/api/voiceover")
+def voiceover(body: VoiceoverRequest):
+    """Synthesise a script to MP3 with free Edge TTS (second page
+    only). Runs in this request's worker thread via asyncio.run.
+    Returns {"audio_url", "duration"} or {"error": ...} with HTTP
+    200, so the frontend shows the message instead of a crash
+    page. Synthesis needs internet; a failure says so plainly."""
+    import asyncio
+
+    error = voiceover_module.validate_script(body.script)
+    if error is not None:
+        return JSONResponse(status_code=400, content={"error": error})
+    if body.voice not in voiceover_module.voice_names():
+        return JSONResponse(status_code=400,
+                            content={"error": "Unknown voice: "
+                                     + str(body.voice)})
+    out_path = voiceover_module.new_voiceover_path()
+    try:
+        asyncio.run(voiceover_module.generate_voiceover(
+            body.script, body.voice, out_path))
+    except Exception as exc:  # noqa: BLE001 - clear message, not a crash
+        return {"error": str(exc)}
+    try:
+        duration = topic_module.get_duration(out_path)
+    except Exception:
+        duration = 0.0
+    return {"audio_url": _media_url(out_path), "duration": duration}
+
+
+@app.post("/api/topic-video", status_code=202)
+def topic_video(
+    files: list[UploadFile] | None = File(None),
+    topic: str = Form(""),
+    script: str = Form(""),
+    voice: str = Form("en-US-AriaNeural"),
+    llm_provider: str = Form(""),
+    llm_key: str = Form(""),
+    pexels_key: str = Form(""),
+    captions_on: bool = Form(True),
+):
+    """Start a topic video in a background thread. Same job record
+    shape as /api/batch, so the existing SSE endpoint
+    GET /api/jobs/{job_id}/events streams it unchanged. The final
+    result is {"video_url", "srt_url", "script", "script_note",
+    "status"}. Keys (llm_key, pexels_key) are used ONLY inside this
+    one request's worker thread, never stored, never logged."""
+    topic = (topic or "").strip()
+    if not topic:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Write a topic first."})
+    if voice not in voiceover_module.voice_names():
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Unknown voice: " + str(voice)})
+    if script:
+        error = voiceover_module.validate_script(script)
+        if error is not None:
+            return JSONResponse(status_code=400,
+                                content={"error": error})
+    saved_paths = []
+    for upload in files or []:
+        if upload is not None and upload.filename:
+            saved_paths.append(_save_upload(upload, UPLOADS_DIR))
+    job_id = _new_token()
+    with _JOBS_LOCK:
+        JOBS[job_id] = {"progress": 0.0, "stage": "Starting...",
+                        "done": False, "result": None, "error": None}
+    thread = threading.Thread(
+        target=_run_topic_video,
+        args=(job_id, topic, script or "", voice, llm_provider,
+              llm_key, pexels_key, saved_paths, captions_on),
+        daemon=True)
+    thread.start()
+    return {"job_id": job_id}
+
+
+@app.get("/api/music")
+def list_music():
+    """Names of the user's own saved music files."""
+    return {"music": music_module.list_music()}
+
+
+@app.post("/api/music")
+def upload_music(file: UploadFile = File(...)):
+    """Save the user's own music file into storage/music/. Only the
+    user's file is ever used: no music is downloaded or generated.
+    A bad file (wrong type, no audio track) is a 400, not a crash."""
+    temp_path = _save_upload(file, UPLOADS_DIR)
+    # save_music keeps the source file's name, and _save_upload
+    # prefixes a uuid: drop the prefix first, so the stored music
+    # keeps the user's file name ("tone.mp3", not "a22a4dbc_tone.mp3").
+    # The plain name is only used when it is free, so a concurrent
+    # upload of the same name can never clobber this staging file.
+    safe = _safe_filename(file.filename or "")
+    if safe:
+        plain = UPLOADS_DIR / safe
+        if not plain.exists():
+            try:
+                Path(temp_path).rename(plain)
+                temp_path = str(plain)
+            except OSError:
+                pass
+    try:
+        saved = music_module.save_music(temp_path)
+    except ValueError as exc:
+        return JSONResponse(status_code=400,
+                            content={"error": str(exc)})
+    finally:
+        try:
+            Path(temp_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+    name = Path(saved).name
+    MUSIC[name] = saved
+    return {"music": music_module.list_music(), "name": name,
+            "music_id": name}
 
 
 @app.get("/api/jobs/{job_id}/events")
@@ -510,11 +828,24 @@ def export(body: ExportRequest):
     photo_path = None
     if body.photo_id:
         photo_path = PHOTOS.get(body.photo_id)
+    music_path = None
+    if body.music_id:
+        music_path = MUSIC.get(body.music_id)
+        if music_path is None:
+            # Server restarted after the upload: the file is still
+            # in storage/music/, resolve it from there by name.
+            candidate = (music_module.music_storage_dir()
+                         / Path(str(body.music_id)).name)
+            if (candidate.is_file() and candidate.suffix.lower()
+                    in music_module.MUSIC_EXTS):
+                music_path = str(candidate)
+                MUSIC[body.music_id] = music_path
     (video, srt, status, titles, cover) = app_module.handle_export(
         state, selected, body.start_adj, body.end_adj,
         body.captions_on, body.caption_style, body.platform,
         photo_path, body.photo_side, body.meme_tick, body.meme_choice,
-        body.cover_tick, body.video_size)
+        body.cover_tick, body.video_size,
+        music_tick=body.music_tick, music_path=music_path)
     if isinstance(status, str) and status.startswith("Error:"):
         return {"error": status}
     return {
@@ -576,6 +907,17 @@ def index():
     if index_file.is_file():
         return FileResponse(str(index_file), media_type="text/html")
     return PlainTextResponse("Frontend not built yet.", status_code=200)
+
+
+@app.get("/batch")
+def batch_page():
+    """Second page: batch generation, task history, background music.
+    Defined before the StaticFiles mount below, so /batch is a page
+    route and not a static-file lookup."""
+    batch_file = WEB_DIR / "batch.html"
+    if batch_file.is_file():
+        return FileResponse(str(batch_file), media_type="text/html")
+    return PlainTextResponse("Batch page not built yet.", status_code=200)
 
 
 if WEB_DIR.is_dir():
