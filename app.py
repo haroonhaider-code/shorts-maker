@@ -1230,7 +1230,6 @@ def build_demo():
                          "90 seconds is for Facebook Reels and TikTok.")
                 find_btn = gr.Button("Find Hooks", variant="primary")
                 status = gr.Textbox(label="Status", lines=3, interactive=False)
-                preview = gr.Video(label="Source video preview")
 
             with gr.Column():
                 gr.Markdown("## Step 2: Clips")
@@ -1249,6 +1248,14 @@ def build_demo():
                 preview_btn = gr.Button("Preview Selected Clip")
                 preview_note = gr.Textbox(label="Preview", lines=2,
                                           interactive=False)
+                # Clip preview player lives HERE, in Step 2 next to the
+                # preview button (Haroon: preview yahin hona chahiye,
+                # taake pata chale video yahan se sahi hai ya nahi).
+                # It used to be in Step 1 as "Source video preview",
+                # far from the button, so users missed it.
+                preview = gr.Video(
+                    label="Clip preview - check if this clip is correct "
+                          "before export")
                 transcript_box = gr.Textbox(
                     label="Transcript (edit before export - Urdu and Roman "
                           "Urdu often need correction)",
