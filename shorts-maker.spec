@@ -1,0 +1,109 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""
+PyInstaller spec for Shorts Maker (Windows one-click bundle).
+
+Build on Windows with:  build_windows.bat
+(or:  pip install pyinstaller  &&  pyinstaller --noconfirm --clean shorts-maker.spec)
+
+Design notes (read before changing):
+- onedir, NOT onefile. app.py/server.py use Path(__file__).parent as
+  BASE_DIR and CREATE storage/ (projects, videos, outputs, cache)
+  under it at runtime. In a onefile bundle __file__ points into a
+  read-only temp dir (_MEIPASS) and every write would fail. In onedir
+  mode the exe runs from the bundle folder, so storage/ is created
+  next to ShortsMaker.exe and the app works unchanged, no code edits.
+- Entry point is launcher.py (not server.py): it starts uvicorn on
+  127.0.0.1:8000 and opens the browser at the main page once ready.
+- web/ is bundled as data so the custom frontend + second page work.
+- FFmpeg is NOT bundled: it must be installed on Windows and on PATH
+  (same requirement as running from source). The app shows a clear
+  error if ffmpeg is missing.
+- The Whisper model (~466 MB for small) is downloaded on first run
+  (needs internet once), exactly like running from source.
+- No built .exe is committed to the repo (too big). Build it locally.
+"""
+import os
+
+block_cipher = None
+
+datas = [
+    ("web", "web"),
+]
+
+# Packages PyInstaller's analysis often misses in this stack.
+hiddenimports = [
+    "uvicorn",
+    "uvicorn.logging",
+    "uvicorn.loops",
+    "uvicorn.loops.auto",
+    "uvicorn.protocols",
+    "uvicorn.protocols.http",
+    "uvicorn.protocols.http.auto",
+    "uvicorn.protocols.websockets",
+    "uvicorn.protocols.websockets.auto",
+    "uvicorn.lifespan",
+    "uvicorn.lifespan.on",
+    "fastapi",
+    "starlette",
+    "anyio",
+    "httpx",
+    "pydantic",
+    "gradio",
+    "faster_whisper",
+    "ctranslate2",
+    "librosa",
+    "edge_tts",
+    "yt_dlp",
+    "multipart",
+    "sse_starlette",
+]
+
+a = Analysis(
+    ["launcher.py"],
+    pathex=[os.path.abspath(".")],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[
+        "torch",  # not used; faster-whisper runs on ctranslate2 only
+        "tensorflow",
+        "matplotlib.tests",
+        "tkinter",
+    ],
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
+    cipher=block_cipher,
+    noarchive=False,
+)
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="ShortsMaker",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,  # UPX breaks some signed/large DLLs; keep the build reliable
+    console=True,  # keep the console so Haroon sees server logs/errors
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="ShortsMaker",
+)
