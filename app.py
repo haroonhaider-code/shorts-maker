@@ -81,7 +81,15 @@ LANGUAGES = ["auto", "Urdu", "Hindi", "English"]
 CAPTION_STYLES = ["yellow highlight", "white", "green"]
 PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok",
              "Facebook Reels"]
-CLIP_DURATIONS = ["15 seconds", "30 seconds", "60 seconds", "Custom"]
+CLIP_DURATIONS = ["15 seconds", "30 seconds", "60 seconds",
+                  "90 seconds", "Custom"]
+# Facebook Reels allows up to 90 seconds, YouTube Shorts up to 60.
+# 90 seconds is for Facebook Reels and TikTok, not for Shorts.
+SAFE_ZONE_GUIDE = (
+    "Facebook safe zone: keep text in the top 70% and centre. "
+    "Bottom 20% is covered by the caption and buttons, right side "
+    "is covered by Like, Comment and Share. Do not put titles or "
+    "captions there.")
 PHOTO_SIDES = ["Left", "Right"]
 
 KEYWORDS_EN = ["secret", "mistake", "never", "stop", "free", "best", "worst",
@@ -500,7 +508,18 @@ def handle_upload_meme(meme_file):
     if not meme_file:
         return gr_update_meme_dropdown(), "Choose a meme video first."
     try:
-        name = Path(str(meme_file)).name
+        # Team D fix: sanitise the filename. Path().name already strips
+        # directories (no path traversal), but Gradio's file_types is
+        # UI-only, so enforce the video allowlist here too and strip
+        # characters that are unsafe on Windows / in FFmpeg filters.
+        raw_name = Path(str(meme_file)).name
+        name = "".join(
+            c for c in raw_name if c.isalnum() or c in ("-", "_", ".")
+        ).strip(".")
+        if not name or Path(name).suffix.lower() not in {
+                ".mp4", ".mov", ".mkv", ".webm"}:
+            return (gr_update_meme_dropdown(),
+                    "Only video memes are allowed (.mp4, .mov, .mkv, .webm).")
         dest = MEME_DIR / name
         # No duplicate upload: same name already in storage.
         if dest.exists():
@@ -538,6 +557,18 @@ def download_youtube(url):
     url = (url or "").strip()
     if not url:
         raise ValueError("Please paste a YouTube URL or upload a video file.")
+    # Team D fix: yt-dlp is called as a list (no shell), but a URL
+    # starting with "-" would be parsed as a yt-dlp option (e.g.
+    # --exec), and a non-YouTube URL could download arbitrary files.
+    # Accept only http(s) YouTube URLs.
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    if (parsed.scheme not in ("http", "https")
+            or parsed.netloc.lower().lstrip("www.") not in (
+                "youtube.com", "youtu.be", "m.youtube.com",
+                "music.youtube.com")):
+        raise ValueError("Please paste a YouTube URL "
+                         "(youtube.com or youtu.be) or upload a video file.")
     if shutil.which("yt-dlp") is None:
         raise ValueError("yt-dlp is not installed yet. "
                          "Upload a video file instead, or install yt-dlp.")
@@ -566,23 +597,26 @@ def _fmt_time(seconds):
 def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       clip_duration="30 seconds", custom_duration=None):
     """Step 1: get the video, probe it, transcribe once and cache, score.
-    Clip duration: 15, 30 or 60 seconds, or Custom (5-60 seconds)."""
+    Clip duration: 15, 30, 60 or 90 seconds, or Custom (5-90 seconds).
+    90 seconds is for Facebook Reels and TikTok, not YouTube Shorts."""
     state = {"video": None, "words": [], "candidates": [], "transcript": ""}
     try:
         if clip_duration == "15 seconds":
             clip_len = 15.0
         elif clip_duration == "60 seconds":
             clip_len = 60.0
+        elif clip_duration == "90 seconds":
+            clip_len = 90.0
         elif clip_duration == "Custom":
             if custom_duration is None or str(custom_duration).strip() == "":
                 return (state, "Error: Custom duration chosen, "
-                        "please enter seconds (5 to 60).",
+                        "please enter seconds (5 to 90).",
                         [], "", None, "Enter custom duration first.")
             clip_len = float(custom_duration)
-            if clip_len < 5 or clip_len > 60:
+            if clip_len < 5 or clip_len > 90:
                 return (state, "Error: Custom duration must be "
-                        "5 to 60 seconds.", [], "", None,
-                        "Custom duration must be 5 to 60 seconds.")
+                        "5 to 90 seconds.", [], "", None,
+                        "Custom duration must be 5 to 90 seconds.")
         else:
             clip_len = 30.0
         if video_file is not None:
@@ -659,20 +693,39 @@ def handle_preview_clip(state, selected):
         return None, "Could not read the selected clip."
 
 
+def export_thumbnail(video_path, clip, out_path):
+    """Save one JPG cover frame from the middle of a clip, 1080x1920.
+    Facebook Reels cover: use this as the cover image at upload time."""
+    if _ffmpeg() is None:
+        raise ValueError("FFmpeg is not installed or not on PATH.")
+    mid = float(clip["start"]) + (float(clip["end"])
+                                  - float(clip["start"])) / 2.0
+    rc, _, err = _run([_ffmpeg(), "-y", "-v", "error", "-ss", str(mid),
+                       "-i", str(video_path), "-vframes", "1",
+                       "-vf", "scale=1080:1920:force_original_aspect_ratio"
+                       "=increase,crop=1080:1920",
+                       str(out_path)])
+    if rc != 0 or not os.path.isfile(out_path):
+        raise ValueError("Cover thumbnail failed. " + err[:200])
+    return str(out_path)
+
+
 def handle_export(state, selected, start_adj, end_adj, captions_on,
                   caption_style, platform, photo_file, photo_side,
-                  meme_tick, meme_choice):
-    """Step 2: cut the selected clips, convert to 9:16, export MP4 + SRT."""
+                  meme_tick, meme_choice, cover_tick=False):
+    """Step 2: cut the selected clips, convert to 9:16, export MP4 + SRT.
+    Returns (video, srt, status, titles, cover)."""
     if not state or not state.get("video"):
-        return None, None, "No video yet. Run Find Hooks first.", ""
+        return None, None, "No video yet. Run Find Hooks first.", "", None
     if not selected:
-        return None, None, "Select at least one clip to export.", ""
+        return None, None, "Select at least one clip to export.", "", None
     try:
         video_path = state["video"]
         words = state.get("words", [])
         stem = Path(video_path).stem
         exported = []
         srt_path = None
+        cover_path = None
         titles_text = ""
         for label in selected:
             try:
@@ -683,7 +736,7 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             if start_adj is not None and str(start_adj).strip() != "":
                 clip["start"] = max(0.0, float(start_adj))
             if end_adj is not None and str(end_adj).strip() != "":
-                clip["end"] = min(float(end_adj), clip["end"] + 60)
+                clip["end"] = min(float(end_adj), clip["end"] + 90)
             if clip["end"] - clip["start"] < 5:
                 continue
             out_name = "%s_clip%d_1080x1920.mp4" % (stem, idx + 1)
@@ -692,6 +745,10 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             export_clip(video_path, clip, out_path, captions_on, words,
                         photo_path=photo, photo_side=photo_side)
             exported.append(str(out_path))
+            if cover_tick and cover_path is None:
+                cover_name = "%s_clip%d_cover.jpg" % (stem, idx + 1)
+                cover_path = export_thumbnail(
+                    video_path, clip, OUTPUT_DIR / cover_name)
             # SRT file for CapCut, from the cached (edited) transcript.
             if words:
                 srt_name = "%s_clip%d.srt" % (stem, idx + 1)
@@ -704,7 +761,7 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                                th["titles"][2], th["facebook"], th["tiktok"]))
         if not exported:
             return None, None, ("Export failed: clip length is too short "
-                                "after adjustment."), ""
+                                "after adjustment."), "", None
         note = ""
         if meme_tick:
             if core_meme is not None and hasattr(core_meme, "apply"):
@@ -716,17 +773,21 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             else:
                 note = (" Meme ticked but no meme was chosen from "
                         "meme-storage, so no meme was added.")
+        if platform == "Facebook Reels":
+            titles_text += "Facebook safe zone:\n%s\n" % SAFE_ZONE_GUIDE
         status = ("Exported %d clip(s) for %s, 1080x1920, H.264 + AAC, "
-                  "CRF 24. Captions %s. Original voice only, no voiceover.%s"
+                  "CRF 24. Captions %s. Original voice only, no voiceover."
+                  "%s%s"
                   % (len(exported), platform,
                      "burned in (" + caption_style + ")" if captions_on
                      else "OFF, SRT file provided for CapCut",
-                     note))
-        return exported[0], srt_path, status, titles_text
+                     note,
+                     " Cover thumbnail saved." if cover_path else ""))
+        return exported[0], srt_path, status, titles_text, cover_path
     except ValueError as exc:
-        return None, None, "Error: " + str(exc), ""
+        return None, None, "Error: " + str(exc), "", None
     except Exception as exc:  # noqa: BLE001 - UI must never crash
-        return None, None, "Error: " + str(exc), ""
+        return None, None, "Error: " + str(exc), "", None
 
 
 # ---------------------------------------------------------------------------
@@ -773,29 +834,23 @@ def build_demo():
         "textarea:focus-visible{outline:2px solid #DB2777 !important;"
         "outline-offset:2px !important;}"
         ".sm-header{position:sticky;top:0;z-index:10;}"
-        ".sm-nav a{padding:9px 17px;border-radius:5px;"
-        "transition:background 0.3s ease;}"
-        ".sm-nav a:hover{background:#F1F5F9;}"
-        ".sm-footer-col{width:25%;padding:0 15px;box-sizing:border-box;}"
-        "@media(max-width:767px){.sm-footer-col{width:50%;"
-        "margin-bottom:30px;}}"
-        "@media(max-width:574px){.sm-footer-col{width:100%;}}"
+        ".sm-nav a{padding:9px 17px;border-radius:5px;}"
     )
     with gr.Blocks(title="Shorts Maker - Free", theme=theme,
                    css=ui_css) as demo:
         # Professional app header (2026-12-09 fix, Haroon: old header
         # did not look professional). UI UX Pro Max + Frontend Design:
         # app shell, not a hero block. Left: SVG logo mark + name +
-        # FREE badge. Right: compact 4-step tracker with connectors.
+        # FREE badge. Right: compact 4-step tracker.
         # Subtitle moved out of the header, into a quiet intro line
-        # below, so the header is slim, 56-64px, left-aligned.
+        # below, so the header is slim, min-height 70px, left-aligned.
         # Header + frontpage, learned from Footer-and-Header-design-
         # Challenge (Geeky-star): Responsive Header with Nav bar And
         # Footer template. Header: 70px, sticky, flex space-between,
-        # logo 30px bold, nav links padding 9px 17px radius 5px,
-        # hover background, transition 0.3s ease. Footer: 4 columns,
-        # pink accent bar 50px x 2px under headings, links #bbbbbb
-        # hover white + padding-left, responsive 50% / 100%.
+        # logo bold, nav links padding 9px 17px radius 5px.
+        # Footer v6 is a simple credit bar, NOT the v5 4-column dark
+        # footer (removed: Gradio overrode its text to unreadable
+        # dark blue on dark bg).
         gr.HTML(
             "<header class='sm-header' style='background:#ffffff;"
             "border:1px solid #E2E8F0;border-radius:12px;padding:8px 20px;"
@@ -810,7 +865,7 @@ def build_demo():
             "line-height:1.2;'>Shorts Maker</div>"
             "<div style='font-size:13px;color:#64748B;line-height:1.2;'>"
             "Free, local, no paid API</div></div>"
-            "<span style='background:#EC4899;color:#000000;font-size:12px;"
+            "<span style='background:#EC4899;color:#000000;font-size:13px;"
             "font-weight:800;padding:4px 8px;border-radius:6px;'>FREE</span>"
             "</div>"
             "<nav class='sm-nav' aria-label='Steps' style='display:flex;"
@@ -831,21 +886,21 @@ def build_demo():
             "<div style='flex:1;min-width:180px;'>"
             "<div style='width:50px;height:2px;background:#EC4899;"
             "margin-bottom:8px;'></div>"
-            "<div style='font-weight:700;color:#0F172A;'>1. Upload</div>"
+            "<div style='font-weight:700;color:#0F172A;'>Upload</div>"
             "<div style='font-size:13px;color:#64748B;'>"
             "Upload a long video or paste a YouTube URL.</div></div>"
             "<div style='flex:1;min-width:180px;'>"
             "<div style='width:50px;height:2px;background:#EC4899;"
             "margin-bottom:8px;'></div>"
             "<div style='font-weight:700;color:#0F172A;'>"
-            "2. Find hooks</div>"
+            "Find hooks</div>"
             "<div style='font-size:13px;color:#64748B;'>"
             "Transcription runs once, best moments are scored.</div></div>"
             "<div style='flex:1;min-width:180px;'>"
             "<div style='width:50px;height:2px;background:#EC4899;"
             "margin-bottom:8px;'></div>"
             "<div style='font-weight:700;color:#0F172A;'>"
-            "3. Export 9:16</div>"
+            "Export 9:16</div>"
             "<div style='font-size:13px;color:#64748B;'>"
             "MP4 + SRT for CapCut, titles and hashtags included.</div>"
             "</div></div></section>")
@@ -880,9 +935,10 @@ def build_demo():
                     choices=CLIP_DURATIONS, value="30 seconds",
                     label="Clip duration")
                 custom_duration = gr.Number(
-                    label="Custom duration in seconds (5 to 60)",
+                    label="Custom duration in seconds (5 to 90)",
                     value=None, interactive=False,
-                    info="Only used when Clip duration is Custom.")
+                    info="Only used when Clip duration is Custom. "
+                         "90 seconds is for Facebook Reels and TikTok.")
                 find_btn = gr.Button("Find Hooks", variant="primary")
                 status = gr.Textbox(label="Status", lines=3, interactive=False)
                 preview = gr.Video(label="Source video preview")
@@ -911,7 +967,8 @@ def build_demo():
                           "Urdu often need correction)",
                     lines=5)
                 save_transcript_btn = gr.Button("Save Edited Transcript")
-                save_note = gr.Textbox(label="", lines=1, interactive=False)
+                save_note = gr.Textbox(label="Transcript status", lines=1,
+                                       interactive=False)
 
         with gr.Row():
             with gr.Column():
@@ -945,12 +1002,22 @@ def build_demo():
                 platform = gr.Dropdown(choices=PLATFORMS,
                                        value="YouTube Shorts",
                                        label="Platform preset")
+                cover_tick = gr.Checkbox(
+                    label="Save cover thumbnail (JPG, middle frame)",
+                    value=False,
+                    info="Facebook Reels cover. Use this JPG as the "
+                         "cover image at upload time.")
+                gr.Markdown("**Facebook safe zone:** keep text in the "
+                            "top 70% and centre. Bottom 20% is covered "
+                            "by the caption and buttons, right side is "
+                            "covered by Like, Comment and Share.")
                 export_btn = gr.Button("Export Selected Clips",
                                        variant="primary")
                 export_status = gr.Textbox(label="Export status", lines=3,
                                            interactive=False)
                 output_video = gr.Video(label="Exported clip (1080x1920)")
                 srt_file = gr.File(label="SRT file for CapCut")
+                cover_file = gr.File(label="Cover thumbnail (JPG)")
                 titles_box = gr.Textbox(
                     label="Titles and SEO hashtags for upload time",
                     lines=10, interactive=False)
@@ -1004,8 +1071,9 @@ def build_demo():
             fn=handle_export,
             inputs=[state, clip_select, start_adj, end_adj, captions_on,
                     caption_style, platform, photo_input, photo_side,
-                    meme_tick, meme_choice],
-            outputs=[output_video, srt_file, export_status, titles_box])
+                    meme_tick, meme_choice, cover_tick],
+            outputs=[output_video, srt_file, export_status, titles_box,
+                     cover_file])
 
         # Footer v6 (2026-12-09, Haroon screenshot).
         # v5 dark 4-column footer was unreadable in Gradio: Gradio
@@ -1023,7 +1091,7 @@ def build_demo():
             "<span style='color:#0F172A;font-weight:600;'>"
             "Developed by Haroon Haider</span>"
             "<span style='color:#64748B;'>"
-            "Free, local, no paid API &middot; v1.0 M1</span>"
+            "Free, local, no paid API, v1.0 M1</span>"
             "</footer>")
     return demo
 
