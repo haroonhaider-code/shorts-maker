@@ -77,7 +77,17 @@ def test_header_footer_professional():
     # frontpage hero. Step 1 is the highlighted step on a fresh page.
     assert "sm-header" in src
     assert "min-height:70px" in src
-    assert "color:#BE185D;text-decoration:none;'>1 Upload</a>" in src
+    # Nav steps are spans, not links: they show the workflow,
+    # they do not navigate anywhere.
+    assert "color:#BE185D;'>1 Upload</span>" in src
+    assert "1 Upload</a>" not in src
+    assert "sm-nav span" in src
+    # Primary button text is explicit black on pink, 5.95:1.
+    assert "button.primary" in src
+    assert "color:#000000" in src
+    # Hero has platform pills, no always-visible empty state.
+    assert "sm-pill" in src
+    assert "No clips yet. Upload a video" not in src
     assert "Long video in, 9:16 Shorts out." in src
 
 
