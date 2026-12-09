@@ -673,12 +673,18 @@ def build_demo():
             " (%s)" % exc)
     memes = list_memes()
     with gr.Blocks(title="Shorts Maker - Free") as demo:
-        gr.Markdown("# Shorts Maker - Free")
-        gr.Markdown(
-            "Free local tool. Upload a long video, find the best hook "
-            "moments, export 9:16 clips ready for Shorts, Reels and TikTok. "
-            "CapCut helper, not a replacement. Original voice only, "
-            "no voiceover, no paid API.")
+        gr.HTML(
+            "<div style='background:#0B2A5B;padding:18px 20px;"
+            "border-radius:12px;text-align:center;'>"
+            "<div style='font-size:28px;font-weight:800;color:#ffffff;"
+            "letter-spacing:0.5px;'>Shorts Maker</div>"
+            "<div style='font-size:14px;color:#FF7A00;font-weight:700;"
+            "margin-top:4px;'>FREE &bull; LOCAL &bull; NO PAID API</div>"
+            "<div style='font-size:13px;color:#dbe4f0;margin-top:8px;'>"
+            "Upload a long video, find the best hook moments, export 9:16 "
+            "clips ready for Shorts, Reels and TikTok. "
+            "CapCut helper, not a replacement. "
+            "Original voice only, no voiceover.</div></div>")
         state = gr.State({"video": None, "words": [], "candidates": [],
                           "transcript": ""})
 
@@ -799,6 +805,15 @@ def build_demo():
                     caption_style, platform, photo_input, photo_side,
                     meme_tick, meme_choice],
             outputs=[output_video, srt_file, export_status, titles_box])
+
+        gr.HTML(
+            "<div style='margin-top:24px;padding:16px 12px;"
+            "border-top:2px solid #FF7A00;text-align:center;'>"
+            "<div style='font-size:14px;font-weight:700;color:#0B2A5B;'>"
+            "Developed by Haroon Haider</div>"
+            "<div style='font-size:12px;color:#666666;margin-top:4px;'>"
+            "Shorts Maker &copy; 2026 &bull; Free local tool &bull; "
+            "No paid API &bull; Original voice only</div></div>")
     return demo
 
 
