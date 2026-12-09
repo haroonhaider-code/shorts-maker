@@ -875,11 +875,21 @@ def build_demo():
         "@media (prefers-reduced-motion:reduce){"
         "*{transition:none !important;animation:none !important;}}"
         "button{min-height:44px !important;cursor:pointer;}"
+        # Primary button text: black on pink #EC4899, 5.95:1.
+        # Gradio Soft default could be white on pink (3.53:1, fail),
+        # so set it explicitly here.
+        "button.primary{background:#EC4899 !important;color:#000000 "
+        "!important;border-color:#EC4899 !important;}"
         "button:focus-visible,input:focus-visible,select:focus-visible,"
         "textarea:focus-visible{outline:2px solid #DB2777 !important;"
         "outline-offset:2px !important;}"
         ".sm-header{position:sticky;top:0;z-index:10;}"
-        ".sm-nav a{padding:9px 17px;border-radius:5px;}"
+        # Nav steps are spans, not links: they show the workflow,
+        # they do not navigate anywhere.
+        ".sm-nav span{padding:9px 17px;border-radius:5px;}"
+        ".sm-pill{display:inline-block;background:#F1F5F9;color:#0F172A;"
+        "font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;"
+        "margin:4px 4px 0 0;}"
     )
     with gr.Blocks(title="Shorts Maker - Free", theme=theme,
                    css=ui_css) as demo:
@@ -916,17 +926,22 @@ def build_demo():
             "<nav class='sm-nav' aria-label='Steps' style='display:flex;"
             "align-items:center;gap:4px;font-size:15px;color:#64748B;"
             "font-weight:600;'>"
-            "<a style='color:#BE185D;text-decoration:none;'>1 Upload</a>"
-            "<a style='color:#64748B;text-decoration:none;'>2 Clips</a>"
-            "<a style='color:#64748B;text-decoration:none;'>3 Extras</a>"
-            "<a style='color:#64748B;text-decoration:none;'>4 Export</a>"
+            "<span style='color:#BE185D;'>1 Upload</span>"
+            "<span style='color:#64748B;'>2 Clips</span>"
+            "<span style='color:#64748B;'>3 Extras</span>"
+            "<span style='color:#64748B;'>4 Export</span>"
             "</nav></header>"
             "<section style='background:#ffffff;border:1px solid #E2E8F0;"
             "border-radius:12px;padding:20px;margin-top:16px;'>"
             "<h2 style='font-size:22px;color:#0F172A;margin:0 0 4px;'>"
             "Long video in, 9:16 Shorts out.</h2>"
-            "<p style='font-size:14px;color:#64748B;margin:0 0 16px;'>"
+            "<p style='font-size:14px;color:#64748B;margin:0 0 8px;'>"
             "CapCut helper, original voice only. No paid API.</p>"
+            "<div style='margin-bottom:16px;'>"
+            "<span class='sm-pill'>YouTube Shorts</span>"
+            "<span class='sm-pill'>Instagram Reels</span>"
+            "<span class='sm-pill'>TikTok</span>"
+            "<span class='sm-pill'>Facebook Reels</span></div>"
             "<div style='display:flex;gap:16px;flex-wrap:wrap;'>"
             "<div style='flex:1;min-width:180px;'>"
             "<div style='width:50px;height:2px;background:#EC4899;"
@@ -1002,8 +1017,6 @@ def build_demo():
                 clip_table = gr.Dataframe(
                     headers=["Clip", "Start", "End", "Score / 100", "Reason"],
                     label="Hook clips found", interactive=False, wrap=True)
-                gr.Markdown("No clips yet. Upload a video and choose "
-                            "Find Hooks.")
                 clip_select = gr.CheckboxGroup(
                     label="Select clips to export (one or more)",
                     info="Tick the clips you want. No tick, no export.",
