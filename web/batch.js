@@ -1,0 +1,780 @@
+/* Shorts Maker — Batch & History page (second page).
+   Batch generation, task history and background music.
+   Plain fetch / EventSource, no frameworks, no emojis.
+   Same design tokens as the main page (style.css). */
+
+(function () {
+  "use strict";
+
+  /* ---------- Helpers ---------- */
+
+  function el(id) { return document.getElementById(id); }
+
+  function setStatus(box, message, kind) {
+    box.textContent = message || "";
+    box.classList.remove("error", "success");
+    if (kind) box.classList.add(kind);
+  }
+
+  function scoreBadgeClass(score) {
+    return score >= 50 ? "score-high" : score >= 25 ? "score-mid" : "score-low";
+  }
+
+  function bestClipIndex(clips) {
+    var best = -1;
+    var bestScore = -1;
+    (clips || []).forEach(function (clip, i) {
+      var score = Number(clip.score) || 0;
+      if (score > bestScore) { bestScore = score; best = i; }
+    });
+    return best;
+  }
+
+  /* ---------- State ---------- */
+
+  // Videos currently shown in the results table. Each entry:
+  // {name, clips, token, status, error}. Set by a batch run or by
+  // loading a saved project from the history table.
+  var batchVideos = [];
+  var eventSource = null;
+  var batchFiles = [];
+
+  /* ---------- Fallback config (used only if GET /api/config fails) ---------- */
+
+  var fallbackConfig = {
+    platforms: ["YouTube Shorts", "Instagram Reels", "TikTok", "Facebook Reels"],
+    platform_rules: {
+      "YouTube Shorts": { max_seconds: 60 },
+      "Instagram Reels": { max_seconds: 90 },
+      "TikTok": { max_seconds: 90 },
+      "Facebook Reels": { max_seconds: 90 }
+    },
+    clip_durations: ["15 seconds", "30 seconds", "45 seconds", "60 seconds", "Custom"],
+    transcribe_models: ["Fast - tiny (fastest, less accurate)",
+      "Balanced - base (fast)",
+      "Accurate - small (best for Urdu, slowest)"]
+  };
+
+  var config = fallbackConfig;
+
+  function currentPlatform() {
+    return el("platform").value || "YouTube Shorts";
+  }
+
+  function fillSelect(select, values, selectedValue) {
+    select.textContent = "";
+    values.forEach(function (value) {
+      var option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      if (value === selectedValue) option.selected = true;
+      select.appendChild(option);
+    });
+  }
+
+  function updatePlatformRules() {
+    var rules = (config.platform_rules || {})[currentPlatform()];
+    el("platformRules").textContent = rules && rules.max_seconds
+      ? "Clips up to " + rules.max_seconds + " seconds for " + currentPlatform() + "."
+      : "";
+  }
+
+  function loadConfig() {
+    fetch("/api/config")
+      .then(function (res) {
+        if (!res.ok) throw new Error("config failed");
+        return res.json();
+      })
+      .then(function (data) { config = data; applyConfig(); })
+      .catch(function () { applyConfig(); });
+  }
+
+  function applyConfig() {
+    fillSelect(el("platform"), config.platforms || fallbackConfig.platforms, "YouTube Shorts");
+    fillSelect(el("clipDuration"), config.clip_durations || fallbackConfig.clip_durations, "30 seconds");
+    fillSelect(el("transcribeModel"), config.transcribe_models || fallbackConfig.transcribe_models,
+      "Accurate - small (best for Urdu, slowest)");
+    updatePlatformRules();
+  }
+
+  /* ---------- File picker ---------- */
+
+  function showFileNames() {
+    if (!batchFiles.length) {
+      el("fileNameLine").textContent = "";
+      el("dropText").textContent = "Drop video files here or click to upload";
+      return;
+    }
+    el("dropText").textContent = batchFiles.length + " video" + (batchFiles.length > 1 ? "s" : "") + " selected";
+    el("fileNameLine").textContent = batchFiles.map(function (f) { return f.name; }).join(", ");
+  }
+
+  function setFiles(fileList) {
+    batchFiles = Array.prototype.slice.call(fileList || []);
+    showFileNames();
+  }
+
+  function initDropArea() {
+    var dropArea = el("dropArea");
+    var input = el("batchInput");
+    dropArea.addEventListener("click", function () { input.click(); });
+    dropArea.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); input.click(); }
+    });
+    input.addEventListener("change", function () { setFiles(input.files); });
+    ["dragenter", "dragover"].forEach(function (name) {
+      dropArea.addEventListener(name, function (event) {
+        event.preventDefault();
+        dropArea.classList.add("drag-over");
+      });
+    });
+    ["dragleave", "drop"].forEach(function (name) {
+      dropArea.addEventListener(name, function (event) {
+        event.preventDefault();
+        dropArea.classList.remove("drag-over");
+      });
+    });
+    dropArea.addEventListener("drop", function (event) {
+      if (event.dataTransfer && event.dataTransfer.files) setFiles(event.dataTransfer.files);
+    });
+  }
+
+  /* ---------- Progress ---------- */
+
+  function showProgress(progress, stage) {
+    el("progressWrap").hidden = false;
+    var pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
+    el("progressFill").style.width = pct + "%";
+    el("progressBar").setAttribute("aria-valuenow", String(pct));
+    if (stage !== undefined && stage !== null) el("progressStage").textContent = stage;
+  }
+
+  function hideProgress() { el("progressWrap").hidden = true; }
+
+  function closeEventSource() {
+    if (eventSource) { eventSource.close(); eventSource = null; }
+  }
+
+  /* ---------- Batch run ---------- */
+
+  function runBatch() {
+    if (!batchFiles.length) {
+      setStatus(el("statusBox"), "Select at least one video file first.", "error");
+      return;
+    }
+    closeEventSource();
+    setStatus(el("statusBox"), "Running batch. Each video is processed in turn.");
+    el("runBatchBtn").disabled = true;
+    showProgress(0.02, "Starting...");
+
+    var form = new FormData();
+    batchFiles.forEach(function (file) { form.append("files", file); });
+    form.append("platform", currentPlatform());
+    form.append("clip_duration", el("clipDuration").value);
+    form.append("custom_duration", "");
+    form.append("transcribe_model", el("transcribeModel").value);
+    form.append("skip_transcription", el("skipTranscription").checked ? "true" : "false");
+    form.append("language", "auto");
+    form.append("captions_on", "false");
+
+    fetch("/api/batch", { method: "POST", body: form })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Batch failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        if (!data.job_id) throw new Error("Batch failed: no job id returned.");
+        listenForJobEvents(data.job_id);
+      })
+      .catch(function (err) {
+        el("runBatchBtn").disabled = false;
+        hideProgress();
+        setStatus(el("statusBox"), err.message || "Batch failed. Try again.", "error");
+      });
+  }
+
+  function listenForJobEvents(jobId) {
+    eventSource = new EventSource("/api/jobs/" + encodeURIComponent(jobId) + "/events");
+    eventSource.onmessage = function (event) {
+      var data;
+      try { data = JSON.parse(event.data); } catch (e) { return; }
+      if (data.done) {
+        closeEventSource();
+        el("runBatchBtn").disabled = false;
+        hideProgress();
+        if (data.error) {
+          setStatus(el("statusBox"), data.error, "error");
+          return;
+        }
+        if (data.result) {
+          renderBatchResults(data.result.videos || []);
+          refreshHistory();
+        }
+        return;
+      }
+      if (typeof data.progress === "number") {
+        showProgress(data.progress, data.stage || "");
+      } else if (data.stage) {
+        el("progressStage").textContent = data.stage;
+      }
+    };
+    eventSource.onerror = function () {
+      closeEventSource();
+      el("runBatchBtn").disabled = false;
+      hideProgress();
+      setStatus(el("statusBox"), "Lost connection to the server. Try again.", "error");
+    };
+  }
+
+  /* ---------- Batch results ---------- */
+
+  function renderBatchResults(videos) {
+    batchVideos = videos || [];
+    var body = el("resultsBody");
+    body.textContent = "";
+    el("exportsWrap").hidden = true;
+    el("exportsList").textContent = "";
+    el("exportsNote").textContent = "";
+    if (!batchVideos.length) {
+      el("resultsEmpty").hidden = false;
+      el("resultsTableWrap").hidden = true;
+      el("exportAllRow").hidden = true;
+      return;
+    }
+    el("resultsEmpty").hidden = true;
+    el("resultsTableWrap").hidden = false;
+    var anyOk = false;
+    batchVideos.forEach(function (video, i) {
+      var clips = video.clips || [];
+      var ok = Boolean(video.token) && clips.length > 0;
+      if (ok) anyOk = true;
+      var best = bestClipIndex(clips);
+      var bestScore = best >= 0 ? Number(clips[best].score) || 0 : 0;
+
+      var tr = document.createElement("tr");
+
+      var tdName = document.createElement("td");
+      tdName.textContent = video.name || "Video " + (i + 1);
+      tr.appendChild(tdName);
+
+      var tdCount = document.createElement("td");
+      tdCount.textContent = String(clips.length);
+      tr.appendChild(tdCount);
+
+      var tdScore = document.createElement("td");
+      if (ok) {
+        var badge = document.createElement("span");
+        badge.className = "score-badge " + scoreBadgeClass(bestScore);
+        badge.textContent = String(Math.round(bestScore));
+        tdScore.appendChild(badge);
+      } else {
+        tdScore.textContent = "-";
+      }
+      tr.appendChild(tdScore);
+
+      var tdStatus = document.createElement("td");
+      var statusBadge = document.createElement("span");
+      statusBadge.className = "status-badge " + (ok ? "status-ok" : "status-failed");
+      statusBadge.textContent = ok ? "Done" : "Failed";
+      tdStatus.appendChild(statusBadge);
+      if (!ok && video.error) {
+        var err = document.createElement("div");
+        err.className = "hint";
+        err.textContent = video.error;
+        tdStatus.appendChild(err);
+      }
+      tr.appendChild(tdStatus);
+
+      var tdExport = document.createElement("td");
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-secondary";
+      btn.textContent = "Export best clip";
+      btn.disabled = !ok;
+      btn.addEventListener("click", function () { exportBest(i, btn); });
+      tdExport.appendChild(btn);
+      tr.appendChild(tdExport);
+
+      body.appendChild(tr);
+    });
+    el("exportAllRow").hidden = !anyOk;
+    var done = batchVideos.filter(function (v) { return v.token && (v.clips || []).length > 0; }).length;
+    var failed = batchVideos.length - done;
+    setStatus(el("statusBox"),
+      "Batch finished: " + done + " video" + (done === 1 ? "" : "s") + " done"
+      + (failed ? ", " + failed + " failed." : "."),
+      failed ? "error" : "success");
+  }
+
+  /* ---------- Export (best clip) ---------- */
+
+  function musicSettings() {
+    var ticked = el("musicTick").checked;
+    var musicId = el("musicSelect").value || null;
+    if (ticked && !musicId) {
+      return { error: "Tick the music box only after choosing a music file below, or untick it." };
+    }
+    return { musicTick: ticked, musicId: ticked ? musicId : null };
+  }
+
+  function exportBest(index, button) {
+    var video = batchVideos[index];
+    if (!video || !video.token) return;
+    var best = bestClipIndex(video.clips || []);
+    if (best < 0) return;
+    var music = musicSettings();
+    if (music.error) {
+      setStatus(el("statusBox"), music.error, "error");
+      return;
+    }
+    if (button) button.disabled = true;
+    setStatus(el("statusBox"), "Exporting best clip of " + (video.name || "") + "...");
+    fetch("/api/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: video.token,
+        clip_indexes: [best],
+        captions_on: false,
+        caption_style: "yellow highlight",
+        platform: currentPlatform(),
+        photo_side: "Left",
+        meme_tick: false,
+        meme_choice: "",
+        cover_tick: false,
+        video_size: "9:16 Reel - 1080x1920",
+        music_tick: music.musicTick,
+        music_id: music.musicId
+      })
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (button) button.disabled = false;
+        if (data.error) {
+          setStatus(el("statusBox"), data.error, "error");
+          return;
+        }
+        addExportLink(video.name || "", data.video_url);
+        setStatus(el("statusBox"), data.status || "Exported.", "success");
+      })
+      .catch(function (err) {
+        if (button) button.disabled = false;
+        setStatus(el("statusBox"), err.message || "Export failed.", "error");
+      });
+  }
+
+  function addExportLink(videoName, videoUrl) {
+    el("exportsWrap").hidden = false;
+    var li = document.createElement("li");
+    var a = document.createElement("a");
+    a.href = videoUrl;
+    a.download = "";
+    a.textContent = "Download best clip - " + videoName;
+    li.appendChild(a);
+    el("exportsList").appendChild(li);
+  }
+
+  function exportAllBest() {
+    var music = musicSettings();
+    if (music.error) {
+      setStatus(el("statusBox"), music.error, "error");
+      return;
+    }
+    var targets = [];
+    batchVideos.forEach(function (video, i) {
+      if (video.token && (video.clips || []).length > 0) targets.push(i);
+    });
+    if (!targets.length) {
+      setStatus(el("statusBox"), "No successful videos to export.", "error");
+      return;
+    }
+    el("exportAllBtn").disabled = true;
+    setStatus(el("statusBox"), "Exporting best clip of " + targets.length + " videos...");
+    var done = 0;
+    var failed = 0;
+    var chain = Promise.resolve();
+    targets.forEach(function (index) {
+      chain = chain.then(function () {
+        return exportBestPromise(index, music);
+      }).then(function (ok) {
+        if (ok) done += 1; else failed += 1;
+      });
+    });
+    chain.then(function () {
+      el("exportAllBtn").disabled = false;
+      el("exportsNote").textContent = done + " exported" + (failed ? ", " + failed + " failed." : ".");
+      setStatus(el("statusBox"),
+        "Export all finished: " + done + " exported" + (failed ? ", " + failed + " failed." : "."),
+        failed ? "error" : "success");
+    });
+  }
+
+  function exportBestPromise(index, music) {
+    var video = batchVideos[index];
+    var best = bestClipIndex(video.clips || []);
+    if (best < 0) return Promise.resolve(false);
+    return fetch("/api/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: video.token,
+        clip_indexes: [best],
+        captions_on: false,
+        caption_style: "yellow highlight",
+        platform: currentPlatform(),
+        photo_side: "Left",
+        meme_tick: false,
+        meme_choice: "",
+        cover_tick: false,
+        video_size: "9:16 Reel - 1080x1920",
+        music_tick: music.musicTick,
+        music_id: music.musicId
+      })
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (data.error) return false;
+        addExportLink(video.name || "", data.video_url);
+        return true;
+      })
+      .catch(function () { return false; });
+  }
+
+  /* ---------- Task history ---------- */
+
+  function refreshHistory() {
+    fetch("/api/projects")
+      .then(function (res) { return res.json(); })
+      .then(function (data) { renderHistory(data.projects || []); })
+      .catch(function () {
+        setStatus(el("historyStatus"), "Could not load saved projects.", "error");
+      });
+  }
+
+  function renderHistory(projects) {
+    var body = el("historyBody");
+    body.textContent = "";
+    setStatus(el("historyStatus"), "");
+    if (!projects.length) {
+      el("historyEmpty").hidden = false;
+      el("historyTableWrap").hidden = true;
+      return;
+    }
+    el("historyEmpty").hidden = true;
+    el("historyTableWrap").hidden = false;
+    projects.forEach(function (project) {
+      var tr = document.createElement("tr");
+
+      var tdName = document.createElement("td");
+      tdName.textContent = project.name || "";
+      tr.appendChild(tdName);
+
+      var tdSaved = document.createElement("td");
+      tdSaved.textContent = project.saved_at || "-";
+      tr.appendChild(tdSaved);
+
+      var tdClips = document.createElement("td");
+      tdClips.textContent = String(project.clips === undefined ? "" : project.clips);
+      tr.appendChild(tdClips);
+
+      var tdPlatform = document.createElement("td");
+      tdPlatform.textContent = project.platform || "-";
+      tr.appendChild(tdPlatform);
+
+      var tdActions = document.createElement("td");
+      var loadBtn = document.createElement("button");
+      loadBtn.type = "button";
+      loadBtn.className = "btn btn-secondary";
+      loadBtn.textContent = "Load";
+      loadBtn.addEventListener("click", function () { loadProject(project.name, loadBtn); });
+      tdActions.appendChild(loadBtn);
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-secondary";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", function () { deleteProject(project.name); });
+      tdActions.appendChild(delBtn);
+      tr.appendChild(tdActions);
+
+      body.appendChild(tr);
+    });
+  }
+
+  function loadProject(name, button) {
+    if (button) button.disabled = true;
+    setStatus(el("historyStatus"), "Loading " + name + "...");
+    fetch("/api/projects/" + encodeURIComponent(name) + "/load", { method: "POST" })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (button) button.disabled = false;
+        if (data.error) {
+          setStatus(el("historyStatus"), data.error, "error");
+          return;
+        }
+        setStatus(el("historyStatus"), data.status || "Loaded.", "success");
+        renderBatchResults([{
+          name: data.video_name || name,
+          clips: data.clips || [],
+          token: data.token,
+          status: data.status || "",
+          error: null
+        }]);
+        document.getElementById("batch-title").scrollIntoView();
+      })
+      .catch(function (err) {
+        if (button) button.disabled = false;
+        setStatus(el("historyStatus"), err.message || "Load failed.", "error");
+      });
+  }
+
+  function deleteProject(name) {
+    setStatus(el("historyStatus"), "Deleting " + name + "...");
+    fetch("/api/projects/" + encodeURIComponent(name), { method: "DELETE" })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        setStatus(el("historyStatus"), data.message || "Deleted.", "success");
+        renderHistory(data.projects || []);
+      })
+      .catch(function (err) {
+        setStatus(el("historyStatus"), err.message || "Delete failed.", "error");
+      });
+  }
+
+  /* ---------- Background music ---------- */
+
+  function refreshMusic() {
+    fetch("/api/music")
+      .then(function (res) { return res.json(); })
+      .then(function (data) { renderMusic(data.music || []); })
+      .catch(function () {
+        el("musicEmpty").textContent = "Could not load saved music.";
+      });
+  }
+
+  function renderMusic(names) {
+    var select = el("musicSelect");
+    select.textContent = "";
+    if (!names.length) {
+      el("musicEmpty").textContent = "No music saved yet. Upload a file above first.";
+      el("musicTick").checked = false;
+      return;
+    }
+    el("musicEmpty").textContent = "";
+    names.forEach(function (name) {
+      var option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      select.appendChild(option);
+    });
+  }
+
+  function uploadMusic() {
+    var file = el("musicInput").files[0];
+    if (!file) {
+      el("musicStatus").textContent = "Choose a music file first.";
+      return;
+    }
+    el("uploadMusicBtn").disabled = true;
+    el("musicStatus").textContent = "Saving " + file.name + "...";
+    var form = new FormData();
+    form.append("file", file);
+    fetch("/api/music", { method: "POST", body: form })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        el("uploadMusicBtn").disabled = false;
+        if (data.error) {
+          el("musicStatus").textContent = data.error;
+          return;
+        }
+        el("musicStatus").textContent = "Saved: " + (data.name || file.name);
+        renderMusic(data.music || []);
+        if (data.name) el("musicSelect").value = data.name;
+      })
+      .catch(function (err) {
+        el("uploadMusicBtn").disabled = false;
+        el("musicStatus").textContent = err.message || "Upload failed.";
+      });
+  }
+
+  /* ---------- Voiceover (second page only) ---------- */
+
+  var topicEventSource = null;
+
+  function loadVoices() {
+    fetch("/api/voices")
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        [el("voVoice"), el("topicVoice")].forEach(function (select) {
+          if (!select) return;
+          select.textContent = "";
+          (data.voices || []).forEach(function (voice) {
+            var option = document.createElement("option");
+            option.value = voice.name;
+            option.textContent = voice.label + " (" + voice.name + ")";
+            select.appendChild(option);
+          });
+        });
+      })
+      .catch(function () {
+        // Dropdowns stay empty; the server validates the voice anyway.
+      });
+  }
+
+  function generateVoiceover() {
+    var script = el("voScript").value.trim();
+    if (!script) {
+      setStatus(el("voStatus"), "Write a script first.", "error");
+      return;
+    }
+    el("generateVoBtn").disabled = true;
+    el("voAudio").hidden = true;
+    setStatus(el("voStatus"), "Generating voiceover (free Edge TTS, needs internet)...");
+    fetch("/api/voiceover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ script: script, voice: el("voVoice").value })
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        el("generateVoBtn").disabled = false;
+        if (data.error) {
+          setStatus(el("voStatus"), data.error, "error");
+          return;
+        }
+        var audio = el("voAudio");
+        audio.src = data.audio_url;
+        audio.hidden = false;
+        var secs = Math.round(Number(data.duration) || 0);
+        setStatus(el("voStatus"),
+          "Voiceover ready (" + secs + " seconds). Listen below.",
+          "success");
+      })
+      .catch(function (err) {
+        el("generateVoBtn").disabled = false;
+        setStatus(el("voStatus"), err.message || "Voiceover failed.", "error");
+      });
+  }
+
+  /* ---------- Topic video (second page only) ---------- */
+
+  function showTopicProgress(progress, stage) {
+    el("topicProgressWrap").hidden = false;
+    var pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
+    el("topicProgressFill").style.width = pct + "%";
+    el("topicProgressBar").setAttribute("aria-valuenow", String(pct));
+    if (stage !== undefined && stage !== null) el("topicProgressStage").textContent = stage;
+  }
+
+  function generateTopicVideo() {
+    var topic = el("topicInput").value.trim();
+    if (!topic) {
+      setStatus(el("topicStatus"), "Write a topic first.", "error");
+      return;
+    }
+    var material = el("topicMaterial").files;
+    if (!material.length && !el("pexelsKey").value.trim()) {
+      setStatus(el("topicStatus"),
+        "Upload your own clips below, or add a free Pexels key so stock video can be fetched.",
+        "error");
+      return;
+    }
+    el("generateTopicBtn").disabled = true;
+    el("topicResult").hidden = true;
+    setStatus(el("topicStatus"), "Making your topic video...");
+    showTopicProgress(0.02, "Starting...");
+
+    var form = new FormData();
+    Array.prototype.forEach.call(material, function (file) {
+      form.append("files", file);
+    });
+    form.append("topic", topic);
+    form.append("script", el("topicScript").value.trim());
+    form.append("voice", el("topicVoice").value);
+    form.append("llm_provider", el("llmProvider").value);
+    form.append("llm_key", el("llmKey").value.trim());
+    form.append("pexels_key", el("pexelsKey").value.trim());
+    form.append("captions_on", el("topicCaptions").checked ? "true" : "false");
+
+    fetch("/api/topic-video", { method: "POST", body: form })
+      .then(function (res) {
+        if (!res.ok) return res.json().then(function (data) {
+          throw new Error((data && data.error) || ("Topic video failed (HTTP " + res.status + ")."));
+        });
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        if (!data.job_id) throw new Error("Topic video failed: no job id returned.");
+        listenForTopicJob(data.job_id);
+      })
+      .catch(function (err) {
+        el("generateTopicBtn").disabled = false;
+        el("topicProgressWrap").hidden = true;
+        setStatus(el("topicStatus"), err.message || "Topic video failed.", "error");
+      });
+  }
+
+  function closeTopicEventSource() {
+    if (topicEventSource) { topicEventSource.close(); topicEventSource = null; }
+  }
+
+  function listenForTopicJob(jobId) {
+    topicEventSource = new EventSource("/api/jobs/" + encodeURIComponent(jobId) + "/events");
+    topicEventSource.onmessage = function (event) {
+      var data;
+      try { data = JSON.parse(event.data); } catch (e) { return; }
+      if (data.done) {
+        closeTopicEventSource();
+        el("generateTopicBtn").disabled = false;
+        el("topicProgressWrap").hidden = true;
+        if (data.error) {
+          setStatus(el("topicStatus"), data.error, "error");
+          return;
+        }
+        if (data.result) {
+          var result = data.result;
+          var video = el("topicVideo");
+          video.src = result.video_url || "";
+          el("topicResult").hidden = false;
+          var srtLink = el("topicSrtLink");
+          if (result.srt_url) {
+            srtLink.href = result.srt_url;
+            srtLink.parentElement.hidden = false;
+          } else {
+            srtLink.parentElement.hidden = true;
+          }
+          el("topicScriptNote").textContent = result.script_note || "";
+          el("topicScriptBox").textContent = result.script || "";
+          setStatus(el("topicStatus"),
+            result.status || "Topic video ready.", "success");
+        }
+        return;
+      }
+      if (typeof data.progress === "number") {
+        showTopicProgress(data.progress, data.stage || "");
+      } else if (data.stage) {
+        el("topicProgressStage").textContent = data.stage;
+      }
+    };
+    topicEventSource.onerror = function () {
+      closeTopicEventSource();
+      el("generateTopicBtn").disabled = false;
+      el("topicProgressWrap").hidden = true;
+      setStatus(el("topicStatus"), "Lost connection to the server. Try again.", "error");
+    };
+  }
+
+  /* ---------- Init ---------- */
+
+  el("platform").addEventListener("change", updatePlatformRules);
+  el("runBatchBtn").addEventListener("click", runBatch);
+  el("exportAllBtn").addEventListener("click", exportAllBest);
+  el("uploadMusicBtn").addEventListener("click", uploadMusic);
+  el("generateVoBtn").addEventListener("click", generateVoiceover);
+  el("generateTopicBtn").addEventListener("click", generateTopicVideo);
+  loadConfig();
+  loadVoices();
+  refreshHistory();
+  refreshMusic();
+})();
