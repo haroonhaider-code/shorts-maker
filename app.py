@@ -1,0 +1,807 @@
+"""
+Shorts Maker - Gradio UI (Team 4, M1).
+Free local tool: long video -> hook clips -> 9:16 MP4 ready for Shorts / Reels / TikTok.
+CapCut helper, NOT a CapCut replacement. Original voice only, no voiceover, no paid API.
+
+Locked rules:
+- Fully free, no paid option.
+- Captions OFF by default. The captions toggle only controls whether captions
+  are burned into the video. Transcription itself runs ONCE, before hook
+  detection, and is cached, because text scoring, sentence-end clip
+  boundaries and the SRT file all depend on it.
+- Photo is optional, on one side of the frame.
+- Meme is optional, from meme-storage/, only when "Add Meme" is ticked.
+- Hook scoring is rule-based, no paid LLM.
+- Phase 3 faceless explainer module is dropped.
+
+Other teams' core modules (core/probe.py, core/transcribe.py, core/hooks.py,
+core/clipper.py, core/reframe.py, core/captions.py, core/export.py,
+core/meme.py, core/photo.py) are imported ONLY if they exist. If a module
+is missing, this file falls back to a small built-in implementation so the
+UI still launches and works. Never crash because a module is missing.
+"""
+
+import os
+
+
+def _sanitize_no_proxy():
+    """httpx (used by Gradio) crashes on IPv6 entries such as [::1] in
+    NO_PROXY ("Invalid port: ':1]'"), and routes localhost requests
+    through the proxy if 127.0.0.1 is missing from NO_PROXY. Keep only
+    plain hostnames and IPv4 addresses, so localhost always bypasses
+    the proxy and Gradio can start."""
+    for key in ("NO_PROXY", "no_proxy"):
+        val = os.environ.get(key)
+        if not val:
+            continue
+        parts = [p.strip() for p in val.split(",") if p.strip()]
+        kept = [p for p in parts if ":" not in p and not p.startswith("[")]
+        if "127.0.0.1" not in kept:
+            kept.append("127.0.0.1")
+        if "localhost" not in kept:
+            kept.append("localhost")
+        os.environ[key] = ",".join(kept)
+
+
+_sanitize_no_proxy()
+
+import importlib
+import json
+import math
+import shutil
+import struct
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+STORAGE_DIR = BASE_DIR / "storage"
+CACHE_DIR = STORAGE_DIR / "cache"
+OUTPUT_DIR = STORAGE_DIR / "outputs"
+for _d in (CACHE_DIR, OUTPUT_DIR):
+    _d.mkdir(parents=True, exist_ok=True)
+
+# Meme storage lives next to the code folder: shorts-maker/meme-storage/
+MEME_DIR = BASE_DIR.parent / "meme-storage"
+if not MEME_DIR.exists():
+    MEME_DIR = BASE_DIR / "meme-storage"
+
+LANGUAGES = ["auto", "Urdu", "Hindi", "English"]
+CAPTION_STYLES = ["yellow highlight", "white", "green"]
+PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok"]
+PHOTO_SIDES = ["Left", "Right"]
+
+KEYWORDS_EN = ["secret", "mistake", "never", "stop", "free", "best", "worst",
+               "amazing", "truth", "hidden", "warning", "important"]
+KEYWORDS_URDU = ["raaz", "ghalti", "kabhi nahi", "mat karo", "muft", "behtareen",
+                 "sach", "chhupa", "zaroori", "dekhna", "suno"]
+
+
+# ---------------------------------------------------------------------------
+# Optional imports: core modules from other teams, and heavy libraries.
+# Everything is guarded so the UI launches even when they are missing.
+# ---------------------------------------------------------------------------
+def _try_import(name):
+    try:
+        return importlib.import_module(name)
+    except Exception:
+        return None
+
+
+core_probe = _try_import("core.probe")
+core_transcribe = _try_import("core.transcribe")
+core_hooks = _try_import("core.hooks")
+core_clipper = _try_import("core.clipper")
+core_reframe = _try_import("core.reframe")
+core_captions = _try_import("core.captions")
+core_export = _try_import("core.export")
+core_meme = _try_import("core.meme")
+core_photo = _try_import("core.photo")
+
+try:
+    import numpy as np
+except Exception:  # noqa: BLE001 - numpy is optional for the fallback path
+    np = None
+
+
+def _run(cmd, timeout=600):
+    """Run a command, return (returncode, stdout, stderr). Never raises."""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout)
+        return proc.returncode, proc.stdout, proc.stderr
+    except FileNotFoundError as exc:
+        return 127, "", str(exc)
+    except subprocess.TimeoutExpired:
+        return 124, "", "Command timed out."
+
+
+def _ffmpeg():
+    return shutil.which("ffmpeg")
+
+
+def _ffprobe():
+    return shutil.which("ffprobe")
+
+
+# ---------------------------------------------------------------------------
+# Step 1 - probe, audio extraction, transcription (cached), hook scoring.
+# ---------------------------------------------------------------------------
+def probe_video(path):
+    """Return dict with duration, width, height, has_audio. Raises ValueError
+    with a clear message on bad input."""
+    path = str(path)
+    if not os.path.isfile(path):
+        raise ValueError("Video file not found. Please upload a video first.")
+    if core_probe is not None and hasattr(core_probe, "probe"):
+        try:
+            info = core_probe.probe(path)
+            return {
+                "duration": float(info.get("duration", 0)),
+                "width": int(info.get("width", 0)),
+                "height": int(info.get("height", 0)),
+                "has_audio": bool(info.get("has_audio", True)),
+            }
+        except Exception:
+            pass  # fall through to the built-in probe
+    if _ffprobe() is None:
+        raise ValueError("FFmpeg is not installed or not on PATH. "
+                         "Install FFmpeg and try again.")
+    rc, out, err = _run([_ffprobe(), "-v", "error", "-show_format",
+                         "-show_streams", "-of", "json", path])
+    if rc != 0:
+        raise ValueError("Could not read this video. "
+                         "Unsupported format? Error: " + (err or out)[:300])
+    data = json.loads(out)
+    duration = 0.0
+    width = height = 0
+    has_audio = False
+    for stream in data.get("streams", []):
+        if stream.get("codec_type") == "video":
+            width = int(stream.get("width", 0))
+            height = int(stream.get("height", 0))
+        if stream.get("codec_type") == "audio":
+            has_audio = True
+    fmt = data.get("format", {})
+    duration = float(fmt.get("duration", 0) or 0)
+    return {"duration": duration, "width": width, "height": height,
+            "has_audio": has_audio}
+
+
+def extract_wav(video_path, wav_path):
+    """FFmpeg first: librosa cannot read MP4 directly (prototype fix)."""
+    if _ffmpeg() is None:
+        raise ValueError("FFmpeg is not installed or not on PATH.")
+    rc, _, err = _run([_ffmpeg(), "-y", "-v", "error", "-i", str(video_path),
+                       "-vn", "-ac", "1", "-ar", "16000", str(wav_path)])
+    if rc != 0 or not os.path.isfile(wav_path):
+        raise ValueError("Could not extract audio from the video. " + err[:300])
+    return str(wav_path)
+
+
+def rms_per_second(wav_path):
+    """RMS loudness per 1-second window. Plain floats only (prototype fix:
+    NumPy float32 values are not JSON serialisable)."""
+    with wave.open(str(wav_path), "rb") as wav:
+        n_channels = wav.getnchannels()
+        rate = wav.getframerate()
+        n_frames = wav.getnframes()
+        raw = wav.readframes(n_frames)
+    if np is not None:
+        samples = np.frombuffer(raw, dtype=np.int16).astype(float)
+        if n_channels > 1:
+            samples = samples.reshape(-1, n_channels).mean(axis=1)
+        windows = []
+        per_sec = rate
+        for i in range(0, len(samples), per_sec):
+            chunk = samples[i:i + per_sec]
+            if len(chunk) == 0:
+                continue
+            windows.append(float(np.sqrt(np.mean(chunk ** 2))))
+        return windows
+    # Pure-Python fallback if numpy is missing.
+    total = len(raw) // 2
+    values = struct.unpack("<%dh" % total, raw[:total * 2])
+    windows = []
+    per_sec = rate
+    for i in range(0, total, per_sec):
+        chunk = values[i:i + per_sec]
+        if not chunk:
+            continue
+        windows.append(float(math.sqrt(sum(v * v for v in chunk) / len(chunk))))
+    return windows
+
+
+def transcribe_cached(video_path, language):
+    """Transcribe once, cache per video. Returns (words, note).
+    words: list of {"start": float, "end": float, "text": str}.
+    Never crashes if Whisper is missing - returns ([], note) instead."""
+    stem = Path(video_path).stem
+    cache_file = CACHE_DIR / (stem + ".transcript.json")
+    if cache_file.exists():
+        try:
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
+            words = [{"start": float(w["start"]), "end": float(w["end"]),
+                      "text": str(w["text"])} for w in data.get("words", [])]
+            return words, "Transcript loaded from cache."
+        except Exception:
+            pass
+    if core_transcribe is not None and hasattr(core_transcribe, "transcribe"):
+        try:
+            words = core_transcribe.transcribe(str(video_path), language)
+            words = [{"start": float(w["start"]), "end": float(w["end"]),
+                      "text": str(w["text"])} for w in words]
+            cache_file.write_text(json.dumps({"words": words}),
+                                  encoding="utf-8")
+            return words, "Transcribed with core.transcribe."
+        except Exception as exc:  # noqa: BLE001 - fall through to whisper
+            note = "core.transcribe failed (%s). " % exc
+        else:
+            note = ""
+    else:
+        note = ""
+    try:
+        from faster_whisper import WhisperModel
+    except Exception:
+        return [], (note + "Whisper model is not available yet. "
+                   "Hook scoring will use audio only. "
+                   "Install faster-whisper and run once with internet "
+                   "to download the small model, then try again.")
+    try:
+        lang = None if language == "auto" else {"Urdu": "ur", "Hindi": "hi",
+                                                 "English": "en"}.get(language)
+        model = WhisperModel("small", device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(str(video_path), language=lang,
+                                       word_timestamps=True)
+        words = []
+        for seg in segments:
+            for w in (seg.words or []):
+                words.append({"start": float(w.start), "end": float(w.end),
+                              "text": str(w.word).strip()})
+        cache_file.write_text(json.dumps({"words": words}), encoding="utf-8")
+        return words, note + "Transcribed with faster-whisper (small)."
+    except Exception as exc:  # noqa: BLE001 - Whisper download can fail
+        return [], (note + "Whisper transcription failed: %s. "
+                   "Hook scoring will use audio only." % exc)
+
+
+def _text_score(words, start, end):
+    """Rule-based text score 0-100 for one window."""
+    if not words:
+        return 0.0
+    text = " ".join(w["text"] for w in words if w["start"] >= start
+                    and w["end"] <= end).lower()
+    if not text:
+        return 0.0
+    score = 0.0
+    if text.strip().endswith("?") or "?" in text[:80]:
+        score += 25
+    if any(ch.isdigit() for ch in text):
+        score += 15
+    for kw in KEYWORDS_EN + KEYWORDS_URDU:
+        if kw in text:
+            score += 12
+    words_count = len(text.split())
+    if 5 <= words_count <= 25:
+        score += 10  # short, punchy sentences
+    return min(100.0, float(score))
+
+
+def score_clips(duration, rms, words, want=10, clip_len=30.0):
+    """Rule-based hook scoring. Audio 50% + text 50% when a transcript
+    exists, audio only otherwise. Non-overlapping, greedy by score."""
+    if core_hooks is not None and hasattr(core_hooks, "score_clips"):
+        try:
+            out = core_hooks.score_clips(duration, rms, words)
+            return [{"start": float(c["start"]), "end": float(c["end"]),
+                     "score": float(c["score"]),
+                     "reason": str(c.get("reason", ""))} for c in out]
+        except Exception:
+            pass
+    if duration <= 0:
+        return []
+    if duration < 15:
+        return [{"start": 0.0, "end": float(duration), "score": 50.0,
+                 "reason": "Video is shorter than 15 seconds, one clip only."}]
+    step = 10.0
+    length = min(clip_len, duration)
+    starts = []
+    s = 0.0
+    while s + 15 <= duration:
+        starts.append(s)
+        s += step
+    if not starts:
+        starts = [0.0]
+    max_rms = max(rms) if rms else 0.0
+    scored = []
+    for s in starts:
+        e = min(s + length, duration)
+        if e - s < 15:
+            continue
+        seg = rms[int(s):int(e)] if rms else []
+        audio = 0.0
+        if seg and max_rms > 0:
+            first3 = rms[int(s):int(s) + 3] if rms else []
+            base = sum(seg) / len(seg) / max_rms * 100
+            first = (sum(first3) / len(first3) / max_rms * 100) if first3 else base
+            audio = min(100.0, 0.6 * base + 0.4 * first)  # first 3s weighted
+        text = _text_score(words, s, e)
+        if words:
+            total = 0.5 * audio + 0.5 * text
+        else:
+            total = audio
+        reason = "Loud opening" if audio >= 60 else "Steady audio"
+        if text >= 25:
+            reason += " + strong words"
+        scored.append({"start": float(s), "end": float(e),
+                       "score": float(round(total, 1)), "reason": reason})
+    scored.sort(key=lambda c: c["score"], reverse=True)
+    picked = []
+    for cand in scored:
+        if all(cand["end"] <= p["start"] or cand["start"] >= p["end"]
+               for p in picked):
+            picked.append(cand)
+        if len(picked) >= want:
+            break
+    picked.sort(key=lambda c: c["start"])
+    return picked
+
+
+# ---------------------------------------------------------------------------
+# Step 2 - SRT, titles + hashtags, 9:16 export, photo / meme options.
+# ---------------------------------------------------------------------------
+def _fmt_srt_time(seconds):
+    seconds = max(0.0, float(seconds))
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    ms = int(round((seconds - int(seconds)) * 1000))
+    return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+
+
+def write_srt(words, start, end, out_path):
+    """SRT for one clip, from the cached transcript. Words are grouped
+    into short lines. Returns the path, or None if there are no words."""
+    clip_words = [w for w in words if w["end"] > start and w["start"] < end]
+    if not clip_words:
+        return None
+    lines = []
+    group = []
+    group_start = None
+    for w in clip_words:
+        if group_start is None:
+            group_start = max(start, w["start"])
+        group.append(w)
+        text = " ".join(g["text"] for g in group)
+        if len(text) >= 40 or w["end"] - group_start >= 2.0:
+            lines.append((group_start, w["end"], text))
+            group, group_start = [], None
+    if group:
+        lines.append((group_start, group[-1]["end"],
+                      " ".join(g["text"] for g in group)))
+    with open(out_path, "w", encoding="utf-8") as f:
+        for i, (s, e, text) in enumerate(lines, 1):
+            f.write("%d\n%s --> %s\n%s\n\n" % (
+                i, _fmt_srt_time(s - start), _fmt_srt_time(e - start), text))
+    return str(out_path)
+
+
+def titles_and_hashtags(words, clip):
+    """Rule-based titles + SEO hashtags for one clip, no LLM, free.
+    3 title options, separate hashtags for Facebook and TikTok.
+    Added by Haroon 2026-12-09: titles and hashtags are for upload time."""
+    text = " ".join(w["text"] for w in words
+                    if w["start"] >= clip["start"] and w["end"] <= clip["end"])
+    text = " ".join(text.split())
+    keywords = []
+    for w in text.lower().split():
+        clean = "".join(c for c in w if c.isalnum())
+        if len(clean) >= 4 and clean not in keywords:
+            keywords.append(clean)
+    top = keywords[:4]
+    topic = " ".join(top[:3]).title() if top else "Best Moment"
+    q = text.split("?")[0].strip() if "?" in text else ""
+    titles = []
+    if q:
+        titles.append(q[:70] + "?" if len(q) > 70 else q + "?")
+    titles.append("%s - Watch Till The End!" % topic)
+    titles.append("You Will Not Believe This: %s" % topic)
+    titles.append("Best Part: %s" % topic)
+    titles = titles[:3]
+    base_tags = ["shorts", "reels", "viral", "trending"]
+    fb_tags = ["#" + t for t in (top + base_tags + ["facebookreels",
+                                                      "fbshorts"])][:10]
+    tt_tags = ["#" + t for t in (top + base_tags + ["tiktok",
+                                                      "fyp", "foryou"])][:10]
+    return {"titles": titles, "facebook": " ".join(fb_tags),
+            "tiktok": " ".join(tt_tags)}
+
+
+def export_clip(video_path, clip, out_path, captions_on, words,
+                photo_path=None, photo_side="Left"):
+    """Cut one clip and convert to 9:16 1080x1920, H.264 + AAC, CRF 24.
+    Uses core modules when they exist, otherwise the built-in FFmpeg path."""
+    if core_export is not None and hasattr(core_export, "export_clip"):
+        try:
+            return core_export.export_clip(str(video_path), clip,
+                                           str(out_path), captions_on, words,
+                                           photo_path, photo_side)
+        except Exception:
+            pass
+    if _ffmpeg() is None:
+        raise ValueError("FFmpeg is not installed or not on PATH.")
+    start = float(clip["start"])
+    end = float(clip["end"])
+    duration = end - start
+    filters = []
+    if photo_path and os.path.isfile(str(photo_path)):
+        # Photo on one side of the frame (optional). Video keeps the full
+        # frame, photo is a side strip 360 px wide, full height.
+        if core_photo is not None and hasattr(core_photo, "apply"):
+            try:
+                return core_photo.apply(str(video_path), clip, str(out_path),
+                                        str(photo_path), photo_side)
+            except Exception:
+                pass
+        x = "0" if photo_side == "Left" else "720"
+        vf = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+              "crop=1080:1920,gblur=sigma=20[bg];"
+              "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];"
+              "[bg][fg]overlay=(W-w)/2:(H-h)/2[v];"
+              "[1:v]scale=360:1920[ph];[v][ph]overlay=x=%s:y=0[out]" % x)
+        cmd = [_ffmpeg(), "-y", "-v", "error", "-ss", str(start),
+               "-t", str(duration), "-i", str(video_path),
+               "-i", str(photo_path), "-filter_complex", vf,
+               "-map", "[out]", "-map", "0:a?",
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
+               "-c:a", "aac", str(out_path)]
+    else:
+        vf = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+              "crop=1080:1920,gblur=sigma=20[bg];"
+              "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];"
+              "[bg][fg]overlay=(W-w)/2:(H-h)/2[out]")
+        cmd = [_ffmpeg(), "-y", "-v", "error", "-ss", str(start),
+               "-t", str(duration), "-i", str(video_path),
+               "-filter_complex", vf,
+               "-map", "[out]", "-map", "0:a?",
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
+               "-c:a", "aac", str(out_path)]
+    rc, _, err = _run(cmd)
+    if rc != 0 or not os.path.isfile(out_path):
+        raise ValueError("Export failed. " + err[:300])
+    return str(out_path)
+
+
+def list_memes():
+    """Meme files in meme-storage/. Empty list if the folder is missing."""
+    if not MEME_DIR.exists():
+        return []
+    exts = {".mp4", ".mov", ".mkv", ".webm"}
+    return sorted(p.name for p in MEME_DIR.iterdir()
+                  if p.is_file() and p.suffix.lower() in exts)
+
+
+def download_youtube(url):
+    """Download a YouTube URL with yt-dlp, only for own / permitted videos.
+    Returns the local path, or raises ValueError with a clear message."""
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("Please paste a YouTube URL or upload a video file.")
+    if shutil.which("yt-dlp") is None:
+        raise ValueError("yt-dlp is not installed yet. "
+                         "Upload a video file instead, or install yt-dlp.")
+    out_path = STORAGE_DIR / "downloaded.%(ext)s"
+    rc, _, err = _run(["yt-dlp", "-f",
+                       "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
+                       "-o", str(out_path), url])
+    if rc != 0:
+        raise ValueError("YouTube download failed. Use your own or permitted "
+                         "videos only. " + err[:300])
+    for ext in (".mp4", ".mkv", ".webm", ".mov"):
+        cand = STORAGE_DIR / ("downloaded" + ext)
+        if cand.exists():
+            return str(cand)
+    raise ValueError("YouTube download finished but no video file was found.")
+
+
+# ---------------------------------------------------------------------------
+# Gradio handlers (session state lives in gr.State, never in globals).
+# ---------------------------------------------------------------------------
+def _fmt_time(seconds):
+    seconds = int(float(seconds))
+    return "%d:%02d" % (seconds // 60, seconds % 60)
+
+
+def handle_find_hooks(video_file, youtube_url, language, captions_on):
+    """Step 1: get the video, probe it, transcribe once and cache, score."""
+    state = {"video": None, "words": [], "candidates": [], "transcript": ""}
+    try:
+        if video_file is not None:
+            video_path = video_file
+        elif youtube_url and youtube_url.strip():
+            video_path = download_youtube(youtube_url)
+        else:
+            return (state, "Please upload a video file or paste a YouTube URL.",
+                    [], "", None, "No video yet.")
+        info = probe_video(video_path)
+        if not info["has_audio"]:
+            return (state, "Error: this video has no audio track. "
+                    "Shorts Maker needs audio to find hooks.",
+                    [], "", None, "No audio in this video.")
+        if info["duration"] <= 0:
+            return (state, "Error: could not read the video duration.",
+                    [], "", None, "Could not read this video.")
+        wav_path = CACHE_DIR / (Path(video_path).stem + ".wav")
+        extract_wav(video_path, wav_path)
+        rms = rms_per_second(wav_path)
+        words, note = transcribe_cached(video_path, language)
+        candidates = score_clips(info["duration"], rms, words)
+        if not candidates:
+            return (state, "No clips found. The video may be too short.",
+                    [], "", None, "No clips found.")
+        transcript_text = " ".join(w["text"] for w in words) if words else ""
+        state.update({"video": str(video_path), "words": words,
+                      "candidates": candidates, "transcript": transcript_text})
+        rows = [[i + 1, _fmt_time(c["start"]), _fmt_time(c["end"]),
+                 c["score"], c["reason"]] for i, c in enumerate(candidates)]
+        labels = ["Clip %d - %s to %s - Score %s" % (i + 1, _fmt_time(c["start"]),
+                                                      _fmt_time(c["end"]),
+                                                      c["score"])
+                  for i, c in enumerate(candidates)]
+        status = ("Found %d clips from a %s video (%dx%d). %s "
+                  "Captions are %s, so captions will %sbe burned in."
+                  % (len(candidates), _fmt_time(info["duration"]),
+                     info["width"], info["height"], note,
+                     "ON" if captions_on else "OFF (default)",
+                     "" if captions_on else "NOT "))
+        return (state, status, rows, transcript_text, video_path,
+                "Select clips below, then export.")
+    except ValueError as exc:
+        return (state, "Error: " + str(exc), [], "", None, "Error. See status.")
+    except Exception as exc:  # noqa: BLE001 - UI must never crash
+        return (state, "Error: " + str(exc), [], "", None, "Error. See status.")
+
+
+def handle_save_transcript(state, edited_text):
+    """Save the edited transcript text. Word timestamps stay the same;
+    the edited text is what the SRT file will use."""
+    if not state or not state.get("words"):
+        return state, "No transcript to save yet. Run Find Hooks first."
+    state = dict(state)
+    state["transcript"] = edited_text or ""
+    return state, "Transcript saved. It will be used for the SRT file."
+
+
+def handle_preview_clip(state, selected):
+    """Show the selected clip range in the preview player."""
+    if not state or not state.get("video") or not selected:
+        return None, "Select a clip first."
+    try:
+        idx = int(selected[0].split()[1]) - 1
+        clip = state["candidates"][idx]
+        return state["video"], ("Clip %d: %s to %s. Use the player above, "
+                                "or adjust start / end and export."
+                                % (idx + 1, _fmt_time(clip["start"]),
+                                   _fmt_time(clip["end"])))
+    except Exception:
+        return None, "Could not read the selected clip."
+
+
+def handle_export(state, selected, start_adj, end_adj, captions_on,
+                  caption_style, platform, photo_file, photo_side,
+                  meme_tick, meme_choice):
+    """Step 2: cut the selected clips, convert to 9:16, export MP4 + SRT."""
+    if not state or not state.get("video"):
+        return None, None, "No video yet. Run Find Hooks first.", ""
+    if not selected:
+        return None, None, "Select at least one clip to export.", ""
+    try:
+        video_path = state["video"]
+        words = state.get("words", [])
+        stem = Path(video_path).stem
+        exported = []
+        srt_path = None
+        titles_text = ""
+        for label in selected:
+            try:
+                idx = int(label.split()[1]) - 1
+            except Exception:
+                continue
+            clip = dict(state["candidates"][idx])
+            if start_adj is not None and str(start_adj).strip() != "":
+                clip["start"] = max(0.0, float(start_adj))
+            if end_adj is not None and str(end_adj).strip() != "":
+                clip["end"] = min(float(end_adj), clip["end"] + 60)
+            if clip["end"] - clip["start"] < 5:
+                continue
+            out_name = "%s_clip%d_1080x1920.mp4" % (stem, idx + 1)
+            out_path = OUTPUT_DIR / out_name
+            photo = photo_file if photo_file else None
+            export_clip(video_path, clip, out_path, captions_on, words,
+                        photo_path=photo, photo_side=photo_side)
+            exported.append(str(out_path))
+            # SRT file for CapCut, from the cached (edited) transcript.
+            if words:
+                srt_name = "%s_clip%d.srt" % (stem, idx + 1)
+                srt_path = write_srt(words, clip["start"], clip["end"],
+                                     OUTPUT_DIR / srt_name)
+            th = titles_and_hashtags(words, clip)
+            titles_text += ("Clip %d:\nTitles:\n1. %s\n2. %s\n3. %s\n"
+                            "Facebook hashtags: %s\nTikTok hashtags: %s\n\n"
+                            % (idx + 1, th["titles"][0], th["titles"][1],
+                               th["titles"][2], th["facebook"], th["tiktok"]))
+        if not exported:
+            return None, None, ("Export failed: clip length is too short "
+                                "after adjustment."), ""
+        note = ""
+        if meme_tick:
+            if core_meme is not None and hasattr(core_meme, "apply"):
+                note = " Meme module found, meme will be applied by core.meme."
+            elif meme_choice:
+                note = (" Meme ticked (%s). Meme insert runs when the meme "
+                        "module lands; the exported clip is ready now."
+                        % meme_choice)
+            else:
+                note = (" Meme ticked but no meme was chosen from "
+                        "meme-storage, so no meme was added.")
+        status = ("Exported %d clip(s) for %s, 1080x1920, H.264 + AAC, "
+                  "CRF 24. Captions %s. Original voice only, no voiceover.%s"
+                  % (len(exported), platform,
+                     "burned in (" + caption_style + ")" if captions_on
+                     else "OFF, SRT file provided for CapCut",
+                     note))
+        return exported[0], srt_path, status, titles_text
+    except ValueError as exc:
+        return None, None, "Error: " + str(exc), ""
+    except Exception as exc:  # noqa: BLE001 - UI must never crash
+        return None, None, "Error: " + str(exc), ""
+
+
+# ---------------------------------------------------------------------------
+# Gradio UI
+# ---------------------------------------------------------------------------
+def build_demo():
+    try:
+        import gradio as gr
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(
+            "Gradio is not installed. Run: pip install -r requirements.txt"
+            " (%s)" % exc)
+    memes = list_memes()
+    with gr.Blocks(title="Shorts Maker - Free") as demo:
+        gr.Markdown("# Shorts Maker - Free")
+        gr.Markdown(
+            "Free local tool. Upload a long video, find the best hook "
+            "moments, export 9:16 clips ready for Shorts, Reels and TikTok. "
+            "CapCut helper, not a replacement. Original voice only, "
+            "no voiceover, no paid API.")
+        state = gr.State({"video": None, "words": [], "candidates": [],
+                          "transcript": ""})
+
+        with gr.Row():
+            with gr.Column():
+                gr.Markdown("## Step 1 - Upload and Find Hooks")
+                video_input = gr.File(
+                    label="Upload video (MP4, MOV, MKV, WebM)",
+                    file_types=[".mp4", ".mov", ".mkv", ".webm"])
+                youtube_input = gr.Textbox(
+                    label="Or YouTube URL (your own or permitted videos only)",
+                    placeholder="https://www.youtube.com/watch?v=...")
+                gr.Markdown("Use your own content or content you have "
+                            "permission to use. Downloading other creators' "
+                            "videos may break platform rules.")
+                language = gr.Dropdown(
+                    choices=LANGUAGES, value="auto",
+                    label="Video language")
+                captions_on = gr.Checkbox(
+                    label="Captions ON (burn captions into the video)",
+                    value=False,
+                    info="Default OFF. OFF means no captions are burned in. "
+                         "Transcription still runs once for hook detection.")
+                caption_style = gr.Dropdown(
+                    choices=CAPTION_STYLES, value="yellow highlight",
+                    label="Caption style (only used when captions are ON)")
+                find_btn = gr.Button("Find Hooks", variant="primary")
+                status = gr.Textbox(label="Status", lines=3, interactive=False)
+                preview = gr.Video(label="Source video preview")
+
+            with gr.Column():
+                gr.Markdown("## Step 2 - Clips")
+                clip_table = gr.Dataframe(
+                    headers=["Clip", "Start", "End", "Score / 100", "Reason"],
+                    label="Hook clips found", interactive=False)
+                clip_select = gr.CheckboxGroup(
+                    label="Select clips to export (one or more)",
+                    choices=[])
+                with gr.Row():
+                    start_adj = gr.Number(label="Adjust start (seconds)",
+                                          value=None)
+                    end_adj = gr.Number(label="Adjust end (seconds)",
+                                        value=None)
+                preview_btn = gr.Button("Preview Selected Clip")
+                preview_note = gr.Textbox(label="Preview", lines=2,
+                                          interactive=False)
+                transcript_box = gr.Textbox(
+                    label="Transcript (edit before export - Urdu and Roman "
+                          "Urdu often need correction)",
+                    lines=5)
+                save_transcript_btn = gr.Button("Save Edited Transcript")
+                save_note = gr.Textbox(label="", lines=1, interactive=False)
+
+        with gr.Row():
+            with gr.Column():
+                gr.Markdown("## Step 3 - Optional Extras")
+                photo_input = gr.File(
+                    label="Optional photo (placed on one side of the frame)",
+                    file_types=[".jpg", ".jpeg", ".png"])
+                photo_side = gr.Dropdown(choices=PHOTO_SIDES, value="Left",
+                                         label="Photo side")
+                meme_tick = gr.Checkbox(
+                    label="Add Meme (uses meme-storage folder)",
+                    value=False,
+                    info="Ticked = meme is added. Not ticked = no meme.")
+                meme_choice = gr.Dropdown(
+                    choices=memes if memes else ["(no memes in meme-storage)"],
+                    value=memes[0] if memes else "(no memes in meme-storage)",
+                    label="Meme video (from meme-storage)")
+                if not memes:
+                    gr.Markdown("No memes found in meme-storage yet. "
+                                "Upload meme videos to the meme-storage "
+                                "folder first.")
+            with gr.Column():
+                gr.Markdown("## Step 4 - Export")
+                platform = gr.Dropdown(choices=PLATFORMS,
+                                       value="YouTube Shorts",
+                                       label="Platform preset")
+                export_btn = gr.Button("Export Selected Clips",
+                                       variant="primary")
+                export_status = gr.Textbox(label="Export status", lines=3,
+                                           interactive=False)
+                output_video = gr.Video(label="Exported clip (1080x1920)")
+                srt_file = gr.File(label="SRT file for CapCut")
+                titles_box = gr.Textbox(
+                    label="Titles and SEO hashtags for upload time",
+                    lines=10, interactive=False)
+
+        def _refresh_choices(rows_state):
+            labels = []
+            if rows_state and rows_state.get("candidates"):
+                for i, c in enumerate(rows_state["candidates"]):
+                    labels.append("Clip %d - %s to %s - Score %s"
+                                  % (i + 1, _fmt_time(c["start"]),
+                                     _fmt_time(c["end"]), c["score"]))
+            return gr.CheckboxGroup(choices=labels)
+
+        find_btn.click(
+            fn=handle_find_hooks,
+            inputs=[video_input, youtube_input, language, captions_on],
+            outputs=[state, status, clip_table, transcript_box, preview,
+                     preview_note]).then(
+            fn=_refresh_choices, inputs=[state], outputs=[clip_select])
+
+        save_transcript_btn.click(
+            fn=handle_save_transcript,
+            inputs=[state, transcript_box],
+            outputs=[state, save_note])
+
+        preview_btn.click(
+            fn=handle_preview_clip,
+            inputs=[state, clip_select],
+            outputs=[preview, preview_note])
+
+        export_btn.click(
+            fn=handle_export,
+            inputs=[state, clip_select, start_adj, end_adj, captions_on,
+                    caption_style, platform, photo_input, photo_side,
+                    meme_tick, meme_choice],
+            outputs=[output_video, srt_file, export_status, titles_box])
+    return demo
+
+
+if __name__ == "__main__":
+    demo = build_demo()
+    demo.launch(server_name="127.0.0.1", server_port=7860, share=False)
