@@ -66,9 +66,15 @@ def test_header_footer_professional():
     assert "Developed by Haroon Haider" in src
     assert "v1.0 M1" in src
     assert "border-top:2px solid #EC4899" not in src
-    # Footer v4: proper bar, same card style as header.
+    # Footer v5: Geeky-star template, dark multi-column footer.
     assert "Developed by Haroon Haider" in src
-    assert "background:#ffffff;" in src
+    assert "background:#24262b" in src
+    assert "sm-footer-col" in src
+    assert "Facebook Reels" in src
+    # Header v5: sticky 70px, nav links 9px 17px, frontpage hero.
+    assert "sm-header" in src
+    assert "height:70px" in src
+    assert "Long video in, 9:16 Shorts out." in src
 
 
 def test_meme_upload_and_storage():
