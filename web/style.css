@@ -608,6 +608,17 @@ video {
 
 .footer-right { color: var(--muted); }
 
+/* ---------- Second page: music volume slider ---------- */
+
+/* Range inputs keep the native slider, with a pink accent and a
+   full-width track so the value is easy to set precisely. */
+input[type="range"] {
+  width: 100%;
+  min-height: 44px;
+  accent-color: var(--pink-dark);
+  cursor: pointer;
+}
+
 /* ---------- Second page only: voiceover + topic video ---------- */
 
 /* Small badge on the two second-page-only section headings. */
