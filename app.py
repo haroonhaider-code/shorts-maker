@@ -83,8 +83,40 @@ PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok",
              "Facebook Reels"]
 CLIP_DURATIONS = ["15 seconds", "30 seconds", "60 seconds",
                   "90 seconds", "Custom"]
-# Facebook Reels allows up to 90 seconds, YouTube Shorts up to 60.
-# 90 seconds is for Facebook Reels and TikTok, not for Shorts.
+# Platform first (Haroon 2026-12-09): the user selects the platform
+# BEFORE uploading, and the video is edited for that platform.
+# YouTube Shorts allows up to 60 seconds, Facebook / Instagram Reels
+# and TikTok allow up to 90 seconds in this tool.
+PLATFORM_RULES = {
+    "YouTube Shorts": {
+        "max_seconds": 60,
+        "durations": ["15 seconds", "30 seconds", "60 seconds", "Custom"],
+        "note": "YouTube Shorts: 9:16, 1080x1920, up to 60 seconds."},
+    "Instagram Reels": {
+        "max_seconds": 90,
+        "durations": ["15 seconds", "30 seconds", "60 seconds",
+                      "90 seconds", "Custom"],
+        "note": "Instagram Reels: 9:16, 1080x1920, up to 90 seconds."},
+    "TikTok": {
+        "max_seconds": 90,
+        "durations": ["15 seconds", "30 seconds", "60 seconds",
+                      "90 seconds", "Custom"],
+        "note": "TikTok: 9:16, 1080x1920, up to 90 seconds."},
+    "Facebook Reels": {
+        "max_seconds": 90,
+        "durations": ["15 seconds", "30 seconds", "60 seconds",
+                      "90 seconds", "Custom"],
+        "note": "Facebook Reels: 9:16, 1080x1920, up to 90 seconds. "
+                "Safe zone: text in top 70% and centre."},
+}
+
+
+def platform_durations(platform):
+    """Clip durations allowed for a platform."""
+    rule = PLATFORM_RULES.get(platform)
+    if rule is None:
+        return CLIP_DURATIONS
+    return rule["durations"]
 SAFE_ZONE_GUIDE = (
     "Facebook safe zone: keep text in the top 70% and centre. "
     "Bottom 20% is covered by the caption and buttons, right side "
@@ -595,10 +627,13 @@ def _fmt_time(seconds):
 
 
 def handle_find_hooks(video_file, youtube_url, language, captions_on,
-                      clip_duration="30 seconds", custom_duration=None):
+                      clip_duration="30 seconds", custom_duration=None,
+                      platform="YouTube Shorts"):
     """Step 1: get the video, probe it, transcribe once and cache, score.
     Clip duration: 15, 30, 60 or 90 seconds, or Custom (5-90 seconds).
-    90 seconds is for Facebook Reels and TikTok, not YouTube Shorts."""
+    90 seconds is for Facebook Reels and TikTok, not YouTube Shorts.
+    Platform is selected FIRST, before upload, and the clip is cut
+    for that platform."""
     state = {"video": None, "words": [], "candidates": [], "transcript": ""}
     try:
         if clip_duration == "15 seconds":
@@ -619,6 +654,16 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                         "Custom duration must be 5 to 90 seconds.")
         else:
             clip_len = 30.0
+        rule = PLATFORM_RULES.get(platform)
+        if rule is not None and clip_len > rule["max_seconds"]:
+            return (state, "Error: %s allows up to %d seconds. "
+                    "90 seconds is for Facebook Reels and TikTok. "
+                    "Select Facebook Reels first, or choose %d seconds."
+                    % (platform, rule["max_seconds"],
+                       rule["max_seconds"]),
+                    [], "", None,
+                    "%s allows up to %d seconds."
+                    % (platform, rule["max_seconds"]))
         if video_file is not None:
             video_path = video_file
         elif youtube_url and youtube_url.strip():
@@ -652,10 +697,10 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                                                       _fmt_time(c["end"]),
                                                       c["score"])
                   for i, c in enumerate(candidates)]
-        status = ("Found %d clips of %s seconds from a %s video "
+        status = ("Found %d clips of %s seconds for %s from a %s video "
                   "(%dx%d). %s Captions are %s, so captions will %sbe "
                   "burned in."
-                  % (len(candidates), int(clip_len),
+                  % (len(candidates), int(clip_len), platform,
                      _fmt_time(info["duration"]),
                      info["width"], info["height"], note,
                      "ON" if captions_on else "OFF (default)",
@@ -910,6 +955,15 @@ def build_demo():
         with gr.Row():
             with gr.Column():
                 gr.Markdown("## Step 1: Upload and find hooks")
+                # Platform FIRST (Haroon 2026-12-09): select the platform
+                # before uploading, the video is edited for that platform.
+                platform = gr.Dropdown(
+                    choices=PLATFORMS, value="YouTube Shorts",
+                    label="Platform (select first - video is edited "
+                          "for this platform)")
+                platform_note = gr.Textbox(
+                    label="Platform rules", lines=1, interactive=False,
+                    value=PLATFORM_RULES["YouTube Shorts"]["note"])
                 video_input = gr.File(
                     label="Upload video (MP4, MOV, MKV, WebM)",
                     file_types=[".mp4", ".mov", ".mkv", ".webm"])
@@ -999,9 +1053,7 @@ def build_demo():
                                 "videos into the meme-storage folder.")
             with gr.Column():
                 gr.Markdown("## Step 4: Export")
-                platform = gr.Dropdown(choices=PLATFORMS,
-                                       value="YouTube Shorts",
-                                       label="Platform preset")
+                # Platform was selected in Step 1, it is used here.
                 cover_tick = gr.Checkbox(
                     label="Save cover thumbnail (JPG, middle frame)",
                     value=False,
@@ -1038,6 +1090,22 @@ def build_demo():
             fn=lambda on: gr.update(interactive=bool(on)),
             inputs=[captions_on], outputs=[caption_style])
 
+        # Platform first: changing the platform changes the clip
+        # durations allowed and the platform rules shown.
+        def _platform_changed(selected_platform):
+            rule = PLATFORM_RULES.get(selected_platform)
+            if rule is None:
+                return (gr.update(choices=CLIP_DURATIONS,
+                                  value="30 seconds"),
+                        PLATFORM_RULES["YouTube Shorts"]["note"])
+            return (gr.update(choices=rule["durations"],
+                              value="30 seconds"),
+                    rule["note"])
+
+        platform.change(
+            fn=_platform_changed,
+            inputs=[platform], outputs=[clip_duration, platform_note])
+
         # Custom duration box only when Custom is chosen.
         clip_duration.change(
             fn=lambda d: gr.update(interactive=(d == "Custom")),
@@ -1046,7 +1114,7 @@ def build_demo():
         find_btn.click(
             fn=handle_find_hooks,
             inputs=[video_input, youtube_input, language, captions_on,
-                    clip_duration, custom_duration],
+                    clip_duration, custom_duration, platform],
             outputs=[state, status, clip_table, transcript_box, preview,
                      preview_note],
             show_progress="full").then(
