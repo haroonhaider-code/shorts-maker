@@ -48,6 +48,7 @@ _sanitize_no_proxy()
 import importlib
 import json
 import math
+import re
 import shutil
 import struct
 import subprocess
@@ -865,6 +866,26 @@ def estimate_time(video_file, transcribe_model, skip_transcription,
                total // 60, total % 60))
 
 
+def _completion_line(status):
+    """Completion line for the Completion box, from the Find Hooks
+    status text (which already carries the real time taken).
+    Haroon 2026-12-09: replaced the old estimate box (processing
+    count under the pasted link)."""
+    text = str(status or "")
+    if text.startswith("Found"):
+        clips = re.search(r"Found (\d+) clips", text)
+        secs = re.search(r"Completed in (\d+) seconds", text)
+        if clips and secs:
+            return ("Completed in %s seconds - %s clips found."
+                    % (secs.group(1), clips.group(1)))
+        return "Completed."
+    if "No clips found" in text:
+        return "Completed - no clips found."
+    if text.startswith("Error:"):
+        return "Not completed - see status."
+    return "Not completed yet."
+
+
 def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       clip_duration="30 seconds", custom_duration=None,
                       platform="YouTube Shorts",
@@ -1359,7 +1380,21 @@ def build_demo():
         # Gradio Soft default could be white on pink (3.53:1, fail),
         # so set it explicitly here.
         "button.primary{background:#EC4899 !important;color:#000000 "
-        "!important;border-color:#EC4899 !important;}"
+        "!important;border-color:#EC4899 !important;font-weight:700 "
+        "!important;border-radius:8px !important;}"
+        "button.primary:hover{background:#F472B6 !important;"
+        "border-color:#F472B6 !important;}"
+        # Secondary buttons must look like buttons, never blank white
+        # tiles (Haroon screenshots 2026-12-09: Preview Selected Clip,
+        # Save Edited Transcript, Save Meme to Storage looked like
+        # empty white cards). Soft default is white bg + 0px border,
+        # so give them a tinted bg, a visible 1.5px border and bold
+        # navy text, plus a hover state.
+        "button.secondary{background:#F1F5F9 !important;color:#0F172A "
+        "!important;border:1.5px solid #CBD5E1 !important;"
+        "font-weight:700 !important;border-radius:8px !important;}"
+        "button.secondary:hover{background:#E2E8F0 !important;"
+        "border-color:#94A3B8 !important;}"
         "button:focus-visible,input:focus-visible,select:focus-visible,"
         "textarea:focus-visible{outline:2px solid #DB2777 !important;"
         "outline-offset:2px !important;}"
@@ -1372,10 +1407,29 @@ def build_demo():
         ":root,.gradio-container{--block-label-background-fill:transparent "
         "!important;--block-label-text-color:#0F172A !important;"
         "--block-label-border-color:transparent !important;"
-        "--block-label-shadow:none !important;}"
+        "--block-label-shadow:none !important;"
+        # Borders Soft leaves invisible (Haroon screenshots 2026-12-09:
+        # dropdowns and drop zones looked like plain white tiles).
+        # Soft sets block-border-width 0px, so the dashed drop-zone
+        # border is 0px wide, and input-border-color to neutral_50
+        # (near-white). Restore visible borders here.
+        "--block-border-width:1px !important;"
+        "--block-border-color:#CBD5E1 !important;"
+        "--input-border-color:#CBD5E1 !important;"
+        "--border-color-primary:#CBD5E1 !important;"
+        "--button-secondary-background-fill:#F1F5F9 !important;"
+        "--button-secondary-background-fill-hover:#E2E8F0 !important;"
+        "--button-secondary-border-color:#CBD5E1 !important;"
+        "--button-secondary-border-color-hover:#94A3B8 !important;"
+        "--button-secondary-text-color:#0F172A !important;"
+        "--checkbox-border-color:#CBD5E1 !important;}"
+        # Gradio 6 labels are white-space:nowrap by default, so a long
+        # label overflows its block and is cut off at the card edge
+        # (.sm-step-card has overflow:hidden). Let labels wrap.
         "label,.label-wrap,span.label,.block-label{background:transparent "
         "!important;color:#0F172A !important;box-shadow:none !important;"
-        "border-color:transparent !important;}"
+        "border-color:transparent !important;white-space:normal "
+        "!important;line-height:1.4 !important;}"
         ".sm-header{position:sticky;top:0;z-index:10;}"
         # Nav steps are spans, not links: they show the workflow,
         # they do not navigate anywhere.
@@ -1405,6 +1459,23 @@ def build_demo():
         ".sm-step-section{padding:20px;}"
         ".sm-step-section:hover{transform:none;"
         "box-shadow:0 1px 3px rgba(15,23,42,0.08);}"
+        # File drop zones must read as "drop here", not blank white
+        # space (Haroon screenshot 5). The dashed border is restored
+        # by --block-border-width above; tint + compact height here.
+        # .placeholder is Gradio's upload drop zone (File / Video).
+        ".placeholder{background:#F8FAFC !important;}"
+        # .sm-drop marks the File components: their upload area is
+        # 240px tall by default, far too much empty white space.
+        ".sm-drop .wrap{min-height:140px !important;}"
+        # Long info text must wrap, never clip (Haroon screenshot 6:
+        # the Video size info was cut off at the top).
+        ".info-text{white-space:normal !important;}"
+        # Read-only boxes (Status, Platform rules, estimates) are
+        # disabled inputs: tint them so they read as output, not as
+        # empty white fields waiting for typing.
+        "textarea:disabled,input[type=text]:disabled,"
+        "input[type=url]:disabled,select:disabled{"
+        "background:#F8FAFC !important;color:#64748B !important;}"
     )
     with gr.Blocks(title="Shorts Maker - Free", theme=theme,
                    css=ui_css) as demo:
@@ -1526,7 +1597,8 @@ def build_demo():
                     value=PLATFORM_RULES["YouTube Shorts"]["note"])
                 video_input = gr.File(
                     label="Upload video (MP4, MOV, MKV, WebM)",
-                    file_types=[".mp4", ".mov", ".mkv", ".webm"])
+                    file_types=[".mp4", ".mov", ".mkv", ".webm"],
+                    elem_classes="sm-drop")
                 # Saved projects (auto-save) tucked away: most of the
                 # time the user does not need them, they made Step 1
                 # very long (Haroon screenshot 2026-12-09, rated 1/10).
@@ -1546,11 +1618,15 @@ def build_demo():
                         label="Saved project", lines=2, interactive=False,
                         value="Projects auto-save when Find Hooks finishes. "
                               "Close the software, reopen it, load the project.")
-                estimate_box = gr.Textbox(
-                    label="Estimated completion time",
+                # Completion line (Haroon 2026-12-09): the old
+                # estimate box showed a processing count under the
+                # pasted link. Replaced with a completion line: it
+                # stays "Not started yet" until Find Hooks finishes,
+                # then shows the real time taken.
+                completion_box = gr.Textbox(
+                    label="Completion",
                     lines=2, interactive=False,
-                    value="Upload a video first, then the estimated "
-                          "time will show here.")
+                    value="Not started yet. Press Find Hooks.")
                 youtube_input = gr.Textbox(
                     label="Or YouTube URL (your own or permitted videos only)",
                     placeholder="https://www.youtube.com/watch?v=...")
@@ -1632,7 +1708,8 @@ def build_demo():
                                          placeholder="e.g. 100, empty = keep",
                                          info="Only change this if the "
                                               "preview looks wrong.")
-                preview_btn = gr.Button("Preview Selected Clip")
+                preview_btn = gr.Button("Preview Selected Clip",
+                                        variant="primary")
                 preview_note = gr.Textbox(label="Preview", lines=2,
                                           interactive=False)
                 # Clip preview player lives HERE, in Step 2 next to the
@@ -1674,7 +1751,8 @@ def build_demo():
                             "meme. Everything here is optional.")
                 photo_input = gr.File(
                     label="Optional photo (placed on one side of the frame)",
-                    file_types=[".jpg", ".jpeg", ".png"])
+                    file_types=[".jpg", ".jpeg", ".png"],
+                    elem_classes="sm-drop")
                 photo_side = gr.Dropdown(choices=PHOTO_SIDES, value="Left",
                                          label="Photo side")
                 meme_tick = gr.Checkbox(
@@ -1683,7 +1761,8 @@ def build_demo():
                     info="Ticked = meme is added. Not ticked = no meme.")
                 meme_upload = gr.File(
                     label="Upload meme video",
-                    file_types=[".mp4", ".mov", ".mkv", ".webm"])
+                    file_types=[".mp4", ".mov", ".mkv", ".webm"],
+                    elem_classes="sm-drop")
                 meme_upload_btn = gr.Button("Save Meme to Storage")
                 meme_upload_note = gr.Textbox(
                     label="Meme storage", lines=2, interactive=False,
@@ -1720,8 +1799,7 @@ def build_demo():
                     value="9:16 Reel - 1080x1920",
                     label="Video size (aspect ratio)",
                     info="9:16 is the aspect ratio for Reels, not the "
-                         "frame rate (30 fps). Page Reels use 9:16, "
-                         "Page feed video uses 16:9 or 1:1. "
+                         "frame rate (30 fps). "
                          "720p is smaller for fast upload.")
                 cover_tick = gr.Checkbox(
                     label="Save cover thumbnail (JPG, middle frame)",
@@ -1762,16 +1840,11 @@ def build_demo():
             fn=lambda on: gr.update(interactive=bool(on)),
             inputs=[captions_on], outputs=[caption_style])
 
-        # Completion estimate: update it whenever the video, model,
-        # skip tick or clip duration changes, so the user knows when
-        # it will finish before pressing Find Hooks.
-        for _src in (video_input, transcribe_model, skip_transcription,
-                     clip_duration, custom_duration):
-            _src.change(
-                fn=estimate_time,
-                inputs=[video_input, transcribe_model, skip_transcription,
-                        clip_duration, custom_duration],
-                outputs=[estimate_box])
+        # Completion line: updated after Find Hooks finishes, from
+        # the status text (which already carries the real time taken).
+        # The old estimate box was removed (Haroon 2026-12-09).
+        # _completion_line is defined at module level (next to
+        # estimate_time) so tests can call it directly.
 
         # Platform first: changing the platform changes the clip
         # durations allowed and the platform rules shown.
@@ -1802,7 +1875,8 @@ def build_demo():
             outputs=[state, status, clip_table, transcript_box, preview,
                      preview_note],
             show_progress="full").then(
-            fn=_refresh_choices, inputs=[state], outputs=[clip_select])
+            fn=_refresh_choices, inputs=[state], outputs=[clip_select]).then(
+            fn=_completion_line, inputs=[status], outputs=[completion_box])
 
         save_transcript_btn.click(
             fn=handle_save_transcript,
