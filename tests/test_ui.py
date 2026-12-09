@@ -198,6 +198,17 @@ def test_clip_duration_options():
     assert "Estimated:" in est and "total about" in est
     est_skip = app.estimate_time(str(video), "Accurate - small (best for Urdu, slowest)", True)
     assert "2 seconds" in est_skip
+    # Preview must return a cut clip file, not the full source video.
+    state = {"video": str(video), "words": [],
+             "candidates": [{"start": 0.0, "end": 30.0, "score": 50,
+                             "reason": "test"},
+                            {"start": 30.0, "end": 60.0, "score": 40,
+                             "reason": "test"}],
+             "transcript": ""}
+    path, note = app.handle_preview_clip(
+        state, ["Clip 2 - 0:30 to 1:00 - Score 40"])
+    assert path is not None and "preview_clip.mp4" in path
+    assert "Previewing only this clip" in note
     # Platform first: select platform before upload, video is edited
     # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
     assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
