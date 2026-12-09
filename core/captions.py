@@ -17,6 +17,9 @@ Style presets:
 - "cyan_highlight": current word cyan #00E5FF, rest white.
 - "red_highlight": current word red, rest white.
 - "yellow_all": all words yellow, no karaoke highlight.
+- "word_by_word": karaoke sweep (\\kf) — the highlight colour sweeps
+  across each word as it is spoken, instead of flipping the whole
+  word at once like the other highlight presets.
 
 Urdu font note: Urdu script needs a Nastaliq font, for example
 "Noto Nastaliq Urdu". If that font is not installed, FFmpeg will
@@ -133,6 +136,34 @@ STYLE_PRESETS = {
         "outline": 2,
         "shadow": 1,
     },
+    "word_by_word": {
+        "font_name": "Arial",
+        "font_size": 48,
+        "primary_colour": "&H00FFFFFF",    # white, words not yet spoken
+        "secondary_colour": "&H0000FFFF",  # yellow, sweeps across the word
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,
+        "outline": 2,
+        "shadow": 1,
+    },
+}
+
+# UI display label for each preset key. The UI lists these labels and
+# maps the chosen one back to the key (the Gradio side keeps the same
+# mapping in app.py CAPTION_STYLE_MAP). Add new presets here and in
+# STYLE_PRESETS above so every surface lists the same names.
+PRESET_LABELS = {
+    "yellow_highlight": "Yellow highlight",
+    "white": "White",
+    "green": "Green",
+    "pink_highlight": "Pink highlight",
+    "orange_highlight": "Orange highlight",
+    "blue_highlight": "Blue highlight",
+    "cyan_highlight": "Cyan highlight",
+    "red_highlight": "Red highlight",
+    "yellow_all": "Yellow all",
+    "word_by_word": "Word by word",
 }
 
 # ASS alignment: 2 = bottom centre, 8 = top centre, 5 = middle centre.
@@ -185,7 +216,10 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
 
     words: list of dicts {"text": str, "start": float, "end": float}.
     Each line groups words into one dialogue event and uses karaoke
-    tags (\\k) so the current word takes the secondary colour.
+    tags so the current word takes the secondary colour. The
+    "word_by_word" preset uses \\kf (karaoke fill): the highlight
+    sweeps across the word while it is spoken. The other presets
+    use \\k: the whole word flips colour at once.
     Returns the full ASS file content as a string.
     """
     style = style_for(language=language, preset=preset, font_size=font_size)
@@ -230,6 +264,9 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
         lines.append(current)
 
     events = []
+    # \kf (fill) sweeps the highlight across the word as it is spoken;
+    # \k flips the whole word at once. Only "word_by_word" sweeps.
+    karaoke_tag = "\\kf" if preset == "word_by_word" else "\\k"
     for line in lines:
         start = _ass_time(line[0]["start"])
         end = _ass_time(line[-1]["end"])
@@ -238,7 +275,7 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
         for w in line:
             # Karaoke duration in centiseconds for this word.
             dur_cs = max(1, int(round((float(w["end"]) - float(w["start"])) * 100)))
-            parts.append("{\\k%d}%s" % (dur_cs, _clean_word(w["text"])))
+            parts.append("{%s%d}%s" % (karaoke_tag, dur_cs, _clean_word(w["text"])))
             prev_end = float(w["end"])
         events.append(
             f"Dialogue: 0,{start},{end},Default,,0,0,0,,{''.join(parts)}"
