@@ -672,14 +672,31 @@ def build_demo():
             "Gradio is not installed. Run: pip install -r requirements.txt"
             " (%s)" % exc)
     memes = list_memes()
-    # UI UX Pro Max (learned 2026-12-09): Flat Design, base 16px,
-    # line-height 1.5, contrast 4.5:1, min touch 44px, focus visible,
-    # no horizontal scroll, no emojis as icons, 150-200ms transitions.
-    # Brand colours locked by Haroon: navy #0B2A5B, orange #FF7A00, white.
+    # Colour scheme v2 (2026-12-09, Haroon: old scheme sai nhi hai).
+    # UI UX Pro Max colour search, product type "Short Video Editor":
+    # pink on dark + timeline blue. Verified contrast 4.5:1+:
+    # white on #0F172A 17.85, muted #94A3B8 6.96, light pink #F9A8D4 9.84,
+    # black on pink #EC4899 5.95, white on blue #2563EB 5.17.
+    # White on pink is 3.53, FAIL, so pink buttons use BLACK text.
+    # Frontend Design: grounded in subject, a video studio is dark so
+    # the video preview pops. Boldness in ONE place: the pink CTA.
+    # Old GharZay navy #0B2A5B + orange #FF7A00 dropped for Shorts Maker
+    # (that brand stays for GharZay only). No gradients, Flat Design.
     ui_css = (
         ".gradio-container{font-family:'Plus Jakarta Sans',system-ui,"
         "sans-serif;font-size:16px;line-height:1.5;max-width:1200px;"
-        "margin:0 auto;padding:16px;}"
+        "margin:0 auto;padding:16px;background:#0F172A !important;"
+        "color:#FFFFFF !important;}"
+        "body{background:#0F172A !important;}"
+        ".gr-box,.gr-panel,.form{background:#192134 !important;"
+        "border:1px solid rgba(255,255,255,0.12) !important;"
+        "color:#FFFFFF !important;}"
+        "input,textarea,select{background:#192134 !important;"
+        "color:#FFFFFF !important;"
+        "border:1px solid rgba(255,255,255,0.12) !important;}"
+        "label,span{color:#E2E8F0 !important;}"
+        "h1,h2,h3{color:#FFFFFF !important;}"
+        "p{color:#E2E8F0 !important;}"
         "@media (max-width:768px){.gradio-container{padding:12px;}"
         "h2{font-size:20px !important;}}"
         "@media (min-width:1024px){.gradio-container{padding:24px;}}"
@@ -689,35 +706,41 @@ def build_demo():
         "border-radius:10px !important;"
         "transition:background 150ms ease,opacity 150ms ease !important;}"
         "button:focus-visible,input:focus-visible,select:focus-visible,"
-        "textarea:focus-visible{outline:2px solid #FF7A00 !important;"
+        "textarea:focus-visible{outline:2px solid #EC4899 !important;"
         "outline-offset:2px !important;}"
-        ".primary{background:#0B2A5B !important;color:#ffffff !important;"
-        "border:2px solid #0B2A5B !important;}"
-        ".primary:hover{background:#FF7A00 !important;"
-        "border-color:#FF7A00 !important;color:#0B2A5B !important;}"
+        ".primary{background:#EC4899 !important;color:#000000 !important;"
+        "border:2px solid #EC4899 !important;font-weight:700 !important;}"
+        ".primary:hover{background:#F9A8D4 !important;"
+        "border-color:#F9A8D4 !important;color:#000000 !important;}"
+        ".secondary{background:#192134 !important;color:#FFFFFF !important;"
+        "border:1px solid rgba(255,255,255,0.12) !important;}"
     )
     with gr.Blocks(title="Shorts Maker - Free", css=ui_css) as demo:
         gr.HTML(
-            "<div style='background:#0B2A5B;padding:20px 20px 16px;"
-            "border-radius:12px;text-align:center;'>"
-            "<div style='font-size:28px;font-weight:800;color:#ffffff;"
+            "<div style='background:#192134;padding:20px 20px 16px;"
+            "border-radius:12px;text-align:center;"
+            "border-bottom:3px solid #EC4899;'>"
+            "<div style='font-size:32px;font-weight:800;color:#ffffff;"
             "letter-spacing:0.5px;'>Shorts Maker</div>"
-            "<div style='font-size:14px;color:#FF7A00;font-weight:700;"
+            "<div style='font-size:14px;color:#F9A8D4;font-weight:700;"
             "margin-top:4px;'>Free, local, no paid API</div>"
             "<div style='font-size:14px;color:#ffffff;margin-top:8px;'>"
             "Long video in, 9:16 Shorts out. CapCut helper.</div>"
             "<div style='margin-top:12px;display:flex;gap:8px;"
             "justify-content:center;flex-wrap:wrap;'>"
-            "<span style='background:#ffffff;color:#0B2A5B;font-size:13px;"
-            "font-weight:700;padding:6px 12px;border-radius:20px;'>"
+            "<span style='background:#1E293B;color:#ffffff;font-size:13px;"
+            "font-weight:700;padding:6px 12px;border-radius:20px;"
+            "border:1px solid rgba(255,255,255,0.12);'>"
             "1 Upload</span>"
-            "<span style='background:#ffffff;color:#0B2A5B;font-size:13px;"
-            "font-weight:700;padding:6px 12px;border-radius:20px;'>"
+            "<span style='background:#1E293B;color:#ffffff;font-size:13px;"
+            "font-weight:700;padding:6px 12px;border-radius:20px;"
+            "border:1px solid rgba(255,255,255,0.12);'>"
             "2 Clips</span>"
-            "<span style='background:#ffffff;color:#0B2A5B;font-size:13px;"
-            "font-weight:700;padding:6px 12px;border-radius:20px;'>"
+            "<span style='background:#1E293B;color:#ffffff;font-size:13px;"
+            "font-weight:700;padding:6px 12px;border-radius:20px;"
+            "border:1px solid rgba(255,255,255,0.12);'>"
             "3 Extras</span>"
-            "<span style='background:#FF7A00;color:#0B2A5B;font-size:13px;"
+            "<span style='background:#EC4899;color:#000000;font-size:13px;"
             "font-weight:700;padding:6px 12px;border-radius:20px;'>"
             "4 Export</span></div></div>")
         state = gr.State({"video": None, "words": [], "candidates": [],
@@ -855,10 +878,11 @@ def build_demo():
 
         gr.HTML(
             "<div style='margin-top:24px;padding:16px 12px;"
-            "border-top:2px solid #FF7A00;text-align:center;'>"
-            "<div style='font-size:14px;font-weight:700;color:#0B2A5B;'>"
+            "border-top:2px solid #EC4899;text-align:center;"
+            "background:#192134;border-radius:12px;'>"
+            "<div style='font-size:14px;font-weight:700;color:#ffffff;'>"
             "Developed by Haroon Haider</div>"
-            "<div style='font-size:13px;color:#475569;margin-top:4px;'>"
+            "<div style='font-size:13px;color:#94A3B8;margin-top:4px;'>"
             "Shorts Maker &copy; 2026. Free local tool. "
             "No paid API. Original voice only.</div></div>")
     return demo
