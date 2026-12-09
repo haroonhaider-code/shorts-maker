@@ -182,6 +182,12 @@ def test_clip_duration_options():
     from core.captions import STYLE_PRESETS
     for label, preset in app.CAPTION_STYLE_MAP.items():
         assert preset in STYLE_PRESETS, label
+    # Processing speed: transcription model choice (tiny ~4x faster
+    # than small) and FFmpeg veryfast preset in the built-in export.
+    assert app.TRANSCRIBE_MODELS["Fast - tiny (fastest, less accurate)"] == "tiny"
+    assert app.TRANSCRIBE_MODELS["Accurate - small (best for Urdu, slowest)"] == "small"
+    assert "Transcription speed" in src
+    assert '"-preset", "veryfast"' in src
     # Platform first: select platform before upload, video is edited
     # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
     assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
