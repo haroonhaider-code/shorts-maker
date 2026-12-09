@@ -1,0 +1,26 @@
+# Shorts Maker - free packages only. No paid API, no paid package.
+# Python 3.10+ is required. FFmpeg must be installed separately
+# and be on PATH (https://ffmpeg.org/download.html).
+
+# UI (Milestone 1)
+gradio>=5.0
+
+# Transcription - local, offline after the first model download.
+# The small model is downloaded once on first run (needs internet once).
+faster-whisper>=1.0
+# Integration fix (Team 5, 2026-12-09): faster-whisper 1.2.1 calls
+# av.open(..., metadata_errors="ignore"). PyAV 19 removed that argument,
+# so transcription crashes with TypeError. av 15.1.0 still accepts it.
+# Do not upgrade av past 15.x without re-testing transcription.
+av==15.1.0
+
+# Audio analysis for hook scoring
+librosa>=0.10
+numpy>=1.26
+
+# Optional API layer (used later, not required for the Gradio UI)
+fastapi>=0.110
+uvicorn>=0.29
+
+# Optional YouTube URL download (own / permitted videos only)
+yt-dlp>=2024.1.1
