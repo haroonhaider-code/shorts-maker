@@ -447,8 +447,16 @@ def transcribe_cached(video_path, language, model_size="small"):
         lang = None if language == "auto" else {"Urdu": "ur", "Hindi": "hi",
                                                  "English": "en"}.get(language)
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        # Same VAD speed-up as core/transcribe (audit 2026-12-10):
+        # guarded, because vad_filter needs onnxruntime.
+        try:
+            import onnxruntime  # noqa: F401
+            _use_vad = True
+        except ImportError:
+            _use_vad = False
         segments, _ = model.transcribe(str(video_path), language=lang,
-                                       word_timestamps=True)
+                                       word_timestamps=True,
+                                       vad_filter=_use_vad)
         words = []
         for seg in segments:
             for w in (seg.words or []):
@@ -531,14 +539,53 @@ def score_clips(duration, rms, words, want=10, clip_len=30.0):
             reason += " + strong words"
         scored.append({"start": float(s), "end": float(e),
                        "score": float(round(total, 1)), "reason": reason})
-    scored.sort(key=lambda c: c["score"], reverse=True)
+    # Pick the set of non-overlapping clips with the HIGHEST TOTAL
+    # score (weighted interval scheduling), not greedy single-best.
+    # Greedy by score alone has a real flaw: one strong middle window
+    # can block every other window. On a 60-second video with 30-second
+    # clips, window 20-50 scoring 32.1 blocked both 0-30 (27.4) and
+    # 30-60 (26.8), so transcription returned ONE clip while
+    # audio-only returned TWO. Maximising the total picks the pair
+    # (10-40 + 40-60 = 59.4 here) instead: more clips, higher total.
+    scored.sort(key=lambda c: (c["end"], c["start"]))
+    n = len(scored)
+    # p[i] = index of the last window ending at or before scored[i]
+    # starts, or -1 when there is none.
+    ends = [c["end"] for c in scored]
+    p = []
+    for i, cand in enumerate(scored):
+        lo, hi, best = 0, i - 1, -1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            if ends[mid] <= cand["start"]:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        p.append(best)
+    # dp[i] = best total score using scored[0..i]. Keep the choice.
+    dp = [0.0] * n
+    take = [False] * n
+    for i, cand in enumerate(scored):
+        include = cand["score"] + (dp[p[i]] if p[i] >= 0 else 0.0)
+        exclude = dp[i - 1] if i > 0 else 0.0
+        if include > exclude:
+            dp[i] = include
+            take[i] = True
+        else:
+            dp[i] = exclude
     picked = []
-    for cand in scored:
-        if all(cand["end"] <= p["start"] or cand["start"] >= p["end"]
-               for p in picked):
-            picked.append(cand)
-        if len(picked) >= want:
-            break
+    i = n - 1
+    while i >= 0:
+        if take[i]:
+            picked.append(scored[i])
+            i = p[i]
+        else:
+            i -= 1
+    # want caps the count: keep the highest-scored picks, still
+    # non-overlapping by construction.
+    if len(picked) > want:
+        picked = sorted(picked, key=lambda c: c["score"], reverse=True)[:want]
     picked.sort(key=lambda c: c["start"])
     return picked
 
@@ -643,14 +690,14 @@ def export_clip(video_path, clip, out_path, captions_on, words,
             ass_path = None
     target_w, target_h = VIDEO_SIZES.get(
         video_size, (1080, 1920))
-    if video_size == "9:16 Reel - 1080x1920":
-        if core_export is not None and hasattr(core_export, "export_clip"):
-            try:
-                return core_export.export_clip(str(video_path), clip,
-                                               str(out_path), captions_on, words,
-                                               photo_path, photo_side)
-            except Exception:
-                pass
+    # NOTE: the export goes through the built-in FFmpeg path below,
+    # not core/export.py: core/export.py always outputs 1080x1920
+    # and its export_clip() takes a different signature
+    # (input_path, output_path, start, end, ...), so the old call
+    # here always raised TypeError and fell through silently.
+    # The built-in path handles every video size. Meme insertion
+    # is a post-step in handle_export (core/meme.insert_meme),
+    # not part of this function.
     if _ffmpeg() is None:
         raise ValueError("FFmpeg is not installed or not on PATH.")
     start = float(clip["start"])
@@ -796,8 +843,20 @@ def download_youtube(url):
     if shutil.which("yt-dlp") is None:
         raise ValueError("yt-dlp is not installed yet. "
                          "Upload a video file instead, or install yt-dlp.")
+    # Newer yt-dlp needs a JavaScript runtime for YouTube extraction
+    # (deno by default). Without one it only warns and then fails, so
+    # detect the runtime first and say plainly what is missing.
+    js_runtime = None
+    for candidate in ("deno", "node"):
+        if shutil.which(candidate) is not None:
+            js_runtime = candidate
+            break
+    if js_runtime is None:
+        raise ValueError("YouTube download needs Deno (free). Install it with: "
+                         "winget install DenoLand.Deno "
+                         "then restart Shorts Maker, or upload a video file instead.")
     out_path = STORAGE_DIR / "downloaded.%(ext)s"
-    rc, _, err = _run(["yt-dlp", "-f",
+    rc, _, err = _run(["yt-dlp", "--js-runtimes", js_runtime, "-f",
                        "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
                        "-o", str(out_path), url])
     if rc != 0:
@@ -1218,6 +1277,8 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
         srt_path = None
         cover_path = None
         titles_text = ""
+        meme_applied_any = False
+        meme_failed = ""
         for n, label in enumerate(selected):
             try:
                 idx = int(label.split()[1]) - 1
@@ -1253,6 +1314,27 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                         photo_path=photo, photo_side=photo_side,
                         video_size=video_size,
                         caption_style=caption_style)
+            # Meme insert, tick-gated: cut the chosen meme in at
+            # 3 seconds (core/meme.insert_meme). The meme is scaled
+            # to this export's own size, so it works for 1:1 and
+            # 16:9 too, not just 9:16. A failed insert never fails
+            # the export itself; the note below says so plainly.
+            if meme_tick and meme_choice and core_meme is not None:
+                meme_file = MEME_DIR / Path(str(meme_choice)).name
+                if meme_file.is_file():
+                    try:
+                        meme_out = out_path.with_name(
+                            out_path.stem + "_meme.mp4")
+                        _, meme_ok = core_meme.insert_meme(
+                            str(out_path), str(meme_file), str(meme_out),
+                            ticked=True, width=size_w, height=size_h)
+                        if meme_ok:
+                            os.replace(str(meme_out), str(out_path))
+                            meme_applied_any = True
+                        else:
+                            meme_failed = "the meme file could not be used"
+                    except Exception as exc:  # noqa: BLE001
+                        meme_failed = str(exc)[:120]
             # Background music, tick-gated: mix the user's own music
             # under the original voice, then replace the export.
             if music_tick and stored_music:
@@ -1282,12 +1364,13 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                                 "after adjustment."), "", None
         note = ""
         if meme_tick:
-            if core_meme is not None and hasattr(core_meme, "apply"):
-                note = " Meme module found, meme will be applied by core.meme."
+            if meme_applied_any:
+                note = " Meme inserted at 3 seconds."
+            elif meme_failed:
+                note = " Meme insert failed: %s." % meme_failed
             elif meme_choice:
-                note = (" Meme ticked (%s). Meme insert runs when the meme "
-                        "module lands; the exported clip is ready now."
-                        % meme_choice)
+                note = (" Meme ticked but %s was not found in "
+                        "meme-storage, so no meme was added." % meme_choice)
             else:
                 note = (" Meme ticked but no meme was chosen from "
                         "meme-storage, so no meme was added.")
