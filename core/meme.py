@@ -71,12 +71,16 @@ def _scale_meme(meme_path, output_path, width=1080, height=1920):
 
 
 def insert_meme(main_path, meme_path, output_path, insert_at=3.0,
-                ticked=False):
+                ticked=False, width=1080, height=1920):
     """Insert meme as a cutaway at insert_at seconds.
 
     If ticked is False, or meme_path is None / missing, return the
     main video path unchanged and do nothing. This is the locked
     tick-gated behaviour.
+    The meme is scaled to width x height, so it must match the
+    main video's frame size (9:16 exports use the 1080x1920
+    default; 1:1 and 16:9 exports pass their own size, otherwise
+    the concat step fails on mismatched frames).
     Returns (output_path, applied_bool).
     """
     if not ticked or not meme_path or not Path(meme_path).exists():
@@ -101,7 +105,7 @@ def insert_meme(main_path, meme_path, output_path, insert_at=3.0,
         meme_scaled = tmp / "meme.mp4"
         _segment(main_path, 0, insert_at, part_a)
         _segment(main_path, insert_at, duration, part_b)
-        _scale_meme(meme_path, meme_scaled)
+        _scale_meme(meme_path, meme_scaled, width=width, height=height)
         concat = tmp / "list.txt"
         concat.write_text(
             f"file '{part_a}'\nfile '{meme_scaled}'\nfile '{part_b}'\n",
