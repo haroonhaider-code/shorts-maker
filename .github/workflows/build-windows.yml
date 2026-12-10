@@ -4,6 +4,8 @@
 # Trigger: when this workflow file or the build inputs change on main,
 # or manually from Actions -> Build Windows installer -> Run workflow.
 # The built folder is uploaded as an artifact, never committed to git.
+# The Inno Setup script (installer/shorts-maker.iss) is also compiled
+# here, so a normal ShortsMaker-Setup.exe installer is uploaded too.
 
 name: Build Windows installer
 
@@ -17,6 +19,7 @@ on:
       - "shorts-maker.spec"
       - "launcher.py"
       - "build_windows.bat"
+      - "installer/**"
       - "web/**"
   workflow_dispatch:
 
@@ -55,3 +58,19 @@ jobs:
         with:
           name: ShortsMaker-Windows
           path: dist/ShortsMaker
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y
+
+      - name: Build Setup.exe with Inno Setup
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\shorts-maker.iss
+          if (-not (Test-Path installer-output\ShortsMaker-Setup.exe)) {
+            throw "ShortsMaker-Setup.exe was not built"
+          }
+
+      - name: Upload Setup installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShortsMaker-Setup
+          path: installer-output/ShortsMaker-Setup.exe
