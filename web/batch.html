@@ -30,6 +30,7 @@
     <nav class="page-nav" aria-label="Pages">
       <a href="/">Main</a>
       <a href="/batch" class="current" aria-current="page">Batch &amp; History</a>
+      <a href="/crop">Crop</a>
     </nav>
   </div>
 </header>
@@ -217,7 +218,7 @@
 
     <div class="field">
       <label for="voScript">Script (max 2000 characters)</label>
-      <textarea id="voScript" rows="5" maxlength="2000" placeholder="Write the script to speak..."></textarea>
+      <textarea id="voScript" rows="5" maxlength="2000" placeholder="Write the script to speak..." autocomplete="off"></textarea>
     </div>
 
     <div class="field">
@@ -238,12 +239,12 @@
 
     <div class="field">
       <label for="topicInput">Topic</label>
-      <input type="text" id="topicInput" placeholder="e.g. Morning routine for students" maxlength="200">
+      <input type="text" id="topicInput" placeholder="e.g. Morning routine for students" maxlength="200" autocomplete="off">
     </div>
 
     <div class="field">
       <label for="topicScript">Your script (optional - overrides the generated script)</label>
-      <textarea id="topicScript" rows="4" maxlength="2000" placeholder="Leave empty to use the generated script"></textarea>
+      <textarea id="topicScript" rows="4" maxlength="2000" placeholder="Leave empty to use the generated script" autocomplete="off"></textarea>
     </div>
 
     <div class="field">
@@ -263,19 +264,19 @@
 
     <div class="field">
       <label for="llmKey">Your free LLM key (optional)</label>
-      <input type="password" id="llmKey" autocomplete="off" placeholder="Optional - your own FREE key only, never stored">
+      <input type="password" id="llmKey" autocomplete="new-password" placeholder="Optional - your own FREE key only, never stored">
       <p class="hint">Used only for this one video. Never stored, never logged.</p>
     </div>
 
     <div class="field">
       <label for="pexelsKey">Your free Pexels key (optional)</label>
-      <input type="password" id="pexelsKey" autocomplete="off" placeholder="Optional - your own FREE Pexels key">
+      <input type="password" id="pexelsKey" autocomplete="new-password" placeholder="Optional - your own FREE Pexels key">
       <p class="hint">Without it, upload your own clips below as material. Key is used only for this one video, never stored.</p>
     </div>
 
     <div class="field">
       <label for="pixabayKey">Your free Pixabay key (optional)</label>
-      <input type="password" id="pixabayKey" autocomplete="off" placeholder="Optional - your own FREE Pixabay key">
+      <input type="password" id="pixabayKey" autocomplete="new-password" placeholder="Optional - your own FREE Pixabay key">
       <p class="hint">Second free stock source. Key is used only for this one video, never stored.</p>
     </div>
 
