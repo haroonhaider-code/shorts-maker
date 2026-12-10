@@ -272,10 +272,16 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
         end = _ass_time(line[-1]["end"])
         parts = []
         prev_end = float(line[0]["start"])
-        for w in line:
+        for j, w in enumerate(line):
             # Karaoke duration in centiseconds for this word.
             dur_cs = max(1, int(round((float(w["end"]) - float(w["start"])) * 100)))
-            parts.append("{%s%d}%s" % (karaoke_tag, dur_cs, _clean_word(w["text"])))
+            # A space after every word except the last of the line.
+            # _clean_word strips whitespace, so without this the
+            # rendered caption reads "Hereisthethirdtip" with the
+            # words joined. The space sits inside the word's own
+            # karaoke segment, so the highlight timing is unchanged.
+            sep = " " if j < len(line) - 1 else ""
+            parts.append("{%s%d}%s%s" % (karaoke_tag, dur_cs, _clean_word(w["text"]), sep))
             prev_end = float(w["end"])
         events.append(
             f"Dialogue: 0,{start},{end},Default,,0,0,0,,{''.join(parts)}"
