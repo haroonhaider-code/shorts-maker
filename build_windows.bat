@@ -1,10 +1,11 @@
 @echo off
 REM Shorts Maker - one-click installer for Windows
 REM Double-click this file in D:\shorts-maker. It does everything:
-REM  1. checks Git, Python 3.10+ and FFmpeg - and INSTALLS any
+REM  1. checks Git, Python 3.10+, FFmpeg and Deno - and INSTALLS any
 REM     missing one automatically with winget (Windows Package
 REM     Manager). On a fresh system you do not need to download
-REM     anything by hand.
+REM     anything by hand. (Deno is needed for YouTube download:
+REM     newer yt-dlp fails without a JavaScript runtime.)
 REM  2. creates .venv, installs requirements + PyInstaller
 REM  3. builds dist\ShortsMaker\ShortsMaker.exe
 REM  4. copies your storage\ (videos, projects, music, settings)
@@ -50,9 +51,11 @@ call :CHECK_PYTHON
 if errorlevel 1 exit /b 1
 call :CHECK_FFMPEG
 if errorlevel 1 exit /b 1
+call :CHECK_DENO
+if errorlevel 1 exit /b 1
 
-REM --- 4. Virtual environment + packages ---
-echo [4/7] Setting up the environment ...
+REM --- 5. Virtual environment + packages ---
+echo [5/8] Setting up the environment ...
 if not exist .venv (
   echo Creating virtual environment .venv ...
   "%PY%" -m venv .venv
@@ -85,8 +88,8 @@ if errorlevel 1 (
   exit /b 1
 )
 
-REM --- 5. Build ---
-echo [5/7] Building ShortsMaker.exe (takes several minutes) ...
+REM --- 6. Build ---
+echo [6/8] Building ShortsMaker.exe (takes several minutes) ...
 pyinstaller --noconfirm --clean shorts-maker.spec
 if errorlevel 1 (
   echo Build failed. See the error above.
@@ -101,8 +104,8 @@ if not exist dist\ShortsMaker\ShortsMaker.exe (
 )
 echo Build OK.
 
-REM --- 6. Copy your storage into the built app ---
-echo [6/7] Copying your videos, projects and settings into the app ...
+REM --- 7. Copy your storage into the built app ---
+echo [7/8] Copying your videos, projects and settings into the app ...
 if exist storage (
   robocopy storage dist\ShortsMaker\_internal\storage /E /XD cache outputs /XF test_video.mp4 test_music.mp3 >nul
   if errorlevel 8 (
@@ -117,8 +120,8 @@ if exist storage (
   echo No storage folder yet, nothing to copy.
 )
 
-REM --- 7. Desktop shortcut ---
-echo [7/7] Creating a Desktop shortcut ...
+REM --- 8. Desktop shortcut ---
+echo [8/8] Creating a Desktop shortcut ...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut($d + '\Shorts Maker.lnk'); $s.TargetPath='%CD%\dist\ShortsMaker\ShortsMaker.exe'; $s.WorkingDirectory='%CD%\dist\ShortsMaker'; $s.Description='Shorts Maker - long video se Shorts and Reels clips'; $s.Save()"
 if errorlevel 1 (
   echo Could not create the Desktop shortcut. The app still works:
@@ -149,7 +152,7 @@ REM  plain-language message. Nothing loops forever.
 REM ============================================================
 
 :CHECK_GIT
-echo [1/7] Checking Git ...
+echo [1/8] Checking Git ...
 where.exe git >nul 2>&1
 if not errorlevel 1 (
   echo Found Git.
@@ -184,7 +187,7 @@ echo right-click build_windows.bat, "Run as administrator".
 exit /b 0
 
 :CHECK_PYTHON
-echo [2/7] Checking Python ...
+echo [2/8] Checking Python ...
 where.exe python >nul 2>&1
 if errorlevel 1 goto :PY_INSTALL
 "%PY%" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
@@ -240,7 +243,7 @@ set "PATH=%PATH%;%PY:~0,-11%"
 exit /b 0
 
 :CHECK_FFMPEG
-echo [3/7] Checking FFmpeg ...
+echo [3/8] Checking FFmpeg ...
 where.exe ffmpeg >nul 2>&1
 if not errorlevel 1 (
   echo Found FFmpeg.
@@ -278,13 +281,59 @@ echo with the X button.
 pause
 exit /b 0
 
+:CHECK_DENO
+echo [4/8] Checking Deno (needed for YouTube download) ...
+where.exe deno >nul 2>&1
+if not errorlevel 1 (
+  echo Found Deno.
+  exit /b 0
+)
+echo Deno not found. Installing it automatically (winget) ...
+call :ENSURE_WINGET
+if errorlevel 1 exit /b 1
+winget install --id DenoLand.Deno -e --accept-source-agreements --accept-package-agreements
+if errorlevel 1 echo winget reported a problem - checking if Deno is there anyway ...
+call :REFRESH_PATH
+where.exe deno >nul 2>&1
+if not errorlevel 1 (
+  echo Deno installed.
+  exit /b 0
+)
+REM Fallback: Deno's own installer puts deno.exe in %USERPROFILE%\.deno\bin.
+if exist "%USERPROFILE%\.deno\bin\deno.exe" (
+  set "PATH=%PATH%;%USERPROFILE%\.deno\bin"
+  echo Found Deno at %USERPROFILE%\.deno\bin\deno.exe
+  exit /b 0
+)
+REM Fallback: search the WinGet packages folder for deno.exe.
+set "DENODIR="
+for /f "delims=" %%f in ('where.exe /R "%LOCALAPPDATA%\Microsoft\WinGet\Packages" deno.exe 2^>nul') do if not defined DENODIR set "DENODIR=%%~dpf"
+if defined DENODIR (
+  set "PATH=%PATH%;%DENODIR%"
+  echo Found Deno at %DENODIR%deno.exe
+  exit /b 0
+)
+echo WARNING: Deno could not be installed automatically. The app
+echo will still work, but YouTube download will fail until Deno
+echo is installed. You can still upload video files directly.
+echo Try again as administrator: close this window, right-click
+echo build_windows.bat, "Run as administrator".
+echo Or install Deno by hand: https://deno.land/
+echo Or in PowerShell: winget install DenoLand.Deno
+echo Then run this installer again.
+echo.
+echo Press any key to continue anyway, or close this window now
+echo with the X button.
+pause
+exit /b 0
+
 :ENSURE_WINGET
 REM winget is only needed when something actually has to be installed.
 where.exe winget >nul 2>&1
 if not errorlevel 1 exit /b 0
 echo.
 echo winget was not found on this computer. winget is the tool this
-echo installer uses to install Git, Python and FFmpeg automatically.
+echo installer uses to install Git, Python, FFmpeg and Deno automatically.
 echo.
 echo Please install "App Installer" from the Microsoft Store, then
 echo run this installer again. (In the Store, search "App Installer".)
@@ -293,6 +342,7 @@ echo Or install everything by hand and run this installer again:
 echo   Git:     https://git-scm.com/download/win
 echo   Python:  https://www.python.org/downloads/  (tick "Add python.exe to PATH")
 echo   FFmpeg:  https://www.gyan.dev/ffmpeg/builds/  ("release full" zip, add bin to PATH)
+echo   Deno:    https://deno.land/  (or: winget install DenoLand.Deno)
 pause
 exit /b 1
 
