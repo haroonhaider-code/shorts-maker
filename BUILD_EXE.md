@@ -19,21 +19,28 @@ Double-click karo, browser khud khul jata hai.
      uski asal jagah (`%LOCALAPPDATA%\Programs\Python\Python311\`) se
      use karta hai. Python phir bhi na mile to ruk jata hai aur saaf
      message deta hai.
-   - **[3/7] FFmpeg check + auto-install** — FFmpeg nahi mila to **winget
+   - **[3/8] FFmpeg check + auto-install** — FFmpeg nahi mila to **winget
      se khud install** karta hai (`winget install --id Gyan.FFmpeg`).
      Agar install na ho sake to warning dekar aage barhta hai, build
      phir bhi banega, lekin export tab tak nahi chalega jab tak FFmpeg
      install na ho.
-   - **[4/7] Environment** — `.venv` banata hai, `pip install -r
+   - **[4/8] Deno check + auto-install** — Deno YouTube download ke liye
+     chahiye (naya yt-dlp bina JavaScript runtime ke fail hota hai).
+     Nahi mila to **winget se khud install** karta hai
+     (`winget install --id DenoLand.Deno`). Agar install na ho sake to
+     warning dekar aage barhta hai; app phir bhi chalegi, bas YouTube
+     download tab tak nahi chalega jab tak Deno install na ho. Video
+     file upload karke use karna hamesha chalta hai.
+   - **[5/8] Environment** — `.venv` banata hai, `pip install -r
      requirements.txt` aur PyInstaller install karta hai.
-   - **[5/7] Build** — `pyinstaller --noconfirm --clean shorts-maker.spec`
+   - **[6/8] Build** — `pyinstaller --noconfirm --clean shorts-maker.spec`
      chalata hai (kuch minute lagte hain). Result:
      `dist\ShortsMaker\ShortsMaker.exe`
-   - **[6/7] Storage copy** — aapki `storage\` (videos, projects, music,
+   - **[7/8] Storage copy** — aapki `storage\` (videos, projects, music,
      settings) built app ke andar `dist\ShortsMaker\_internal\storage`
      mein copy hoti hai, taake kuch kho na jaye. `cache/` aur `outputs/`
      (temporary files) copy nahi hote, aur test files bhi nahi.
-   - **[7/7] Desktop shortcut** — Desktop par "Shorts Maker" shortcut
+   - **[8/8] Desktop shortcut** — Desktop par "Shorts Maker" shortcut
      ban jata hai.
 3. **Desktop par "Shorts Maker" par double-click karo.** Browser khud
    khul jata hai: http://127.0.0.1:8000
@@ -54,7 +61,7 @@ rebuild karta hai.
 - **Fallback jagah:** agar tool PATH mein phir bhi na aaye to installer
   uski mashhoor install jagah bhi check karta hai (Python:
   `%LOCALAPPDATA%\Programs\Python\Python311\`, Git: `%ProgramFiles%\Git\`,
-  FFmpeg: WinGet packages folder).
+  FFmpeg: WinGet packages folder, Deno: `%USERPROFILE%\.deno\bin`).
 - **Har install sirf ek dafa try hoti hai** — kabhi infinite loop nahi.
 - **winget nahi mila** (purana Windows 10, App Installer nahi hai) to
   installer ruk kar batata hai: Microsoft Store se **"App Installer"**
@@ -151,10 +158,10 @@ Band karne ke liye console window band kar do.
   (no Wine); the first real Windows .exe comes from the Actions run
   or from `build_windows.bat` on Haroon's laptop.
 - Auto-install (2026-12-10): `build_windows.bat` ab missing cheezein
-  **khud install** karta hai — Git, Python 3.11 aur FFmpeg winget se,
-  PATH refresh + install-jagah fallback ke saath. winget na ho to
-  App Installer / manual links batata hai; install fail ho to
-  "Run as administrator" batata hai; har install sirf ek dafa try
+  **khud install** karta hai — Git, Python 3.11, FFmpeg aur Deno
+  winget se, PATH refresh + install-jagah fallback ke saath. winget
+  na ho to App Installer / manual links batata hai; install fail ho
+  to "Run as administrator" batata hai; har install sirf ek dafa try
   hoti hai. Script ko dobara chalana safe hai (pehle se installed
   cheezein skip hoti hain). Workflow `build_windows.bat` ko watch
   karta hai, is liye is push par GitHub Actions ka naya Windows
@@ -162,6 +169,15 @@ Band karne ke liye console window band kar do.
   artifact ban jata hai. .bat ko Linux VM mein chalaya nahi gaya
   (chal hi nahi sakta) — line by line review kiya gaya hai; pehli
   asli run Haroon ke laptop par hogi.
+
+- Deno auto-install (2026-12-10): naya yt-dlp YouTube download ke
+  liye JavaScript runtime (deno, ya node) mangta hai; bina iske
+  "No supported JavaScript runtime" warning ke saath fail hota hai.
+  `app.py` ab pehle deno phir node dhoondhta hai aur
+  `--js-runtimes` pass karta hai; kuch na mile to saaf message deta
+  hai (winget install DenoLand.Deno). `build_windows.bat` [4/8] aur
+  Setup.exe (.iss) Deno khud install karte hain; Deno na ho to bhi
+  app install hoti hai, bas YouTube download nahi chalega.
 
 - FFmpeg auto-install in Setup.exe (2026-12-10): the Inno Setup
   installer checks for `ffmpeg.exe`; if it is missing it installs it
