@@ -162,3 +162,11 @@ Band karne ke liye console window band kar do.
   artifact ban jata hai. .bat ko Linux VM mein chalaya nahi gaya
   (chal hi nahi sakta) — line by line review kiya gaya hai; pehli
   asli run Haroon ke laptop par hogi.
+
+- FFmpeg auto-install in Setup.exe (2026-12-10): the Inno Setup
+  installer checks for `ffmpeg.exe`; if it is missing it installs it
+  with winget (Gyan.FFmpeg) during setup. No manual PATH step is
+  needed. Only if that automatic install fails does it show a message
+  telling you to download the "release full" zip from
+  https://www.gyan.dev/ffmpeg/builds/ and add its `bin` folder to PATH.
+  Shorts Maker itself installs successfully either way.
