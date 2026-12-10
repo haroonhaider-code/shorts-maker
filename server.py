@@ -41,6 +41,7 @@ if str(BASE_DIR) not in sys.path:
 import app as app_module  # noqa: E402  (app.py, the Gradio engine)
 
 from core import batch as batch_module  # noqa: E402
+from core import crop as crop_module  # noqa: E402
 from core import music as music_module  # noqa: E402
 from core import settings as settings_module  # noqa: E402
 from core import topic_video as topic_module  # noqa: E402
@@ -766,6 +767,14 @@ class ExportRequest(BaseModel):
     music_volume: float = 0.15
     clip_speed: float = 1.0
     fade_in_out: bool = True
+
+
+class CropRequest(BaseModel):
+    video_id: str = ""
+    x: int = 0
+    y: int = 0
+    w: int = 0
+    h: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -1582,6 +1591,118 @@ def delete_project(name: str):
 
 
 # ---------------------------------------------------------------------------
+# Crop page (separate page: /crop). Upload or pick a video, crop any
+# rectangle, preview 5 seconds, export the full cropped video.
+# Original files are never changed; the crop is a new file in
+# storage/outputs/. Audio is kept as it is.
+# ---------------------------------------------------------------------------
+VIDEOS_DIR = app_module.VIDEOS_DIR
+
+
+def _crop_video_path(video_id):
+    """A video_id is a plain filename inside storage/videos/ only.
+    Anything with a slash or .. is rejected (no path traversal)."""
+    name = (video_id or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    path = (VIDEOS_DIR / name).resolve()
+    if path.parent != VIDEOS_DIR.resolve():
+        return None
+    return path if path.is_file() else None
+
+
+def _crop_video_info(path):
+    info = crop_module.probe_video(str(path))
+    return {
+        "id": path.name,
+        "name": path.name,
+        "width": info["width"],
+        "height": info["height"],
+        "duration": info["duration"],
+        "url": _media_url(str(path)),
+    }
+
+
+@app.post("/api/crop/upload")
+def crop_upload(file: UploadFile = File(...)):
+    """Save an uploaded video into storage/videos/ and probe it."""
+    VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        saved = _save_upload(file, VIDEOS_DIR)
+    except OSError as exc:
+        return JSONResponse(status_code=500,
+                            content={"error": "Could not save the upload: %s"
+                                     % exc})
+    path = Path(saved)
+    try:
+        return _crop_video_info(path)
+    except (RuntimeError, ValueError) as exc:
+        return JSONResponse(status_code=400,
+                            content={"error": str(exc)})
+
+
+@app.get("/api/crop/videos")
+def crop_videos():
+    """Videos already saved in storage/videos/, with dimensions."""
+    VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+    found = []
+    for path in sorted(VIDEOS_DIR.iterdir()):
+        if not path.is_file():
+            continue
+        if path.suffix.lower() not in crop_module.VIDEO_EXTS:
+            continue
+        try:
+            found.append(_crop_video_info(path))
+        except (RuntimeError, ValueError):
+            continue
+    return found
+
+
+@app.post("/api/crop/preview")
+def crop_preview(body: CropRequest):
+    """A 5-second preview clip of the crop, from a quarter into the
+    video. Returns its /media/ URL."""
+    path = _crop_video_path(body.video_id)
+    if path is None:
+        return JSONResponse(status_code=404,
+                            content={"error": "Video not found."})
+    try:
+        dest = app_module.CACHE_DIR / "crop_preview.mp4"
+        out = crop_module.crop_preview(str(path), str(dest),
+                                       body.x, body.y, body.w, body.h)
+    except (RuntimeError, ValueError) as exc:
+        return JSONResponse(status_code=400,
+                            content={"error": str(exc)})
+    return {"preview_url": _media_url(out)}
+
+
+@app.post("/api/crop/export")
+def crop_export(body: CropRequest):
+    """Crop the full video and save it as a new file in
+    storage/outputs/. Returns its /media/ download URL."""
+    path = _crop_video_path(body.video_id)
+    if path is None:
+        return JSONResponse(status_code=404,
+                            content={"error": "Video not found."})
+    try:
+        dest = (STORAGE_DIR / "outputs" /
+                ("crop_%s_%dx%d_%s.mp4"
+                 % (path.stem, body.w, body.h, uuid.uuid4().hex[:6])))
+        out = crop_module.crop_video(str(path), str(dest),
+                                     body.x, body.y, body.w, body.h)
+        info = crop_module.probe_video(out)
+    except (RuntimeError, ValueError) as exc:
+        return JSONResponse(status_code=400,
+                            content={"error": str(exc)})
+    return {
+        "download_url": _media_url(out),
+        "filename": Path(out).name,
+        "width": info["width"],
+        "height": info["height"],
+    }
+
+
+# ---------------------------------------------------------------------------
 # Static frontend. Mounted LAST so every /api/* route above wins.
 # web/ may not exist yet (the frontend is built in parallel): then GET /
 # returns a plain "Frontend not built yet." instead of crashing the server.
@@ -1603,6 +1724,17 @@ def batch_page():
     if batch_file.is_file():
         return FileResponse(str(batch_file), media_type="text/html")
     return PlainTextResponse("Batch page not built yet.", status_code=200)
+
+
+@app.get("/crop")
+def crop_page():
+    """Separate crop page: free-form video crop. Defined before the
+    StaticFiles mount below, so /crop is a page route and not a
+    static-file lookup."""
+    crop_file = WEB_DIR / "crop.html"
+    if crop_file.is_file():
+        return FileResponse(str(crop_file), media_type="text/html")
+    return PlainTextResponse("Crop page not built yet.", status_code=200)
 
 
 if WEB_DIR.is_dir():
