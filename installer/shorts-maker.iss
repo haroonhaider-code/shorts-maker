@@ -17,8 +17,12 @@
 ;   _internal\storage folder, so a per-user install is enough:
 ;   PrivilegesRequired=lowest, no admin rights needed.
 ; - The bundle is 64-bit (Python 3.11), so MinVersion 6.3 (Windows 8.1+).
-; - FFmpeg is NOT bundled (same as the bare .exe): it must be installed
-;   on Windows and on PATH for video cut/export to work.
+; - FFmpeg is NOT bundled in the setup (same as the bare .exe), but the
+;   installer now handles it automatically (see [Code] below):
+;   if ffmpeg.exe is not found, it tries to install it with winget
+;   (Gyan.FFmpeg). If winget is missing or the install fails, the
+;   Shorts Maker install still succeeds and a plain-English message
+;   tells the user how to install FFmpeg by hand.
 ; - The setup exe itself is never committed to the repo (hundreds of MB).
 ;   It is uploaded as a GitHub Actions artifact instead.
 
@@ -66,3 +70,187 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+var
+  FFmpegReady: Boolean;
+  FFmpegFailed: Boolean;
+
+{ --- helpers ---------------------------------------------------------- }
+
+function FileExistsInDir(const Dir, Name: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + Name);
+end;
+
+{ Scan a semicolon-separated PATH value for ffmpeg.exe. }
+function FFmpegOnPath(const PathValue: String): Boolean;
+var
+  Dir: String;
+  P: Integer;
+  Rest: String;
+begin
+  Result := False;
+  Rest := PathValue;
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    if P = 0 then
+    begin
+      Dir := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Dir := Copy(Rest, 1, P - 1);
+      Rest := Copy(Rest, P + 1, Length(Rest));
+    end;
+    Dir := Trim(Dir);
+    if (Dir <> '') and FileExistsInDir(Dir, 'ffmpeg.exe') then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function RegPathValue(const RootKey: Integer; const SubKey, ValueName: String): String;
+begin
+  Result := '';
+  RegQueryStringValue(RootKey, SubKey, ValueName, Result);
+end;
+
+{ Check the WinGet packages folder: Gyan.FFmpeg installs the full build
+  under %LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*\
+  ffmpeg-<version>-full_build\bin\ffmpeg.exe }
+function FFmpegInWinGetPackages(): Boolean;
+var
+  FindRec, FindRec2: TFindRec;
+  BaseDir, PkgDir: String;
+begin
+  Result := False;
+  BaseDir := ExpandConstant('{localappdata}\Microsoft\WinGet\Packages');
+  if FindFirst(BaseDir + '\Gyan.FFmpeg*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        begin
+          PkgDir := BaseDir + '\' + FindRec.Name;
+          if FileExists(PkgDir + '\bin\ffmpeg.exe') then
+          begin
+            Result := True;
+            Exit;
+          end;
+          if FindFirst(PkgDir + '\ffmpeg-*-full_build', FindRec2) then
+          begin
+            try
+              repeat
+                if (FindRec2.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+                begin
+                  if FileExists(PkgDir + '\' + FindRec2.Name + '\bin\ffmpeg.exe') then
+                  begin
+                    Result := True;
+                    Exit;
+                  end;
+                end;
+              until not FindNext(FindRec2);
+            finally
+              FindClose(FindRec2);
+            end;
+          end;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+{ Three checks, in order:
+  1. where.exe ffmpeg (current session PATH)
+  2. PATH re-read from the registry (winget may have updated PATH after
+     this installer process started, so the session PATH is stale)
+  3. WinGet packages folder (Gyan.FFmpeg install location) }
+function FFmpegFound(): Boolean;
+var
+  ResultCode: Integer;
+  PathVal: String;
+begin
+  if Exec(ExpandConstant('{cmd}'), '/c where.exe ffmpeg', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    if ResultCode = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  PathVal := RegPathValue(HKEY_CURRENT_USER, 'Environment', 'Path') + ';' +
+    RegPathValue(HKEY_LOCAL_MACHINE, 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'Path');
+  if FFmpegOnPath(PathVal) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  if FFmpegInWinGetPackages() then
+  begin
+    Result := True;
+    Exit;
+  end;
+  Result := False;
+end;
+
+function WingetAvailable(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := False;
+  if Exec(ExpandConstant('{cmd}'), '/c where.exe winget', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := ResultCode = 0;
+end;
+
+function InstallFFmpegViaWinget(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := False;
+  if Exec(ExpandConstant('{cmd}'),
+    '/c winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := ResultCode = 0;
+end;
+
+{ --- install hook ------------------------------------------------------ }
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    { Main app files are already copied at this point, so even if the
+      FFmpeg step takes a while or fails, Shorts Maker itself is installed. }
+    FFmpegReady := FFmpegFound();
+    if not FFmpegReady then
+    begin
+      WizardForm.StatusLabel.Caption := 'Installing FFmpeg (needed for video cut and export)...';
+      try
+        if WingetAvailable() then
+        begin
+          if InstallFFmpegViaWinget() then
+            FFmpegReady := FFmpegFound();
+        end;
+      finally
+        WizardForm.StatusLabel.Caption := '';
+      end;
+      FFmpegFailed := not FFmpegReady;
+    end;
+  end;
+
+  if (CurStep = ssDone) and FFmpegFailed and (not WizardSilent()) then
+  begin
+    MsgBox('Shorts Maker is installed, but FFmpeg could not be installed automatically.' + #13#10 + #13#10 +
+      'FFmpeg is needed for video cut and export. Please install it yourself:' + #13#10 +
+      '1. Download the "release full" zip from https://www.gyan.dev/ffmpeg/builds/' + #13#10 +
+      '2. Unzip it (for example to C:\ffmpeg).' + #13#10 +
+      '3. Add its bin folder (for example C:\ffmpeg\bin) to PATH, or re-run this installer after installing FFmpeg.' + #13#10 + #13#10 +
+      'Shorts Maker itself is ready to open - only video export needs FFmpeg.',
+      mbInformation, MB_OK);
+  end;
+end;
