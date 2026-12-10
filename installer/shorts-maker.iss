@@ -23,6 +23,12 @@
 ;   (Gyan.FFmpeg). If winget is missing or the install fails, the
 ;   Shorts Maker install still succeeds and a plain-English message
 ;   tells the user how to install FFmpeg by hand.
+; - Deno is handled the same way (needed for YouTube download: newer
+;   yt-dlp fails without a JavaScript runtime). If deno.exe is not
+;   found, the installer tries winget (DenoLand.Deno); if that fails,
+;   the install still succeeds and the message tells the user how to
+;   install Deno by hand. The app itself works without Deno - only
+;   YouTube download needs it.
 ; - The setup exe itself is never committed to the repo (hundreds of MB).
 ;   It is uploaded as a GitHub Actions artifact instead.
 
@@ -75,6 +81,8 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}
 var
   FFmpegReady: Boolean;
   FFmpegFailed: Boolean;
+  DenoReady: Boolean;
+  DenoFailed: Boolean;
 
 { --- helpers ---------------------------------------------------------- }
 
@@ -218,14 +226,125 @@ begin
     Result := ResultCode = 0;
 end;
 
+{ --- Deno (needed for YouTube download) ------------------------------- }
+
+{ Scan a semicolon-separated PATH value for deno.exe. }
+function DenoOnPath(const PathValue: String): Boolean;
+var
+  Dir: String;
+  P: Integer;
+  Rest: String;
+begin
+  Result := False;
+  Rest := PathValue;
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    if P = 0 then
+    begin
+      Dir := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Dir := Copy(Rest, 1, P - 1);
+      Rest := Copy(Rest, P + 1, Length(Rest));
+    end;
+    Dir := Trim(Dir);
+    if (Dir <> '') and FileExistsInDir(Dir, 'deno.exe') then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+{ Deno's own installer puts deno.exe in %USERPROFILE%\.deno\bin.
+  Also check the WinGet packages folder for a DenoLand.Deno install. }
+function DenoInKnownFolders(): Boolean;
+var
+  FindRec: TFindRec;
+  BaseDir, PkgDir: String;
+begin
+  Result := False;
+  if FileExists(ExpandConstant('{userprofile}\.deno\bin\deno.exe')) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  BaseDir := ExpandConstant('{localappdata}\Microsoft\WinGet\Packages');
+  if FindFirst(BaseDir + '\DenoLand.Deno*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        begin
+          PkgDir := BaseDir + '\' + FindRec.Name;
+          if FileExists(PkgDir + '\deno.exe') then
+          begin
+            Result := True;
+            Exit;
+          end;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+{ Three checks, in order:
+  1. where.exe deno (current session PATH)
+  2. PATH re-read from the registry (winget may have updated PATH after
+     this installer process started, so the session PATH is stale)
+  3. Known folders (%USERPROFILE%\.deno\bin and WinGet packages) }
+function DenoFound(): Boolean;
+var
+  ResultCode: Integer;
+  PathVal: String;
+begin
+  if Exec(ExpandConstant('{cmd}'), '/c where.exe deno', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    if ResultCode = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  PathVal := RegPathValue(HKEY_CURRENT_USER, 'Environment', 'Path') + ';' +
+    RegPathValue(HKEY_LOCAL_MACHINE, 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'Path');
+  if DenoOnPath(PathVal) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  if DenoInKnownFolders() then
+  begin
+    Result := True;
+    Exit;
+  end;
+  Result := False;
+end;
+
+function InstallDenoViaWinget(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := False;
+  if Exec(ExpandConstant('{cmd}'),
+    '/c winget install --id DenoLand.Deno -e --accept-source-agreements --accept-package-agreements',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := ResultCode = 0;
+end;
+
 { --- install hook ------------------------------------------------------ }
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  MissingMsg: String;
 begin
   if CurStep = ssPostInstall then
   begin
     { Main app files are already copied at this point, so even if the
-      FFmpeg step takes a while or fails, Shorts Maker itself is installed. }
+      FFmpeg/Deno steps take a while or fail, Shorts Maker itself is installed. }
     FFmpegReady := FFmpegFound();
     if not FFmpegReady then
     begin
@@ -241,16 +360,38 @@ begin
       end;
       FFmpegFailed := not FFmpegReady;
     end;
+    DenoReady := DenoFound();
+    if not DenoReady then
+    begin
+      WizardForm.StatusLabel.Caption := 'Installing Deno (needed for YouTube download)...';
+      try
+        if WingetAvailable() then
+        begin
+          if InstallDenoViaWinget() then
+            DenoReady := DenoFound();
+        end;
+      finally
+        WizardForm.StatusLabel.Caption := '';
+      end;
+      DenoFailed := not DenoReady;
+    end;
   end;
 
-  if (CurStep = ssDone) and FFmpegFailed and (not WizardSilent()) then
+  if (CurStep = ssDone) and (FFmpegFailed or DenoFailed) and (not WizardSilent()) then
   begin
-    MsgBox('Shorts Maker is installed, but FFmpeg could not be installed automatically.' + #13#10 + #13#10 +
-      'FFmpeg is needed for video cut and export. Please install it yourself:' + #13#10 +
-      '1. Download the "release full" zip from https://www.gyan.dev/ffmpeg/builds/' + #13#10 +
-      '2. Unzip it (for example to C:\ffmpeg).' + #13#10 +
-      '3. Add its bin folder (for example C:\ffmpeg\bin) to PATH, or re-run this installer after installing FFmpeg.' + #13#10 + #13#10 +
-      'Shorts Maker itself is ready to open - only video export needs FFmpeg.',
-      mbInformation, MB_OK);
+    MissingMsg := 'Shorts Maker is installed, but some helpers could not be installed automatically.' + #13#10 + #13#10;
+    if FFmpegFailed then
+      MissingMsg := MissingMsg +
+        'FFmpeg is needed for video cut and export. Install it yourself:' + #13#10 +
+        '1. Download the "release full" zip from https://www.gyan.dev/ffmpeg/builds/' + #13#10 +
+        '2. Unzip it (for example to C:\ffmpeg).' + #13#10 +
+        '3. Add its bin folder (for example C:\ffmpeg\bin) to PATH, or re-run this installer after installing FFmpeg.' + #13#10 + #13#10;
+    if DenoFailed then
+      MissingMsg := MissingMsg +
+        'Deno is needed for YouTube download. Install it yourself:' + #13#10 +
+        '1. Open PowerShell and run: winget install DenoLand.Deno' + #13#10 +
+        '2. Or download it from https://deno.land/' + #13#10 + #13#10;
+    MissingMsg := MissingMsg + 'Shorts Maker itself is ready to open.';
+    MsgBox(MissingMsg, mbInformation, MB_OK);
   end;
 end;
