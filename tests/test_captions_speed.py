@@ -71,6 +71,21 @@ def test_old_presets_still_use_plain_karaoke():
             assert w["text"] in ass, (preset, w["text"])
 
 
+def test_ass_words_are_separated_by_spaces():
+    # Regression (audit 2026-12-10): generate_ass joined the karaoke
+    # segments with no separator, so a real burned-in frame read
+    # "Hereisthethirdtip" - words with no spaces. The SRT was fine
+    # (it joins with spaces); only the ASS was broken. The karaoke
+    # tags sit between the words in the raw file, so strip them
+    # before checking the visible text.
+    import re
+    for preset in ["yellow_highlight", "word_by_word"]:
+        ass = generate_ass(FAKE_WORDS, preset=preset)
+        visible = re.sub(r"\{\\k[f]?\d+\}", "", ass)
+        assert "never make" in visible, preset
+        assert "nevermake" not in visible, preset
+
+
 def test_word_by_word_empty_words():
     # No words: header only, no crash, same as the other presets.
     ass = generate_ass([], preset="word_by_word")
