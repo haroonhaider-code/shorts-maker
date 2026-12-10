@@ -8,6 +8,11 @@ gradio>=5.0
 # Transcription - local, offline after the first model download.
 # The small model is downloaded once on first run (needs internet once).
 faster-whisper>=1.0
+# VAD speed-up for transcription (audit 2026-12-10): vad_filter cuts
+# small-model transcription ~39% (13.6s -> 8.3s on a 60s video).
+# faster-whisper needs onnxruntime for it; without it, transcription
+# still works, just without VAD (core/transcribe checks first).
+onnxruntime>=1.17
 # Integration fix (Team 5, 2026-12-09): faster-whisper 1.2.1 calls
 # av.open(..., metadata_errors="ignore"). PyAV 19 removed that argument,
 # so transcription crashes with TypeError. av 15.1.0 still accepts it.
