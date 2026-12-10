@@ -38,6 +38,7 @@
     </nav>
     <nav class="page-nav" aria-label="Pages">
       <a href="/batch">Batch &amp; History</a>
+      <a href="/crop">Crop</a>
     </nav>
   </div>
 </header>
@@ -149,7 +150,7 @@
         </div>
         <div class="field">
           <label for="customDuration">Custom duration (seconds)</label>
-          <input type="text" id="customDuration" inputmode="numeric" placeholder="e.g. 45" disabled>
+          <input type="text" id="customDuration" inputmode="numeric" placeholder="e.g. 45" disabled autocomplete="off">
         </div>
       </div>
     </details>
@@ -196,12 +197,12 @@
     <div class="field-row">
       <div class="field">
         <label for="adjustStart">Adjust start (seconds)</label>
-        <input type="text" id="adjustStart" inputmode="numeric" placeholder="e.g. 70, empty = keep">
+        <input type="text" id="adjustStart" inputmode="numeric" placeholder="e.g. 70, empty = keep" autocomplete="off">
         <p class="hint">Only change this if the preview looks wrong.</p>
       </div>
       <div class="field">
         <label for="adjustEnd">Adjust end (seconds)</label>
-        <input type="text" id="adjustEnd" inputmode="numeric" placeholder="e.g. 100, empty = keep">
+        <input type="text" id="adjustEnd" inputmode="numeric" placeholder="e.g. 100, empty = keep" autocomplete="off">
         <p class="hint">Only change this if the preview looks wrong.</p>
       </div>
     </div>
@@ -228,7 +229,7 @@
 
     <div class="field">
       <label for="transcript">Transcript (edit before export &mdash; Urdu and Roman Urdu often need correction)</label>
-      <textarea id="transcript" rows="6" placeholder="The transcript appears here after Find Hooks runs."></textarea>
+      <textarea id="transcript" rows="6" placeholder="The transcript appears here after Find Hooks runs." autocomplete="off"></textarea>
     </div>
     <button type="button" class="btn btn-secondary" id="saveTranscriptBtn">Save Edited Transcript</button>
     <p class="hint" id="transcriptStatus"></p>
