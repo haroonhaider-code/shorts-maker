@@ -1,0 +1,57 @@
+# Shorts Maker - Windows .exe build (GitHub Actions)
+# Runs on GitHub's Windows runner, so Haroon can download a ready
+# ShortsMaker.exe from the Actions tab without building on his laptop.
+# Trigger: when this workflow file or the build inputs change on main,
+# or manually from Actions -> Build Windows installer -> Run workflow.
+# The built folder is uploaded as an artifact, never committed to git.
+
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-windows.yml"
+      - "**.py"
+      - "requirements.txt"
+      - "shorts-maker.spec"
+      - "launcher.py"
+      - "build_windows.bat"
+      - "web/**"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: choco install ffmpeg -y
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build ShortsMaker.exe
+        run: pyinstaller --noconfirm --clean shorts-maker.spec
+
+      - name: Check the exe exists
+        run: |
+          if (-not (Test-Path dist\ShortsMaker\ShortsMaker.exe)) {
+            throw "ShortsMaker.exe was not built"
+          }
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShortsMaker-Windows
+          path: dist/ShortsMaker
