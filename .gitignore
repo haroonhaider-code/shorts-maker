@@ -11,3 +11,5 @@ storage/outputs/
 *.wav
 *.srt
 .DS_Store
+# Inno Setup output - never commit the built Setup.exe
+installer-output/
