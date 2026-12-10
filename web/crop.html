@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Maker — Video Crop</title>
+<meta name="description" content="Crop any rectangle out of a video on its own page. Free, local, no paid API, original audio kept.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Same typography as the other pages: Outfit for headings/logo,
+     Plus Jakarta Sans for body/UI. Google Fonts is progressive
+     enhancement only — system-ui fallback keeps the page working
+     offline. Only these two font families, nothing else. -->
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="#000000"></path></svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Shorts Maker</span>
+        <span class="brand-tagline">Free, local, no paid API</span>
+      </span>
+      <span class="free-badge">FREE</span>
+    </div>
+    <nav class="page-nav" aria-label="Pages">
+      <a href="/">Main</a>
+      <a href="/batch">Batch &amp; History</a>
+      <a href="/crop" class="current" aria-current="page">Crop</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+
+  <!-- Step 1: pick a video -->
+  <section class="card" aria-labelledby="crop-video-title">
+    <h2 id="crop-video-title">1. Pick a video</h2>
+    <p class="guide">Upload a video, or pick one you already saved. The original file is never changed — the crop is saved as a new video.</p>
+
+    <div class="field">
+      <label for="cropInput">Video file</label>
+      <div class="drop-area" id="dropArea" tabindex="0" role="button" aria-label="Drop a video file here or click to upload">
+        <span class="drop-text" id="dropText">Drop a video file here or click to upload</span>
+        <span class="drop-sub">MP4, MOV, MKV or WebM — one video</span>
+      </div>
+      <input type="file" id="cropInput" accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm" hidden>
+      <p class="hint" id="fileNameLine"></p>
+    </div>
+
+    <div class="field">
+      <label for="savedVideo">Or use a saved video</label>
+      <select id="savedVideo" name="savedVideo">
+        <option value="">— choose a saved video —</option>
+      </select>
+      <p class="hint" id="videoInfo">No video picked yet.</p>
+    </div>
+
+    <div class="field" id="sourcePreviewWrap" hidden>
+      <label>Original video</label>
+      <video id="sourcePreview" controls preload="metadata" style="width: 100%; max-height: 320px; background: #000; border-radius: 8px;"></video>
+    </div>
+  </section>
+
+  <!-- Step 2: crop rectangle -->
+  <section class="card" aria-labelledby="crop-rect-title">
+    <h2 id="crop-rect-title">2. Choose the crop</h2>
+    <p class="guide">Pick an aspect, then set the rectangle. Width and height are rounded down to even numbers, because video needs even sizes.</p>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="aspect">Aspect</label>
+        <select id="aspect" name="aspect">
+          <option value="custom" selected>Custom</option>
+          <option value="9:16">9:16 — vertical</option>
+          <option value="1:1">1:1 — square</option>
+          <option value="16:9">16:9 — wide</option>
+          <option value="4:5">4:5 — portrait</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="position">Position</label>
+        <select id="position" name="position">
+          <option value="center" selected>Center</option>
+          <option value="top-left">Top left</option>
+          <option value="top-center">Top center</option>
+          <option value="top-right">Top right</option>
+          <option value="center-left">Center left</option>
+          <option value="center-right">Center right</option>
+          <option value="bottom-left">Bottom left</option>
+          <option value="bottom-center">Bottom center</option>
+          <option value="bottom-right">Bottom right</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="cropX">X (from left, px)</label>
+        <input type="number" id="cropX" name="cropX" min="0" step="1" value="0">
+      </div>
+      <div class="field">
+        <label for="cropY">Y (from top, px)</label>
+        <input type="number" id="cropY" name="cropY" min="0" step="1" value="0">
+      </div>
+      <div class="field">
+        <label for="cropW">Width (px)</label>
+        <input type="number" id="cropW" name="cropW" min="2" step="2" value="0">
+      </div>
+      <div class="field">
+        <label for="cropH">Height (px)</label>
+        <input type="number" id="cropH" name="cropH" min="2" step="2" value="0">
+      </div>
+    </div>
+
+    <p class="hint" id="rectInfo">Pick a video first, then set the rectangle.</p>
+
+    <div class="btn-row">
+      <button type="button" class="btn btn-secondary" id="applyPresetBtn">Apply aspect &amp; position</button>
+      <button type="button" class="btn btn-primary" id="previewBtn">Preview crop (5 sec)</button>
+    </div>
+
+    <div class="field" id="previewWrap" hidden>
+      <label>Cropped preview</label>
+      <video id="previewPlayer" controls preload="metadata" style="width: 100%; max-height: 320px; background: #000; border-radius: 8px;"></video>
+      <p class="hint">Preview is 5 seconds from a quarter into the video. The export below crops the full video.</p>
+    </div>
+
+    <p class="hint" id="previewStatus"></p>
+  </section>
+
+  <!-- Step 3: export -->
+  <section class="card" aria-labelledby="crop-export-title">
+    <h2 id="crop-export-title">3. Export the cropped video</h2>
+    <p class="guide">The full video is cropped with the same rectangle. Original audio is kept as it is.</p>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary" id="exportBtn">Export cropped video</button>
+    </div>
+    <p class="hint" id="exportStatus"></p>
+    <div id="exportResult" hidden>
+      <video id="exportPlayer" controls preload="metadata" style="width: 100%; max-height: 320px; background: #000; border-radius: 8px;"></video>
+      <p><a id="downloadLink" href="#" download>Download cropped video</a></p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Shorts Maker © 2026</p>
+  <p>Developed by Haroon Haider</p>
+  <p>Free, local, no paid API, v1.0</p>
+</footer>
+
+<script src="crop.js"></script>
+</body>
+</html>
