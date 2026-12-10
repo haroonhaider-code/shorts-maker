@@ -298,3 +298,38 @@ def test_clip_duration_options():
     state, status, rows, t, p, n = app.handle_find_hooks(
         None, "", "auto", False, "90 seconds", None, "Facebook Reels")
     assert "upload a video" in status.lower()
+
+def test_score_clips_prefers_two_good_clips_over_one_best():
+    # Regression (audit 2026-12-10): on the real 60-second test video,
+    # transcription returned ONE clip (20-50, score 32.1) while
+    # audio-only returned TWO (0-30 + 30-60). Greedy by single score
+    # let the middle window block both end windows. Clip selection
+    # now maximises the TOTAL score of the non-overlapping set, so
+    # two good clips beat one best clip.
+    # Synthetic mirror of the real case: a loud opening at 20-23s
+    # makes window 20-50 the single best, but 10-40 + 40-60 (or
+    # 0-30 + 40-60) score more together.
+    rms = [50.0] * 60
+    for i in (20, 21, 22):
+        rms[i] = 80.0
+    words = [
+        {"text": "best", "start": 2.0, "end": 3.0},
+        {"text": "tip", "start": 3.0, "end": 4.0},
+        {"text": "ever", "start": 4.0, "end": 5.0},
+        {"text": "secret", "start": 25.0, "end": 26.0},
+        {"text": "tip?", "start": 26.0, "end": 27.0},
+        {"text": "3", "start": 27.0, "end": 28.0},
+        {"text": "steps", "start": 28.0, "end": 29.0},
+        {"text": "for", "start": 29.0, "end": 30.0},
+        {"text": "beginners", "start": 30.0, "end": 31.0},
+        {"text": "now", "start": 31.0, "end": 32.0},
+        {"text": "best", "start": 52.0, "end": 53.0},
+        {"text": "tip", "start": 53.0, "end": 54.0},
+        {"text": "ever", "start": 54.0, "end": 55.0},
+    ]
+    clips = app.score_clips(60.0, rms, words, clip_len=30.0)
+    assert len(clips) == 2, clips
+    assert clips[0]["end"] <= clips[1]["start"], clips
+    # The two clips together must beat the single best window.
+    best_single = max(c["score"] for c in clips)
+    assert sum(c["score"] for c in clips) > best_single
