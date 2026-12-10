@@ -220,6 +220,58 @@ def test_export(find_hooks_result):
     assert probe.stdout.strip() == "1080,1920", probe.stdout
 
 
+def test_export_with_meme_tick_inserts_meme(find_hooks_result, tmp_path):
+    # Regression (audit 2026-12-10): handle_export checked for a
+    # non-existent core.meme.apply, so a ticked meme was silently
+    # never inserted - the export stayed 30s instead of 32s - and the
+    # status claimed the meme "will be applied". A 2-second meme cut
+    # into a 30-second clip must make a ~32-second export.
+    token = find_hooks_result["token"]
+    meme_src = tmp_path / "test_meme.mp4"
+    cut = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(TEST_VIDEO),
+         "-t", "2", "-c", "copy", str(meme_src)],
+        capture_output=True, text=True)
+    assert cut.returncode == 0, cut.stderr
+    assert meme_src.is_file()
+    saved_name = None
+    try:
+        with open(meme_src, "rb") as f:
+            upload = client.post(
+                "/api/memes",
+                files={"file": ("test_meme.mp4", f, "video/mp4")})
+        assert upload.status_code == 200
+        saved = [m for m in upload.json()["memes"]
+                 if m.endswith("test_meme.mp4")]
+        assert saved, upload.json()
+        saved_name = saved[0]
+        response = client.post("/api/export", json={
+            "token": token, "clip_indexes": [0], "captions_on": False,
+            "caption_style": "yellow highlight",
+            "platform": "YouTube Shorts", "photo_side": "Left",
+            "meme_tick": True, "meme_choice": saved_name,
+            "cover_tick": False, "video_size": "9:16 Reel - 1080x1920"})
+        assert response.status_code == 200
+        body = response.json()
+        assert "error" not in body, body
+        assert "Meme inserted" in body["status"], body["status"]
+        exported = STORAGE_DIR / body["video_url"][len("/media/"):]
+        assert exported.is_file(), "exported file missing: %s" % exported
+        if shutil.which("ffprobe") is None:
+            pytest.skip("ffprobe not on PATH")
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration", "-of", "csv=p=0", str(exported)],
+            capture_output=True, text=True)
+        duration = float(probe.stdout.strip())
+        assert 31.0 <= duration <= 33.0, duration
+    finally:
+        # meme-storage is NOT in the session cleanup fixture's tracked
+        # dirs, so this test removes its own meme file.
+        if saved_name:
+            (server.app_module.MEME_DIR / saved_name).unlink(missing_ok=True)
+
+
 def test_export_unknown_token():
     response = client.post("/api/export", json={
         "token": "no-such-token", "clip_indexes": [0]})
@@ -629,3 +681,79 @@ def test_batch_page_has_voiceover_and_topic_sections():
     assert "Free Edge TTS, needs internet" in response.text
     assert "never stored" in response.text
     assert "Original-voice mode on the main page is unchanged" in response.text
+
+
+# Crop page: separate /crop page, upload, preview, export.
+# ---------------------------------------------------------------------------
+
+def _crop_upload_test_video():
+    data = TEST_VIDEO.read_bytes()
+    response = client.post(
+        "/api/crop/upload",
+        files=[("file", ("test_video.mp4", io.BytesIO(data), "video/mp4"))])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["width"] == 478 and body["height"] == 850
+    assert body["url"].startswith("/media/videos/")
+    return body
+
+
+def test_crop_page_returns_200():
+    response = client.get("/crop")
+    assert response.status_code == 200
+    assert "Video Crop" in response.text
+    assert "Choose the crop" in response.text
+    assert "Export the cropped video" in response.text
+    main = client.get("/")
+    assert 'href="/crop"' in main.text
+    batch = client.get("/batch")
+    assert 'href="/crop"' in batch.text
+
+
+def test_crop_upload_preview_export():
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 139, "y": 325, "w": 200, "h": 200}
+    preview = client.post("/api/crop/preview", json=rect)
+    assert preview.status_code == 200, preview.text
+    preview_url = preview.json()["preview_url"]
+    assert preview_url.startswith("/media/cache/crop_preview.mp4")
+    got = client.get(preview_url)
+    assert got.status_code == 200
+    assert got.headers["content-type"].startswith("video/")
+    assert len(got.content) > 1000
+    export = client.post("/api/crop/export", json=rect)
+    assert export.status_code == 200, export.text
+    body = export.json()
+    assert body["width"] == 200 and body["height"] == 200
+    # Upload saves as <8-hex-uuid>_<name>.mp4, so the export name
+    # carries that prefix: crop_<uuid>_test_video_200x200_<rand>.mp4
+    assert body["filename"].startswith("crop_")
+    assert "_200x200_" in body["filename"]
+    assert body["filename"].endswith(".mp4")
+    got = client.get(body["download_url"])
+    assert got.status_code == 200
+    assert got.headers["content-type"].startswith("video/")
+    assert len(got.content) > 1000
+
+
+def test_crop_videos_lists_upload():
+    video = _crop_upload_test_video()
+    response = client.get("/api/crop/videos")
+    assert response.status_code == 200
+    ids = [v["id"] for v in response.json()]
+    assert video["id"] in ids
+
+
+def test_crop_rejects_bad_rect():
+    video = _crop_upload_test_video()
+    response = client.post("/api/crop/preview", json={
+        "video_id": video["id"], "x": 400, "y": 10, "w": 200, "h": 200})
+    assert response.status_code == 400
+    assert "error" in response.json()
+
+
+def test_crop_rejects_traversal():
+    response = client.post("/api/crop/preview", json={
+        "video_id": "../secret.mp4", "x": 0, "y": 0, "w": 10, "h": 10})
+    assert response.status_code == 404
+    assert "error" in response.json()
