@@ -26,6 +26,12 @@
 
   var token = null;          // job token from find-hooks / project load
   var photoId = null;        // photo_id from /api/photo
+  // Cover thumbnail: position = fraction through the clip.
+  // Regenerate cycles these; the last previewed position is sent
+  // with Export so the saved cover JPG matches the preview.
+  var coverPositions = [0.5, 0.25, 0.75, 0.1, 0.9];
+  var coverPosIndex = 0;
+  var coverPosition = coverPositions[0];
   var videoDuration = null;  // seconds, from the chosen video file
   var videoFileName = "";
   var config = null;
@@ -218,6 +224,12 @@
     el("previewEmpty").hidden = false;
     el("resultsWrap").hidden = true;
     el("exportEmpty").hidden = false;
+    // Fresh clips: reset the cover frame choice to the middle and
+    // refresh the cover preview (shows the "tick a clip" note
+    // until a clip is ticked).
+    coverPosIndex = 0;
+    coverPosition = coverPositions[0];
+    if (el("coverTick").checked) loadCoverPreview();
     if (!clips || clips.length === 0) {
       el("clipsEmpty").hidden = false;
       el("clipsTableWrap").hidden = true;
@@ -240,6 +252,10 @@
       cb.setAttribute("aria-label", "Select " + label);
       cb.addEventListener("change", function () {
         tr.classList.toggle("selected", cb.checked);
+        // Cover preview follows the ticked clip when the cover
+        // tick is on, so ticking a clip after the cover tick
+        // still shows a preview instead of the "tick a clip" note.
+        if (el("coverTick").checked) loadCoverPreview();
       });
       tdCheck.appendChild(cb);
       tr.appendChild(tdCheck);
@@ -553,6 +569,57 @@
       });
   }
 
+  /* ---------- Cover preview ---------- */
+
+  function loadCoverPreview() {
+    var note = el("coverPreviewNote");
+    var img = el("coverPreviewImg");
+    var clipIndex = firstSelectedClipIndex();
+    if (!token || clipIndex === null) {
+      img.hidden = true;
+      note.textContent = "Tick a clip in Step 2 first, then the cover preview will show here.";
+      return;
+    }
+    note.textContent = "Making cover preview...";
+    fetch("/api/cover-preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token: token,
+        clip_index: clipIndex,
+        position: coverPosition,
+        video_size: el("videoSize").value
+      })
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Cover preview failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        if (!data.cover_url) throw new Error("Cover preview failed: no image returned.");
+        img.src = data.cover_url;
+        img.hidden = false;
+        note.textContent = "This frame will be saved as the cover JPG. Looks odd? Click Regenerate cover for a different frame.";
+      })
+      .catch(function (err) {
+        img.hidden = true;
+        note.textContent = err.message || "Cover preview failed. Try again.";
+      });
+  }
+
+  function regenerateCover() {
+    coverPosIndex = (coverPosIndex + 1) % coverPositions.length;
+    coverPosition = coverPositions[coverPosIndex];
+    loadCoverPreview();
+  }
+
+  function onCoverTick() {
+    var on = el("coverTick").checked;
+    el("coverPreviewWrap").hidden = !on;
+    if (on) loadCoverPreview();
+  }
+
   /* ---------- Export ---------- */
 
   function runExport() {
@@ -583,6 +650,7 @@
         meme_tick: el("memeTick").checked,
         meme_choice: el("memeSelect").value,
         cover_tick: el("coverTick").checked,
+        cover_position: coverPosition,
         video_size: el("videoSize").value
       })
     })
@@ -799,6 +867,8 @@
     el("saveTranscriptBtn").addEventListener("click", saveTranscript);
     el("photoInput").addEventListener("change", uploadPhoto);
     el("saveMemeBtn").addEventListener("click", saveMeme);
+    el("coverTick").addEventListener("change", onCoverTick);
+    el("coverRegenBtn").addEventListener("click", regenerateCover);
     el("exportBtn").addEventListener("click", runExport);
     el("loadProjectBtn").addEventListener("click", loadProject);
     el("deleteProjectBtn").addEventListener("click", deleteProject);
