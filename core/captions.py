@@ -354,17 +354,22 @@ def escape_ass_path(path):
 def burn_captions(input_path, ass_path, output_path):
     """Burn an ASS file into a video. Returns the output path.
 
-    Raises RuntimeError with the FFmpeg error if burning fails.
+    Raises RuntimeError with a generic message if burning fails
+    (FFmpeg stderr is never surfaced: it contains local paths).
     """
     safe = escape_ass_path(ass_path)
     cmd = [
         "ffmpeg", "-y", "-i", str(input_path),
-        "-vf", f"ass={safe}",
+        # Single-quoted inside the filtergraph: a path containing a
+        # comma, semicolon or bracket would otherwise split the
+        # filter (escape_ass_path handles backslash, colon and
+        # quote, but NOT commas). The old unquoted ass={safe} broke
+        # on video names like "my,video.mp4".
+        "-vf", f"ass='{safe}'",
         "-c:v", "libx264", "-pix_fmt", "yuv420p",
         "-c:a", "copy", str(output_path),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
-        tail = (result.stderr or "").strip().splitlines()[-5:]
-        raise RuntimeError("Caption burn-in failed: " + " | ".join(tail))
+        raise RuntimeError("Caption burn-in failed. Try again.")
     return str(output_path)
