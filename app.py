@@ -1021,16 +1021,46 @@ def gr_update_meme_dropdown(memes=None):
         return None
 
 
+def _find_js_runtime():
+    """Find a JavaScript runtime for yt-dlp. Returns (name, path)
+    for deno (preferred) or node, or None if neither exists.
+
+    PATH is checked first. On Windows the installer auto-installs
+    Deno via winget, but an already-running app process may not see
+    the updated PATH yet, so Deno's known install folders are
+    checked too: %USERPROFILE%\\.deno\\bin (Deno's own installer)
+    and the WinGet packages folder (winget install)."""
+    found = shutil.which("deno")
+    if found:
+        return ("deno", found)
+    userprofile = os.environ.get("USERPROFILE")
+    if userprofile:
+        cand = Path(userprofile) / ".deno" / "bin" / "deno.exe"
+        if cand.is_file():
+            return ("deno", str(cand))
+    localappdata = os.environ.get("LOCALAPPDATA")
+    if localappdata:
+        packages = (Path(localappdata) / "Microsoft" / "WinGet"
+                    / "Packages")
+        if packages.is_dir():
+            for cand in sorted(packages.glob("DenoLand.Deno_*/deno.exe")):
+                if cand.is_file():
+                    return ("deno", str(cand))
+    found = shutil.which("node")
+    if found:
+        return ("node", found)
+    return None
+
+
 def download_youtube(url):
     """Download a YouTube URL with yt-dlp, only for own / permitted videos.
     Returns the local path, or raises ValueError with a clear message."""
     url = (url or "").strip()
     if not url:
         raise ValueError("Please paste a YouTube URL or upload a video file.")
-    # Team D fix: yt-dlp is called as a list (no shell), but a URL
-    # starting with "-" would be parsed as a yt-dlp option (e.g.
-    # --exec), and a non-YouTube URL could download arbitrary files.
-    # Accept only http(s) YouTube URLs.
+    # Team D fix: a non-YouTube URL could make yt-dlp download
+    # arbitrary files from arbitrary sites. Accept only http(s)
+    # YouTube URLs.
     from urllib.parse import urlparse
     parsed = urlparse(url)
     # removeprefix, not lstrip: lstrip("www.") strips any leading
@@ -1043,44 +1073,44 @@ def download_youtube(url):
                 "music.youtube.com")):
         raise ValueError("Please paste a YouTube URL "
                          "(youtube.com or youtu.be) or upload a video file.")
-    yt_dlp = shutil.which("yt-dlp")
-    if yt_dlp is None:
-        # The venv's bin dir is not always on PATH when the server
-        # is started as `python server.py`: the venv python runs,
-        # but PATH still points at the system dirs, so yt-dlp
-        # (installed in the venv) looks missing. Look next to the
-        # running interpreter too before giving up.
-        for name in ("yt-dlp", "yt-dlp.exe"):
-            cand = Path(sys.executable).parent / name
-            if cand.is_file():
-                yt_dlp = str(cand)
-                break
-    if yt_dlp is None:
-        raise ValueError("yt-dlp is not installed yet. "
-                         "Upload a video file instead, or install yt-dlp.")
+    # Use the yt_dlp Python package as a library, never the yt-dlp
+    # executable: the PyInstaller bundle ships the package (spec
+    # hiddenimports) but no yt-dlp.exe, so looking for the executable
+    # made every YouTube download fail in the installed app with
+    # "yt-dlp is not installed yet" (Haroon's laptop, 2026-12-11).
+    try:
+        import yt_dlp
+    except Exception:
+        raise ValueError("YouTube download is not available in this "
+                         "build. Upload a video file instead.")
     # Newer yt-dlp needs a JavaScript runtime for YouTube extraction
     # (deno by default). Without one it only warns and then fails, so
     # detect the runtime first and say plainly what is missing.
-    js_runtime = None
-    for candidate in ("deno", "node"):
-        if shutil.which(candidate) is not None:
-            js_runtime = candidate
-            break
+    js_runtime = _find_js_runtime()
     if js_runtime is None:
         raise ValueError("YouTube download needs Deno (free). Install it with: "
                          "winget install DenoLand.Deno "
                          "then restart Shorts Maker, or upload a video file instead.")
+    js_name, js_path = js_runtime
     # Unique name per download: the old fixed "downloaded.%(ext)s"
     # meant two downloads raced on the same file, and a second
     # download silently replaced the video a first run was still
     # processing.
     token = uuid.uuid4().hex[:8]
     out_path = STORAGE_DIR / ("downloaded_%s.%%(ext)s" % token)
-    rc, _, err = _run([yt_dlp, "--js-runtimes", js_runtime, "-f",
-                       "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
-                       "-o", str(out_path), url])
-    if rc != 0:
-        # yt-dlp stderr can contain local paths; keep it generic.
+    opts = {
+        "format": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
+        "outtmpl": str(out_path),
+        "js_runtimes": {js_name: {"path": js_path}},
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+    except Exception:
+        # DownloadError text can contain local paths; keep it generic.
         raise ValueError("YouTube download failed. Use your own or permitted "
                          "videos only.")
     for ext in (".mp4", ".mkv", ".webm", ".mov"):
@@ -1473,16 +1503,25 @@ def handle_preview_clip(state, selected, start_adj=None, end_adj=None):
 
 
 def export_thumbnail(video_path, clip, out_path,
-                     video_size="9:16 Reel - 1080x1920"):
-    """Save one JPG cover frame from the middle of a clip, same size
-    as the export. Facebook Reels cover: use this as the cover image
-    at upload time."""
+                     video_size="9:16 Reel - 1080x1920", position=0.5):
+    """Save one JPG cover frame from a clip, same size as the export.
+    Facebook Reels cover: use this as the cover image at upload time.
+    position is the fraction through the clip (0 = first frame,
+    0.5 = middle, 1 = last frame) so the user can regenerate the
+    cover from a different moment when the middle frame looks odd
+    (blink, blur, mid-word)."""
     if _ffmpeg() is None:
         raise ValueError("FFmpeg is not installed or not on PATH.")
     target_w, target_h = VIDEO_SIZES.get(video_size, (1080, 1920))
-    mid = float(clip["start"]) + (float(clip["end"])
-                                  - float(clip["start"])) / 2.0
-    rc, _, err = _run([_ffmpeg(), "-y", "-v", "error", "-ss", str(mid),
+    try:
+        position = float(position)
+    except (TypeError, ValueError):
+        position = 0.5
+    position = max(0.0, min(1.0, position))
+    start = float(clip["start"])
+    frame_time = start + position * (float(clip["end"]) - start)
+    rc, _, err = _run([_ffmpeg(), "-y", "-v", "error", "-ss",
+                       str(frame_time),
                        "-i", str(video_path), "-vframes", "1",
                        "-vf", ("scale=%d:%d:force_original_aspect_ratio"
                                "=increase,crop=%d:%d"
@@ -1498,6 +1537,7 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                   meme_tick, meme_choice, cover_tick=False,
                   video_size="9:16 Reel - 1080x1920",
                   music_tick=False, music_path=None,
+                  cover_position=0.5,
                   progress=_DEFAULT_PROGRESS):
     """Step 2: cut the selected clips, convert to the chosen size,
     export MP4 + SRT. Returns (video, srt, status, titles, cover).
@@ -1600,7 +1640,7 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                 cover_name = "%s_clip%d_cover.jpg" % (stem, idx + 1)
                 cover_path = export_thumbnail(
                     video_path, clip, OUTPUT_DIR / cover_name,
-                    video_size=video_size)
+                    video_size=video_size, position=cover_position)
             # SRT file for CapCut, from the cached (edited) transcript.
             if words:
                 srt_name = "%s_clip%d.srt" % (stem, idx + 1)
