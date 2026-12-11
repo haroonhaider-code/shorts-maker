@@ -190,6 +190,18 @@ def _clip_label(candidate, index):
     )
 
 
+def _project_name_for_state(state):
+    """Auto-save project name for a state: the safe stem of the
+    saved video copy (the same name save_project writes as
+    storage/projects/<stem>.json). The Main page stores this in
+    localStorage after Find Hooks, so a return visit can restore
+    the same project without re-transcription."""
+    video = (state or {}).get("video") or ""
+    if not video:
+        return ""
+    return app_module._safe_stem(Path(str(video)).name)
+
+
 def _clips_from_state(state):
     """Clips payload for the frontend, built from state["candidates"]
     (floats), not from the Gradio table rows."""
@@ -292,12 +304,13 @@ def _run_find_hooks(job_id, token, video_path, youtube_url, language,
             video_path, youtube_url, language, captions_on,
             clip_duration, custom_duration or None, platform,
             transcribe_model, skip_transcription, progress=recorder)
-    except Exception as exc:  # noqa: BLE001 - job must end, not hang
+    except Exception:  # noqa: BLE001 - job must end, not hang
+        # Generic job error: str(exc) can contain local paths.
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
             if job is not None:
                 job["done"] = True
-                job["error"] = str(exc)
+                job["error"] = "Find Hooks failed. Try again."
         return
     with _JOBS_LOCK:
         job = JOBS.get(job_id)
@@ -322,6 +335,11 @@ def _run_find_hooks(job_id, token, video_path, youtube_url, language,
             "clips": _clips_from_state(state),
             "transcript": transcript_text,
             "video": _video_info(state),
+            # Last-project restore (2026-12-11): the Main page
+            # remembers this name and auto-loads the project on
+            # the next visit, so navigating away and back keeps
+            # the video + clips table.
+            "project": _project_name_for_state(state),
         }
 
 
@@ -346,12 +364,12 @@ def _run_batch(job_id, video_paths, options):
     try:
         results = batch_module.run_batch(video_paths, options,
                                          progress_cb=_progress)
-    except Exception as exc:  # noqa: BLE001 - job must end, not hang
+    except Exception:  # noqa: BLE001 - job must end, not hang
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
             if job is not None:
                 job["done"] = True
-                job["error"] = str(exc)
+                job["error"] = "Batch failed. Try again."
         return
     videos = []
     for record in results:
@@ -371,6 +389,7 @@ def _run_batch(job_id, video_paths, options):
             entry["token"] = token
             entry["clips"] = _clips_from_state(state)
             entry["video"] = _video_info(state)
+            entry["project"] = _project_name_for_state(state)
         videos.append(entry)
     with _JOBS_LOCK:
         job = JOBS.get(job_id)
@@ -489,9 +508,7 @@ def _apply_speed_and_fade(video_path, speed=1.0, fade_seconds=0.0):
     except subprocess.TimeoutExpired:
         raise RuntimeError("Speed / fade pass timed out.")
     if result.returncode != 0 or not Path(tmp_path).is_file():
-        tail = (result.stderr or "").strip().splitlines()[-5:]
-        raise RuntimeError("Speed / fade pass failed: "
-                           + " | ".join(tail))
+        raise RuntimeError("Speed / fade pass failed. Try again.")
     os.replace(tmp_path, video_path)
     return video_path
 
@@ -726,8 +743,10 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
                 "fade_in_out": bool(fade_in_out),
                 "status": status,
             }
-    except Exception as exc:  # noqa: BLE001 - job must end, not hang
-        _fail(str(exc))
+    except Exception:  # noqa: BLE001 - job must end, not hang
+        # Generic job error: str(exc) can contain local paths and
+        # raw library errors (network, FFmpeg).
+        _fail("Topic video failed. Try again.")
 
 
 # ---------------------------------------------------------------------------
@@ -775,6 +794,9 @@ class CropRequest(BaseModel):
     y: int = 0
     w: int = 0
     h: int = 0
+    # Trim (seconds, crop page only): empty / null = full video.
+    start: float | None = None
+    end: float | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -786,8 +808,11 @@ app = FastAPI(title="Shorts Maker API")
 @app.exception_handler(Exception)
 async def _unexpected_error(request: Request, exc: Exception):
     """Unexpected exceptions are JSON {"error": ...} with status 500,
-    never an HTML stack trace."""
-    return JSONResponse(status_code=500, content={"error": str(exc)})
+    never an HTML stack trace. The message is generic on purpose:
+    str(exc) can contain local file paths and raw library errors."""
+    return JSONResponse(status_code=500,
+                        content={"error": "Something went wrong. "
+                                 "Try again."})
 
 
 @app.get("/api/health")
@@ -824,7 +849,7 @@ def config():
 
 @app.get("/media/{path:path}")
 def media(path: str):
-    """Files from STORAGE_DIR only: outputs/*.mp4, cache/preview_clip.mp4,
+    """Files from STORAGE_DIR only: outputs/*.mp4, cache/preview_*.mp4,
     videos/*.mp4. Anything outside storage, or with "..", is rejected.
     This is NOT a general file server."""
     if ".." in path.split("/") or path.startswith("/"):
@@ -1070,37 +1095,43 @@ def approve_topic_video(body: ApproveRequest):
     file, it never uploads it.
     """
     draft_id = (body.draft_id or "").strip()
+    # Whole approve (lookup + approved-check + rename + mark) runs
+    # under one lock: two concurrent approves of the same draft
+    # used to both pass the "already approved" check, then the
+    # second rename failed with a 500 even though the first had
+    # already exported the file.
     with _DRAFTS_LOCK:
         draft = DRAFTS.get(draft_id)
-    if draft is None:
-        return JSONResponse(status_code=404,
-                            content={"error": "Draft not found."})
-    if draft.get("approved"):
-        return {
-            "video_url": _media_url(draft.get("final_path")),
-            "srt_url": _media_url(draft.get("final_srt_path")),
-            "script": draft.get("script", ""),
-            "status": "Already approved. Topic video exported.",
-        }
-    video_path = Path(str(draft["video_path"]))
-    srt_path = draft.get("srt_path")
-    final_video = STORAGE_DIR / "outputs" / video_path.name
-    final_srt = None
-    try:
-        video_path.rename(final_video)
-    except OSError as exc:
-        return JSONResponse(
-            status_code=500,
-            content={"error": "Could not save the export: %s" % exc})
-    if srt_path:
-        srt_source = Path(str(srt_path))
-        if srt_source.is_file():
-            final_srt = STORAGE_DIR / "outputs" / srt_source.name
-            try:
-                srt_source.rename(final_srt)
-            except OSError:
-                final_srt = None
-    with _DRAFTS_LOCK:
+        if draft is None:
+            return JSONResponse(status_code=404,
+                                content={"error": "Draft not found."})
+        if draft.get("approved"):
+            return {
+                "video_url": _media_url(draft.get("final_path")),
+                "srt_url": _media_url(draft.get("final_srt_path")),
+                "script": draft.get("script", ""),
+                "status": "Already approved. Topic video exported.",
+            }
+        video_path = Path(str(draft["video_path"]))
+        srt_path = draft.get("srt_path")
+        final_video = STORAGE_DIR / "outputs" / video_path.name
+        final_srt = None
+        try:
+            # shutil.move, not Path.rename: rename fails across
+            # filesystems (EXDEV), move falls back to copy + delete.
+            shutil.move(str(video_path), str(final_video))
+        except OSError:
+            return JSONResponse(
+                status_code=500,
+                content={"error": "Could not save the export. Try again."})
+        if srt_path:
+            srt_source = Path(str(srt_path))
+            if srt_source.is_file():
+                final_srt = STORAGE_DIR / "outputs" / srt_source.name
+                try:
+                    shutil.move(str(srt_source), str(final_srt))
+                except OSError:
+                    final_srt = None
         draft["approved"] = True
         draft["final_path"] = str(final_video)
         draft["final_srt_path"] = (str(final_srt) if final_srt else None)
@@ -1402,8 +1433,21 @@ def upload_meme(file: UploadFile = File(...)):
     """Save a meme video into meme-storage/ via app_module.handle_upload_meme.
     The file is staged in cache/uploads first because the handler
     takes a filesystem path, not an upload object. Its Gradio dropdown
-    update (first return value) is ignored here."""
+    update (first return value) is ignored here. The uuid prefix
+    _save_upload adds is stripped first (same as /api/music): without
+    this the handler saw the prefixed name, so its "already in
+    meme-storage" check never matched and every re-upload saved a
+    second copy under a new uuid name."""
     temp_path = _save_upload(file, UPLOADS_DIR)
+    safe = _safe_filename(file.filename or "")
+    if safe:
+        plain = UPLOADS_DIR / safe
+        if not plain.exists():
+            try:
+                Path(temp_path).rename(plain)
+                temp_path = str(plain)
+            except OSError:
+                pass
     try:
         _update, note = app_module.handle_upload_meme(temp_path)
     finally:
@@ -1629,10 +1673,10 @@ def crop_upload(file: UploadFile = File(...)):
     VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
     try:
         saved = _save_upload(file, VIDEOS_DIR)
-    except OSError as exc:
+    except OSError:
         return JSONResponse(status_code=500,
-                            content={"error": "Could not save the upload: %s"
-                                     % exc})
+                            content={"error": "Could not save the upload. "
+                                     "Try again."})
     path = Path(saved)
     try:
         return _crop_video_info(path)
@@ -1660,36 +1704,66 @@ def crop_videos():
 
 @app.post("/api/crop/preview")
 def crop_preview(body: CropRequest):
-    """A 5-second preview clip of the crop, from a quarter into the
-    video. Returns its /media/ URL."""
+    """A 5-second preview clip of the crop. Without a trim it starts
+    a quarter into the video; with a trim it starts at the trim
+    start (clamped inside the trimmed range, and never longer than
+    the trim itself). Returns its /media/ URL."""
     path = _crop_video_path(body.video_id)
     if path is None:
         return JSONResponse(status_code=404,
                             content={"error": "Video not found."})
     try:
-        dest = app_module.CACHE_DIR / "crop_preview.mp4"
+        info = crop_module.probe_video(str(path))
+        trim_given = body.start is not None or body.end is not None
+        trim_start, trim_end = crop_module.validate_trim(
+            info["duration"], body.start, body.end)
+        # No trim: start=None keeps the old 25%-into-video preview.
+        # With a trim, the preview starts at the trim start and is
+        # never longer than the trim itself.
+        preview_seconds = crop_module.PREVIEW_SECONDS
+        preview_start = None
+        if trim_given:
+            preview_start = trim_start
+            if trim_end is not None:
+                preview_seconds = min(preview_seconds,
+                                      trim_end - trim_start)
+        # Unique preview file per call: the old fixed
+        # crop_preview.mp4 meant two previews overwrote each other.
+        dest = app_module.CACHE_DIR / ("crop_preview_%s.mp4"
+                                       % uuid.uuid4().hex[:8])
         out = crop_module.crop_preview(str(path), str(dest),
-                                       body.x, body.y, body.w, body.h)
+                                       body.x, body.y, body.w, body.h,
+                                       preview_seconds=preview_seconds,
+                                       start=preview_start)
     except (RuntimeError, ValueError) as exc:
         return JSONResponse(status_code=400,
                             content={"error": str(exc)})
-    return {"preview_url": _media_url(out)}
+    return {"preview_url": _media_url(out),
+            "preview_start": preview_start}
 
 
 @app.post("/api/crop/export")
 def crop_export(body: CropRequest):
-    """Crop the full video and save it as a new file in
-    storage/outputs/. Returns its /media/ download URL."""
+    """Crop the video (and trim it when start/end are given) and
+    save it as a new file in storage/outputs/. Returns its /media/
+    download URL plus the trimmed duration in seconds."""
     path = _crop_video_path(body.video_id)
     if path is None:
         return JSONResponse(status_code=404,
                             content={"error": "Video not found."})
     try:
+        info = crop_module.probe_video(str(path))
+        trim_start, trim_end = crop_module.validate_trim(
+            info["duration"], body.start, body.end)
+        trim_duration = (None if trim_end is None
+                         else trim_end - trim_start)
         dest = (STORAGE_DIR / "outputs" /
                 ("crop_%s_%dx%d_%s.mp4"
                  % (path.stem, body.w, body.h, uuid.uuid4().hex[:6])))
         out = crop_module.crop_video(str(path), str(dest),
-                                     body.x, body.y, body.w, body.h)
+                                     body.x, body.y, body.w, body.h,
+                                     start=trim_start,
+                                     duration=trim_duration)
         info = crop_module.probe_video(out)
     except (RuntimeError, ValueError) as exc:
         return JSONResponse(status_code=400,
@@ -1699,6 +1773,9 @@ def crop_export(body: CropRequest):
         "filename": Path(out).name,
         "width": info["width"],
         "height": info["height"],
+        "duration": info["duration"],
+        "trim_start": trim_start,
+        "trim_end": trim_end,
     }
 
 
