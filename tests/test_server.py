@@ -114,6 +114,32 @@ def test_index_serves_frontend():
     assert "Shorts Maker" in response.text or "shorts" in response.text.lower()
 
 
+def test_main_page_remembers_last_project():
+    # Last-project restore (2026-12-11): the served Main-page JS must
+    # remember the project name after Find Hooks and auto-restore it
+    # on load, or navigating away wipes the video + clips table.
+    response = client.get("/app.js")
+    assert response.status_code == 200
+    js = response.text
+    assert "shortsMaker.currentProject" in js
+    assert "restoreCurrentProject" in js
+    assert "localStorage.setItem" in js
+    assert "localStorage.getItem" in js
+    assert 'result.project' in js
+
+
+def test_crop_page_remembers_last_video():
+    # Same restore on the Crop page: the chosen video must survive
+    # navigating away and back.
+    response = client.get("/crop.js")
+    assert response.status_code == 200
+    js = response.text
+    assert "shortsMaker.currentCropVideo" in js
+    assert "restoreCropVideo" in js
+    assert "localStorage.setItem" in js
+    assert "localStorage.getItem" in js
+
+
 def test_config():
     response = client.get("/api/config")
     assert response.status_code == 200
@@ -149,6 +175,37 @@ def test_find_hooks_returns_two_clips(find_hooks_result):
     assert video["duration"] == pytest.approx(60.0, abs=0.5)
 
 
+def test_find_hooks_result_names_project_for_restore(find_hooks_result):
+    # Last-project restore (2026-12-11): navigating Main -> Batch/Crop
+    # -> Main wiped the video + clips table, because the page kept no
+    # state. The job result now names the auto-saved project, so the
+    # frontend can remember it and auto-load it on the next visit.
+    assert find_hooks_result.get("project"), find_hooks_result
+    name = find_hooks_result["project"]
+    listed = client.get("/api/projects")
+    names = [p["name"] for p in listed.json()["projects"]]
+    assert name in names, names
+
+
+def test_project_load_restores_same_clips_as_fresh_run(find_hooks_result):
+    # Regression: project save -> fresh page state -> restore must
+    # return the SAME clips (same starts, ends, scores, labels) as
+    # the run that saved it, with a fresh token, no re-transcription.
+    name = find_hooks_result["project"]
+    loaded = client.post("/api/projects/%s/load" % name)
+    assert loaded.status_code == 200
+    body = loaded.json()
+    assert "error" not in body, body
+    assert body["token"] != find_hooks_result["token"]
+    assert body["video_name"].endswith("test_video.mp4")
+    assert body["transcript"] == find_hooks_result["transcript"]
+    fresh = [(c["start"], c["end"], c["score"], c["label"])
+             for c in find_hooks_result["clips"]]
+    restored = [(c["start"], c["end"], c["score"], c["label"])
+                for c in body["clips"]]
+    assert restored == fresh, (restored, fresh)
+
+
 def test_find_hooks_no_input_errors():
     response = client.post("/api/find-hooks", data={})
     assert response.status_code == 202
@@ -171,11 +228,18 @@ def test_preview(find_hooks_result):
     assert response.status_code == 200
     body = response.json()
     assert "error" not in body, body
-    assert body["preview_url"].startswith("/media/")
-    assert body["preview_url"].endswith("preview_clip.mp4")
+    assert body["preview_url"].startswith("/media/cache/preview_")
+    assert body["preview_url"].endswith(".mp4")
     media = client.get(body["preview_url"])
     assert media.status_code == 200
     assert media.headers["content-type"].startswith("video/")
+    # Unique per call: the old fixed preview_clip.mp4 meant two
+    # previews (main + batch page, or two tabs) overwrote each
+    # other mid-stream, so each preview gets its own file.
+    second = client.post("/api/preview", json={
+        "token": token, "clip_index": 0, "start_adj": "", "end_adj": ""})
+    assert second.status_code == 200
+    assert second.json()["preview_url"] != body["preview_url"]
 
 
 def test_preview_unknown_token():
@@ -288,6 +352,44 @@ def test_meme_endpoints():
         files={"file": ("notes.txt", b"not a video", "text/plain")})
     assert response.status_code == 200
     assert "Only video memes" in response.json()["note"]
+
+
+def test_meme_upload_duplicate_not_saved_twice(tmp_path):
+    # Regression (2026-12-11): /api/memes staged the upload under a
+    # uuid-prefixed name, so handle_upload_meme's "already in
+    # meme-storage" check never matched and every re-upload saved a
+    # second copy. Uploading the same meme twice must keep one file.
+    meme_src = tmp_path / "dup_meme.mp4"
+    cut = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(TEST_VIDEO),
+         "-t", "2", "-c", "copy", str(meme_src)],
+        capture_output=True, text=True)
+    assert cut.returncode == 0, cut.stderr
+    saved_name = None
+    try:
+        with open(meme_src, "rb") as f:
+            first = client.post(
+                "/api/memes",
+                files={"file": ("dup_meme.mp4", f, "video/mp4")})
+        assert first.status_code == 200
+        assert "Saved dup_meme.mp4" in first.json()["note"], first.json()
+        saved_name = [m for m in first.json()["memes"]
+                      if m.endswith("dup_meme.mp4")]
+        assert saved_name, first.json()
+        saved_name = saved_name[0]
+        before = client.get("/api/memes").json()["memes"]
+        with open(meme_src, "rb") as f:
+            second = client.post(
+                "/api/memes",
+                files={"file": ("dup_meme.mp4", f, "video/mp4")})
+        assert second.status_code == 200
+        assert "already in meme-storage" in second.json()["note"], \
+            second.json()
+        after = client.get("/api/memes").json()["memes"]
+        assert after == before, (before, after)
+    finally:
+        if saved_name:
+            (server.app_module.MEME_DIR / saved_name).unlink(missing_ok=True)
 
 
 def test_photo_rejects_non_image():
@@ -704,10 +806,27 @@ def test_crop_page_returns_200():
     assert "Video Crop" in response.text
     assert "Choose the crop" in response.text
     assert "Export the cropped video" in response.text
+    assert "Start (seconds)" in response.text
+    assert "End (seconds)" in response.text
     main = client.get("/")
     assert 'href="/crop"' in main.text
     batch = client.get("/batch")
     assert 'href="/crop"' in batch.text
+
+
+def test_user_guide_bundled_and_linked_from_all_pages():
+    # The Roman Urdu user guide ships inside web/ so it works
+    # offline in the installed app, linked from every page's nav.
+    guide = client.get("/user-guide.pdf")
+    assert guide.status_code == 200
+    assert guide.headers["content-type"].startswith("application/pdf")
+    assert guide.content.startswith(b"%PDF")
+    assert len(guide.content) > 10000
+    for page in ("/", "/batch", "/crop"):
+        response = client.get(page)
+        assert response.status_code == 200, page
+        assert 'href="/user-guide.pdf"' in response.text, page
+        assert "User Guide" in response.text, page
 
 
 def test_crop_upload_preview_export():
@@ -716,7 +835,9 @@ def test_crop_upload_preview_export():
     preview = client.post("/api/crop/preview", json=rect)
     assert preview.status_code == 200, preview.text
     preview_url = preview.json()["preview_url"]
-    assert preview_url.startswith("/media/cache/crop_preview.mp4")
+    # Unique per call: /media/cache/crop_preview_<8-hex>.mp4
+    assert preview_url.startswith("/media/cache/crop_preview_")
+    assert preview_url.endswith(".mp4")
     got = client.get(preview_url)
     assert got.status_code == 200
     assert got.headers["content-type"].startswith("video/")
@@ -756,4 +877,116 @@ def test_crop_rejects_traversal():
     response = client.post("/api/crop/preview", json={
         "video_id": "../secret.mp4", "x": 0, "y": 0, "w": 10, "h": 10})
     assert response.status_code == 404
+    assert "error" in response.json()
+
+
+# Crop page trim (2026-12-11): Start / End seconds on the Crop page.
+# ---------------------------------------------------------------------------
+
+def _crop_media_path(url):
+    """'/media/<rel>' -> the file under storage/ (for probing)."""
+    assert url.startswith("/media/")
+    return STORAGE_DIR / url[len("/media/"):]
+
+
+def _probe_duration(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+         "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, timeout=60)
+    return float(out.stdout.strip())
+
+
+def test_crop_export_with_trim():
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 139, "y": 325, "w": 200, "h": 200,
+            "start": 10, "end": 30}
+    response = client.post("/api/crop/export", json=rect)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["width"] == 200 and body["height"] == 200
+    assert body["trim_start"] == 10
+    assert body["trim_end"] == 30
+    assert 19 <= body["duration"] <= 21
+    assert 19 <= _probe_duration(_crop_media_path(body["download_url"])) <= 21
+
+
+def test_crop_export_no_trim_unchanged():
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 139, "y": 325, "w": 200, "h": 200}
+    response = client.post("/api/crop/export", json=rect)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["trim_start"] == 0
+    assert body["trim_end"] is None
+    assert 55 <= body["duration"] <= 65
+
+
+def test_crop_export_start_only_trims_to_end():
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 139, "y": 325, "w": 200, "h": 200,
+            "start": 50}
+    response = client.post("/api/crop/export", json=rect)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["trim_start"] == 50
+    assert body["trim_end"] is None
+    assert 9 <= body["duration"] <= 11
+
+
+@pytest.mark.parametrize("trim", [
+    {"start": -1},
+    {"start": 30, "end": 30},
+    {"start": 40, "end": 30},
+    {"end": 999},
+    {"start": 999},
+    {"start": 10, "end": 5},
+])
+def test_crop_export_bad_trim_returns_400(trim):
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 139, "y": 325, "w": 200, "h": 200}
+    rect.update(trim)
+    response = client.post("/api/crop/export", json=rect)
+    assert response.status_code == 400, response.text
+    assert "error" in response.json()
+
+
+def test_crop_preview_with_trim_starts_at_trim():
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 139, "y": 325, "w": 200, "h": 200,
+            "start": 58, "end": 60}
+    response = client.post("/api/crop/preview", json=rect)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["preview_start"] == 58
+    preview_file = _crop_media_path(body["preview_url"])
+    try:
+        # 58s into a 60s video: only ~2 seconds are left, so the
+        # preview must be ~2s, not 5s. That proves the trim start
+        # was honoured (the old 25% start would give a full 5s).
+        assert 1.5 <= _probe_duration(preview_file) <= 2.5
+    finally:
+        preview_file.unlink(missing_ok=True)
+
+
+def test_crop_preview_no_trim_starts_at_quarter():
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 139, "y": 325, "w": 200, "h": 200}
+    response = client.post("/api/crop/preview", json=rect)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["preview_start"] is None
+    preview_file = _crop_media_path(body["preview_url"])
+    try:
+        assert 4.5 <= _probe_duration(preview_file) <= 5.5
+    finally:
+        preview_file.unlink(missing_ok=True)
+
+
+def test_crop_preview_bad_trim_returns_400():
+    video = _crop_upload_test_video()
+    response = client.post("/api/crop/preview", json={
+        "video_id": video["id"], "x": 139, "y": 325, "w": 200, "h": 200,
+        "start": 20, "end": 10})
+    assert response.status_code == 400
     assert "error" in response.json()
