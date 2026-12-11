@@ -57,11 +57,15 @@ def _atempo_chain(speed):
 
 
 def _run(cmd):
-    """Run FFmpeg, raise a readable error on failure."""
+    """Run FFmpeg, raise a readable error on failure.
+
+    The message is deliberately generic: FFmpeg stderr contains
+    local file paths and raw tool output, which must never reach
+    the user-facing status text.
+    """
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
-        tail = (result.stderr or "").strip().splitlines()[-5:]
-        raise RuntimeError("FFmpeg failed: " + " | ".join(tail))
+        raise RuntimeError("FFmpeg failed. Try again with a different video.")
     return result
 
 
@@ -71,7 +75,10 @@ def get_duration(path):
         "ffprobe", "-v", "quiet", "-show_entries", "format=duration",
         "-of", "json", str(path),
     ])
-    return float(json.loads(result.stdout)["format"]["duration"])
+    try:
+        return float(json.loads(result.stdout)["format"]["duration"])
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("Could not read the duration of this file.")
 
 
 def get_dimensions(path):
@@ -80,7 +87,10 @@ def get_dimensions(path):
         "ffprobe", "-v", "quiet", "-print_format", "json",
         "-show_streams", "-select_streams", "v:0", str(path),
     ])
-    s = json.loads(result.stdout)["streams"][0]
+    streams = json.loads(result.stdout).get("streams") or []
+    if not streams:
+        raise RuntimeError("No video stream found in this file.")
+    s = streams[0]
     return int(s["width"]), int(s["height"])
 
 
