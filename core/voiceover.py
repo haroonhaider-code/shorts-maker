@@ -132,10 +132,12 @@ async def fetch_live_voices():
             "Edge TTS is not installed. Run: pip install edge-tts")
     try:
         voices = await edge_tts.list_voices()
-    except Exception as exc:  # noqa: BLE001 - report, do not crash
+    except Exception:  # noqa: BLE001 - report, do not crash
+        # Never surface the raw exception: it can contain local
+        # paths and proxy details.
         raise RuntimeError(
             "Could not list Edge TTS voices - check your internet "
-            "connection. Edge TTS needs internet. (%s)" % exc)
+            "connection. Edge TTS needs internet.")
     return [str(v.get("ShortName", "")) for v in voices if v.get("ShortName")]
 
 
@@ -173,10 +175,10 @@ async def generate_voiceover(text, voice, out_path, timeout=120):
         raise RuntimeError(
             "Voiceover timed out after %d seconds - check your "
             "internet connection. Edge TTS needs internet." % timeout)
-    except Exception as exc:  # noqa: BLE001 - surface as a clear message
+    except Exception:  # noqa: BLE001 - surface as a clear message
         raise RuntimeError(
             "Voiceover failed - check your internet connection. "
-            "Edge TTS needs internet. (%s)" % exc)
+            "Edge TTS needs internet.")
     if not Path(out_path).is_file() or Path(out_path).stat().st_size == 0:
         raise RuntimeError(
             "Voiceover failed - no audio was produced. Check your "
