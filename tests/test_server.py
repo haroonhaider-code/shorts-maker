@@ -249,6 +249,63 @@ def test_preview_unknown_token():
     assert "error" in response.json()
 
 
+def test_step3_photo_meme_visible_by_default():
+    # Photo + Meme live in Step 3; Haroon could not find them
+    # inside the collapsed accordion (2026-12-11), so the section
+    # ships open with a summary that names its contents.
+    response = client.get("/")
+    assert response.status_code == 200
+    assert '<details class="accordion accordion-plain" open>' in \
+        response.text
+    assert "Step 3: Photo, Meme and extras (optional)" in response.text
+    assert 'id="photoInput"' in response.text
+    assert 'id="memeTick"' in response.text
+    # Cover preview + Regenerate controls are on the page too.
+    assert 'id="coverPreviewImg"' in response.text
+    assert 'id="coverRegenBtn"' in response.text
+    assert "Regenerate cover" in response.text
+
+
+def test_cover_preview(find_hooks_result):
+    # Step 4 cover preview: JPG for the selected clip at the given
+    # position, unique filename per call so Regenerate never shows
+    # a cached older frame.
+    token = find_hooks_result["token"]
+    response = client.post("/api/cover-preview", json={
+        "token": token, "clip_index": 0, "position": 0.25,
+        "video_size": "9:16 Reel - 1080x1920"})
+    assert response.status_code == 200
+    body = response.json()
+    assert "error" not in body, body
+    assert body["cover_url"].startswith("/media/outputs/cover_preview_")
+    assert body["cover_url"].endswith(".jpg")
+    assert body["position"] == 0.25
+    media = client.get(body["cover_url"])
+    assert media.status_code == 200
+    assert media.headers["content-type"].startswith("image/")
+    second = client.post("/api/cover-preview", json={
+        "token": token, "clip_index": 0, "position": 0.75,
+        "video_size": "9:16 Reel - 1080x1920"})
+    assert second.status_code == 200
+    assert second.json()["cover_url"] != body["cover_url"]
+
+
+def test_cover_preview_invalid_position(find_hooks_result):
+    token = find_hooks_result["token"]
+    for bad in (-0.1, 1.5):
+        response = client.post("/api/cover-preview", json={
+            "token": token, "clip_index": 0, "position": bad})
+        assert response.status_code == 400, bad
+        assert "error" in response.json()
+
+
+def test_cover_preview_unknown_token():
+    response = client.post("/api/cover-preview", json={
+        "token": "no-such-token", "clip_index": 0, "position": 0.5})
+    assert response.status_code == 404
+    assert "error" in response.json()
+
+
 def test_transcript_save(find_hooks_result):
     # Audio-only run has no words, so saving reports "no transcript".
     # The endpoint itself must still answer (not crash / 404).
@@ -806,8 +863,11 @@ def test_crop_page_returns_200():
     assert "Video Crop" in response.text
     assert "Choose the crop" in response.text
     assert "Export the cropped video" in response.text
-    assert "Start (seconds)" in response.text
-    assert "End (seconds)" in response.text
+    # Trim accepts mm:ss times (3:00, 4:30) as well as plain
+    # seconds, so the labels are Start time / End time.
+    assert "Start time" in response.text
+    assert "End time" in response.text
+    assert "e.g. 3:00" in response.text
     main = client.get("/")
     assert 'href="/crop"' in main.text
     batch = client.get("/batch")
