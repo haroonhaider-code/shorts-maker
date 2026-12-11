@@ -85,12 +85,14 @@ def material_storage_dir():
 
 
 def _run(cmd, timeout=600):
-    """Run FFmpeg/ffprobe, raise a readable error on failure."""
+    """Run FFmpeg/ffprobe, raise a readable error on failure.
+
+    Generic message only: FFmpeg stderr contains local paths.
+    """
     result = subprocess.run(cmd, capture_output=True, text=True,
                             timeout=timeout)
     if result.returncode != 0:
-        tail = (result.stderr or "").strip().splitlines()[-5:]
-        raise RuntimeError("FFmpeg failed: " + " | ".join(tail))
+        raise RuntimeError("FFmpeg failed. Try again.")
     return result
 
 
@@ -100,7 +102,10 @@ def get_duration(path):
         "ffprobe", "-v", "quiet", "-show_entries", "format=duration",
         "-of", "json", str(path),
     ])
-    return float(json.loads(result.stdout)["format"]["duration"])
+    try:
+        return float(json.loads(result.stdout)["format"]["duration"])
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("Could not read the duration of this file.")
 
 
 # ---------------------------------------------------------------------------
