@@ -15,6 +15,7 @@ from core.crop import (
     preset_rect,
     probe_video,
     validate_crop,
+    validate_trim,
 )
 
 TEST_VIDEO = Path(__file__).parent.parent / "storage" / "test_video.mp4"
@@ -93,4 +94,60 @@ def test_crop_preview_real(tmp_path):
     assert Path(out).exists()
     info = probe_video(out)
     assert (info["width"], info["height"]) == (200, 200)
+    assert 4.5 <= info["duration"] <= 5.5
+
+
+# Trim (2026-12-11): Start / End seconds on the Crop page.
+# ---------------------------------------------------------------------------
+
+def test_validate_trim_ok():
+    assert validate_trim(60, None, None) == (0.0, None)
+    assert validate_trim(60, 10, 30) == (10.0, 30.0)
+    assert validate_trim(60, 50, None) == (50.0, None)
+    assert validate_trim(60, 0, 60) == (0.0, 60.0)
+
+
+def test_validate_trim_bad_values():
+    with pytest.raises(ValueError):
+        validate_trim(60, -1, None)
+    with pytest.raises(ValueError):
+        validate_trim(60, 30, 30)  # end must be after start
+    with pytest.raises(ValueError):
+        validate_trim(60, 40, 30)
+    with pytest.raises(ValueError):
+        validate_trim(60, None, 999)  # end past the video
+    with pytest.raises(ValueError):
+        validate_trim(60, 999, None)  # start past the video
+    with pytest.raises(ValueError):
+        validate_trim(60, float("nan"), None)
+
+
+def test_crop_video_with_trim(tmp_path):
+    dest = tmp_path / "trimmed.mp4"
+    out = crop_video(TEST_VIDEO, dest, 139, 325, 200, 200,
+                     start=10.0, duration=20.0)
+    assert Path(out).exists()
+    info = probe_video(out)
+    assert (info["width"], info["height"]) == (200, 200)
+    assert 19 <= info["duration"] <= 21
+
+
+def test_crop_preview_with_trim_start(tmp_path):
+    # 58s into a 60s video: only ~2 seconds are left, so the preview
+    # must be ~2s, not 5s. That proves the trim start was honoured
+    # (the default 25% start would give a full 5s preview).
+    dest = tmp_path / "preview.mp4"
+    out = crop_preview(TEST_VIDEO, dest, 139, 325, 200, 200, start=58.0)
+    assert Path(out).exists()
+    info = probe_video(out)
+    assert (info["width"], info["height"]) == (200, 200)
+    assert 1.5 <= info["duration"] <= 2.5
+
+
+def test_crop_preview_no_trim_starts_at_quarter(tmp_path):
+    # No start given: the old behaviour (quarter into the video).
+    dest = tmp_path / "preview.mp4"
+    out = crop_preview(TEST_VIDEO, dest, 139, 325, 200, 200)
+    assert Path(out).exists()
+    info = probe_video(out)
     assert 4.5 <= info["duration"] <= 5.5
