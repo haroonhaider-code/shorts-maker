@@ -31,6 +31,31 @@
   var config = null;
   var eventSource = null;
 
+  /* ---------- Last-project restore (2026-12-11) ---------- */
+
+  // Navigating Main -> Batch/Crop -> Main used to wipe the video and
+  // clips table: the page kept no state at all, and the auto-saved
+  // project on disk could only come back through a manual Load.
+  // Now the project name is remembered in localStorage after Find
+  // Hooks (or a manual Load), and the page auto-restores it on load
+  // through the existing load endpoint - no re-transcription, the
+  // video + clips table come back exactly as they were. Deleting
+  // the remembered project forgets the pointer. All guarded: a
+  // browser without storage just skips the restore.
+  var CURRENT_PROJECT_KEY = "shortsMaker.currentProject";
+
+  function rememberCurrentProject(name) {
+    try { if (name) localStorage.setItem(CURRENT_PROJECT_KEY, name); } catch (e) { /* no storage */ }
+  }
+
+  function forgetCurrentProject() {
+    try { localStorage.removeItem(CURRENT_PROJECT_KEY); } catch (e) { /* no storage */ }
+  }
+
+  function currentProjectName() {
+    try { return localStorage.getItem(CURRENT_PROJECT_KEY) || ""; } catch (e) { return ""; }
+  }
+
   /* ---------- Fallback config (used only if GET /api/config fails) ---------- */
 
   var FALLBACK_CONFIG = {
@@ -290,6 +315,7 @@
 
   function handleFindHooksResult(result) {
     token = result.token || token;
+    if (result.project) rememberCurrentProject(result.project);
     if (result.status) setStatus(el("statusBox"), result.status, "success");
     setCompletion(completionLineFromStatus(result.status));
     renderClips(result.clips || []);
@@ -627,14 +653,51 @@
       .then(function (data) {
         if (data.error) throw new Error(data.error);
         token = data.token || token;
+        rememberCurrentProject(name);
         renderClips(data.clips || []);
         el("transcript").value = data.transcript || "";
+        if (data.video_name) {
+          videoFileName = data.video_name;
+          el("fileNameLine").textContent = "Selected: " + data.video_name;
+        }
         setStatus(el("statusBox"), data.status || ("Loaded project: " + (data.video_name || name)), "success");
         el("projectNote").textContent = "Loaded: " + name;
         setTrackerStep(2);
       })
       .catch(function (err) {
         el("projectNote").textContent = err.message || "Load failed. Try again.";
+      });
+  }
+
+  // Last-project restore: on page load, bring back the project the
+  // user was last working on (same load endpoint as the manual Load
+  // button, so the token, clips and transcript come back identical).
+  // A missing project (deleted on another tab) just forgets the
+  // pointer and leaves the empty state.
+  function restoreCurrentProject() {
+    var name = currentProjectName();
+    if (!name) return;
+    fetch("/api/projects/" + encodeURIComponent(name) + "/load", { method: "POST" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Load failed (HTTP " + res.status + ").");
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        token = data.token || token;
+        renderClips(data.clips || []);
+        el("transcript").value = data.transcript || "";
+        if (data.video_name) {
+          videoFileName = data.video_name;
+          el("fileNameLine").textContent = "Selected: " + data.video_name;
+        }
+        var select = el("savedProjects");
+        if (select) select.value = name;
+        setStatus(el("statusBox"), "Restored your last project: " + name, "success");
+        setTrackerStep(2);
+      })
+      .catch(function () {
+        forgetCurrentProject();
       });
   }
 
@@ -653,6 +716,7 @@
       .then(function (data) {
         if (data.error) throw new Error(data.error);
         el("projectNote").textContent = data.message || "Project deleted.";
+        if (name === currentProjectName()) forgetCurrentProject();
         refreshProjects();
       })
       .catch(function (err) {
@@ -696,6 +760,7 @@
     loadConfig();
     refreshMemes();
     refreshProjects();
+    restoreCurrentProject();
 
     el("platform").addEventListener("change", updatePlatformUI);
     el("clipDuration").addEventListener("change", function () {
