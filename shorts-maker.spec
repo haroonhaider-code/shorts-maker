@@ -17,6 +17,8 @@ Design notes (read before changing):
 - Entry point is launcher.py (not server.py): it starts uvicorn on
   127.0.0.1:8000 and opens the browser at the main page once ready.
 - web/ is bundled as data so the custom frontend + second page work.
+  That includes web/user-guide.pdf, linked as "User Guide" from every
+  page's nav, so the guide opens offline inside the installed app.
 - FFmpeg is NOT bundled: it must be installed on Windows and on PATH
   (same requirement as running from source). The app shows a clear
   error if ffmpeg is missing.
@@ -33,6 +35,12 @@ datas = [
 ]
 
 # Packages PyInstaller's analysis often misses in this stack.
+# NOTE: app.py imports several core modules ONLY through
+# importlib.import_module() (_try_import), which PyInstaller
+# cannot see statically. Without these entries the frozen bundle
+# silently falls back to app.py's built-in implementations
+# (fresh Whisper model per run, no transcript cache). List them
+# explicitly here.
 hiddenimports = [
     "uvicorn",
     "uvicorn.logging",
@@ -53,11 +61,28 @@ hiddenimports = [
     "gradio",
     "faster_whisper",
     "ctranslate2",
+    "onnxruntime",
     "librosa",
     "edge_tts",
     "yt_dlp",
     "multipart",
     "sse_starlette",
+    "core.probe",
+    "core.transcribe",
+    "core.hooks",
+    "core.clipper",
+    "core.audio_extract",
+    "core.captions",
+    "core.export",
+    "core.meme",
+    "core.photo",
+    "core.reframe",
+    "core.crop",
+    "core.batch",
+    "core.music",
+    "core.settings",
+    "core.topic_video",
+    "core.voiceover",
 ]
 
 a = Analysis(
