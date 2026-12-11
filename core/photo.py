@@ -70,6 +70,5 @@ def place_photo(video_path, photo_path, output_path, side="right",
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
-        tail = (result.stderr or "").strip().splitlines()[-5:]
-        raise RuntimeError("Photo placement failed: " + " | ".join(tail))
+        raise RuntimeError("Photo placement failed. Try again.")
     return str(output_path), True
