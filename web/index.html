@@ -238,8 +238,8 @@
 
   <!-- Step 3 -->
   <section class="card" aria-labelledby="step3-title">
-    <details class="accordion accordion-plain">
-      <summary><span class="summary-title">Step 3: Optional extras</span></summary>
+    <details class="accordion accordion-plain" open>
+      <summary><span class="summary-title">Step 3: Photo, Meme and extras (optional)</span></summary>
       <div class="accordion-body">
         <div class="field">
           <label for="photoInput">Optional photo (placed on one side of the frame)</label>
@@ -288,9 +288,17 @@
     <div class="field check-field">
       <label class="check-label">
         <input type="checkbox" id="coverTick">
-        <span>Save cover thumbnail (JPG, middle frame)</span>
+        <span>Save cover thumbnail (JPG)</span>
       </label>
       <p class="hint">Facebook Reels cover. Use this JPG as the cover image at upload time.</p>
+    </div>
+
+    <div class="field" id="coverPreviewWrap" hidden>
+      <label>Cover preview</label>
+      <img id="coverPreviewImg" alt="Cover thumbnail preview" hidden
+           style="max-width: 180px; width: 100%; border-radius: 8px; display: block;">
+      <p class="hint" id="coverPreviewNote"></p>
+      <button type="button" class="btn btn-secondary" id="coverRegenBtn">Regenerate cover</button>
     </div>
 
     <p class="safe-zone">Facebook safe zone: keep text in the top 70% and centre. Bottom 20% is covered by the caption and buttons, right side is covered by Like, Comment and Share.</p>
