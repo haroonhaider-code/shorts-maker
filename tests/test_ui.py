@@ -238,8 +238,16 @@ def test_clip_duration_options():
     # plain path without it. Either way the value must be the cut clip.
     if isinstance(path, dict):
         path = path.get("value")
-    assert path is not None and "preview_clip.mp4" in path
+    assert path is not None and "preview_" in path \
+        and path.endswith(".mp4")
     assert "Previewing only this clip" in note
+    # Unique per call: the old fixed preview_clip.mp4 meant two
+    # previews overwrote each other mid-stream.
+    path2, _note2 = app.handle_preview_clip(
+        state, ["Clip 2 - 0:30 to 1:00 - Score 40"])
+    if isinstance(path2, dict):
+        path2 = path2.get("value")
+    assert path2 is not None and path2 != path
     # Auto-save: Find Hooks saves a project, Load restores it,
     # Delete removes it (project JSON + saved video copy).
     state, status, rows, t, p, n = app.handle_find_hooks(
@@ -333,3 +341,217 @@ def test_score_clips_prefers_two_good_clips_over_one_best():
     # The two clips together must beat the single best window.
     best_single = max(c["score"] for c in clips)
     assert sum(c["score"] for c in clips) > best_single
+
+
+def test_score_clips_reasons_differ_across_clips():
+    # Regression (2026-12-11, Haroon's 6:52 video): every clip said
+    # "Loud opening" with near-identical scores, because the reason
+    # came from a single loudness threshold (audio >= 60) and the
+    # text reasons in core/hooks.py were never surfaced. Reasons
+    # must now reflect the text signal in each window, so they
+    # differ across clips on a video with varied speech.
+    # Loud everywhere, so the audio label alone would be identical.
+    rms = [80.0] * 120
+    words = [
+        # Window 0-30: a question + a strong keyword.
+        {"text": "What", "start": 2.0, "end": 2.5},
+        {"text": "is", "start": 2.5, "end": 3.0},
+        {"text": "the", "start": 3.0, "end": 3.5},
+        {"text": "secret?", "start": 3.5, "end": 4.0},
+        # Window 30-60: a number in the opening line.
+        {"text": "Here", "start": 32.0, "end": 32.5},
+        {"text": "are", "start": 32.5, "end": 33.0},
+        {"text": "3", "start": 33.0, "end": 33.5},
+        {"text": "steps", "start": 33.5, "end": 34.0},
+        {"text": "for", "start": 34.0, "end": 34.5},
+        {"text": "you.", "start": 34.5, "end": 35.0},
+        # Window 60-90: a plain statement, no hook signal.
+        {"text": "This", "start": 62.0, "end": 62.5},
+        {"text": "is", "start": 62.5, "end": 63.0},
+        {"text": "just", "start": 63.0, "end": 63.5},
+        {"text": "a", "start": 63.5, "end": 64.0},
+        {"text": "normal", "start": 64.0, "end": 64.5},
+        {"text": "day", "start": 64.5, "end": 65.0},
+        {"text": "at", "start": 65.0, "end": 65.5},
+        {"text": "home.", "start": 65.5, "end": 66.0},
+        # Window 90-120: emphatic delivery + a strong keyword.
+        {"text": "Stop!", "start": 92.0, "end": 92.5},
+        {"text": "Never", "start": 92.5, "end": 93.0},
+        {"text": "make", "start": 93.0, "end": 93.5},
+        {"text": "this", "start": 93.5, "end": 94.0},
+        {"text": "mistake!", "start": 94.0, "end": 94.5},
+    ]
+    clips = app.score_clips(120.0, rms, words, clip_len=30.0)
+    assert len(clips) >= 3, clips
+    reasons = [c["reason"] for c in clips]
+    # No clip may be just the bare loudness label any more: every
+    # window with speech must carry its text reason.
+    assert not any(r == "Loud opening" for r in reasons), reasons
+    assert not any(r == "Steady audio" for r in reasons), reasons
+    # Reasons must actually differ across clips.
+    assert len(set(reasons)) >= 3, reasons
+    joined = " | ".join(reasons)
+    assert "Opens with a question" in joined, reasons
+    assert "Contains a number" in joined, reasons
+    # Scores are unchanged by the reason fix: every clip is still
+    # scored from the same audio + text numbers.
+    assert all(0.0 <= c["score"] <= 100.0 for c in clips), clips
+
+
+def test_score_clips_stores_audio_for_reason_refresh():
+    # score_clips must carry the audio value, so a saved project
+    # can recompute its reasons on load (see _refresh_reasons).
+    rms = [80.0] * 60
+    clips = app.score_clips(60.0, rms, [], clip_len=30.0)
+    assert clips, clips
+    assert all("audio" in c for c in clips), clips
+    assert all(c["audio"] >= 60 for c in clips), clips
+
+
+def test_refresh_reasons_upgrades_old_saved_project():
+    # A project saved before the reason fix has every clip saying
+    # "Loud opening" and no stored audio value: it keeps its stored
+    # reason (nothing to recompute from). A project saved WITH the
+    # audio value gets its reasons recomputed from the words.
+    words = [
+        {"text": "What", "start": 2.0, "end": 2.5},
+        {"text": "is", "start": 2.5, "end": 3.0},
+        {"text": "the", "start": 3.0, "end": 3.5},
+        {"text": "secret?", "start": 3.5, "end": 4.0},
+        {"text": "Here", "start": 32.0, "end": 32.5},
+        {"text": "are", "start": 32.5, "end": 33.0},
+        {"text": "3", "start": 33.0, "end": 33.5},
+        {"text": "steps", "start": 33.5, "end": 34.0},
+        {"text": "for", "start": 34.0, "end": 34.5},
+        {"text": "you.", "start": 34.5, "end": 35.0},
+    ]
+    old_state = {
+        "video": "x.mp4", "words": words,
+        "candidates": [
+            {"start": 0.0, "end": 30.0, "score": 80.0,
+             "reason": "Loud opening"},
+            {"start": 30.0, "end": 60.0, "score": 79.0,
+             "reason": "Loud opening"},
+        ],
+        "transcript": "",
+    }
+    app._refresh_reasons(old_state)
+    # No stored audio: reasons stay exactly as saved.
+    assert [c["reason"] for c in old_state["candidates"]] == [
+        "Loud opening", "Loud opening"]
+    new_state = {
+        "video": "x.mp4", "words": words,
+        "candidates": [
+            {"start": 0.0, "end": 30.0, "score": 80.0,
+             "reason": "Loud opening", "audio": 80.0},
+            {"start": 30.0, "end": 60.0, "score": 79.0,
+             "reason": "Loud opening", "audio": 80.0},
+        ],
+        "transcript": "",
+    }
+    app._refresh_reasons(new_state)
+    reasons = [c["reason"] for c in new_state["candidates"]]
+    assert reasons[0] != reasons[1], reasons
+    assert "Opens with a question" in reasons[0], reasons
+    assert "Contains a number" in reasons[1], reasons
+
+
+def test_refresh_reasons_recomputes_audio_for_old_project():
+    # An old save (before the reason fix) has candidates with no
+    # "audio" value and every reason "Steady audio" / "Loud opening".
+    # Loading it must recompute the audio value from the saved video
+    # itself and refresh the reasons - Haroon's already-saved 6:52
+    # video must show varied reasons without re-running Find Hooks.
+    # The old-style project is built here (not taken from the shared
+    # fixture, whose content other runs may rewrite). Its saved video
+    # copy is also built here from the shared fixture: depending on a
+    # leftover storage/videos file from an earlier manual run made
+    # this test fail on a clean checkout / after storage cleanup.
+    import json
+    import shutil
+
+    fixture = app.Path(app.__file__).parent / "storage" / "test_video.mp4"
+    assert fixture.is_file(), "missing fixture video %s" % fixture
+    video_copy = app.VIDEOS_DIR / "test_refresh_old_project.mp4"
+    app.VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copy(str(fixture), str(video_copy))
+    video = str(video_copy)
+    words = [
+        {"text": "What", "start": 2.0, "end": 2.5},
+        {"text": "is", "start": 2.5, "end": 3.0},
+        {"text": "the", "start": 3.0, "end": 3.5},
+        {"text": "secret?", "start": 3.5, "end": 4.0},
+        {"text": "Here", "start": 32.0, "end": 32.5},
+        {"text": "are", "start": 32.5, "end": 33.0},
+        {"text": "3", "start": 33.0, "end": 33.5},
+        {"text": "steps", "start": 33.5, "end": 34.0},
+        {"text": "for", "start": 34.0, "end": 34.5},
+        {"text": "you.", "start": 34.5, "end": 35.0},
+    ]
+    data = {
+        "video": video,
+        "stem": "test_refresh_old_project",
+        "file_size": app.Path(video).stat().st_size,
+        "file_mtime_ns": app.Path(video).stat().st_mtime_ns,
+        "platform": "YouTube Shorts",
+        "clip_duration": "30 seconds",
+        "words": words,
+        "candidates": [
+            {"start": 0.0, "end": 30.0, "score": 80.0,
+             "reason": "Loud opening"},
+            {"start": 30.0, "end": 60.0, "score": 79.0,
+             "reason": "Loud opening"},
+        ],
+        "transcript": " ".join(w["text"] for w in words),
+        "saved_at": "2026-12-10 00:00:00",
+    }
+    name = "test_refresh_old_project"
+    copy_path = app.PROJECTS_DIR / (name + ".json")
+    try:
+        copy_path.write_text(json.dumps(data), encoding="utf-8")
+        state, status, rows, transcript, _preview, _note = (
+            app.handle_load_project(name))
+        assert state["candidates"], state
+        assert all("audio" in c for c in state["candidates"]), state
+        reasons = [c["reason"] for c in state["candidates"]]
+        assert reasons[0] != reasons[1], reasons
+        assert "Opens with a question" in reasons[0], reasons
+        assert "Contains a number" in reasons[1], reasons
+        # The upgraded project was saved back: a second load is
+        # instant (audio already stored) and shows the same reasons.
+        state2, _s, _r, _t, _p, _n = app.handle_load_project(name)
+        assert [c["reason"] for c in state2["candidates"]] == reasons
+        assert all("audio" in c for c in state2["candidates"])
+    finally:
+        copy_path.unlink(missing_ok=True)
+        video_copy.unlink(missing_ok=True)
+        (app.CACHE_DIR / "test_refresh_old_project.wav").unlink(
+            missing_ok=True)
+
+
+def test_download_youtube_rejects_w_prefix_host():
+    # removeprefix, not lstrip: "w.youtube.com" used to pass the
+    # host check (lstrip strips any leading w/. chars). Only the
+    # exact www. prefix may be stripped.
+    for bad in ("https://w.youtube.com/watch?v=x",
+                "https://ww.youtube.com/watch?v=x",
+                "https://youtube.com.evil.com/watch?v=x",
+                "https://youtube.com@evil.com/watch?v=x"):
+        with pytest.raises(ValueError) as exc:
+            app.download_youtube(bad)
+        assert "YouTube URL" in str(exc.value), (bad, exc.value)
+
+
+def test_download_youtube_finds_venv_yt_dlp(monkeypatch):
+    # yt-dlp is installed in this venv but the venv bin dir is not
+    # on PATH when the server starts as `python server.py`, so
+    # shutil.which finds nothing. The download must still find it
+    # next to the running interpreter instead of reporting
+    # "not installed". Deno/Node is present (/usr/bin/node), so the
+    # failure must come from the yt-dlp run itself, not the checks.
+    monkeypatch.setattr(app.shutil, "which",
+                        lambda name: "/usr/bin/node" if name == "node"
+                        else None)
+    with pytest.raises(ValueError) as exc:
+        app.download_youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert "not installed" not in str(exc.value), exc.value
