@@ -542,16 +542,138 @@ def test_download_youtube_rejects_w_prefix_host():
         assert "YouTube URL" in str(exc.value), (bad, exc.value)
 
 
-def test_download_youtube_finds_venv_yt_dlp(monkeypatch):
-    # yt-dlp is installed in this venv but the venv bin dir is not
-    # on PATH when the server starts as `python server.py`, so
-    # shutil.which finds nothing. The download must still find it
-    # next to the running interpreter instead of reporting
-    # "not installed". Deno/Node is present (/usr/bin/node), so the
-    # failure must come from the yt-dlp run itself, not the checks.
+class _FakeYoutubeDL:
+    """Stand-in for yt_dlp.YoutubeDL: records opts, writes the
+    output file instead of hitting the network."""
+    last_opts = None
+    fail_with = None
+
+    def __init__(self, opts):
+        _FakeYoutubeDL.last_opts = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def download(self, urls):
+        if _FakeYoutubeDL.fail_with is not None:
+            raise _FakeYoutubeDL.fail_with
+        out = Path(_FakeYoutubeDL.last_opts["outtmpl"]
+                   .replace("%(ext)s", "mp4"))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"fake video")
+
+
+def _mock_youtube_dl(monkeypatch, fail_with=None):
+    import yt_dlp
+    _FakeYoutubeDL.last_opts = None
+    _FakeYoutubeDL.fail_with = fail_with
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", _FakeYoutubeDL)
+
+
+def test_download_youtube_uses_library_no_executable(monkeypatch):
+    # The PyInstaller bundle ships the yt_dlp package but no
+    # yt-dlp.exe, so the download must use the library and never
+    # require the executable (Haroon's laptop, 2026-12-11:
+    # "yt-dlp is not installed yet" on every YouTube download).
     monkeypatch.setattr(app.shutil, "which",
-                        lambda name: "/usr/bin/node" if name == "node"
+                        lambda name: "/usr/bin/deno" if name == "deno"
                         else None)
+    _mock_youtube_dl(monkeypatch)
+    result = app.download_youtube(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    try:
+        assert Path(result).is_file()
+        opts = _FakeYoutubeDL.last_opts
+        assert opts["format"] == "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]"
+        assert opts["js_runtimes"] == {"deno": {"path": "/usr/bin/deno"}}
+        assert opts["outtmpl"].endswith(".%(ext)s")
+        assert "downloaded_" in opts["outtmpl"]
+    finally:
+        Path(result).unlink(missing_ok=True)
+
+
+def test_download_youtube_missing_js_runtime(monkeypatch):
+    # No deno/node on PATH and no known Deno folder: the error
+    # must say plainly that Deno is needed and how to install it.
+    monkeypatch.setattr(app.shutil, "which", lambda name: None)
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    _mock_youtube_dl(monkeypatch)
     with pytest.raises(ValueError) as exc:
         app.download_youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-    assert "not installed" not in str(exc.value), exc.value
+    assert "Deno" in str(exc.value), exc.value
+    assert "winget install DenoLand.Deno" in str(exc.value), exc.value
+
+
+def test_download_youtube_deno_known_folder(monkeypatch, tmp_path):
+    # The installer auto-installs Deno via winget, but a running
+    # app may not see the updated PATH yet. Deno in its known
+    # folder (%USERPROFILE%\.deno\bin) must still be found and its
+    # full path passed to yt-dlp.
+    deno = tmp_path / ".deno" / "bin" / "deno.exe"
+    deno.parent.mkdir(parents=True)
+    deno.write_bytes(b"fake deno")
+    monkeypatch.setattr(app.shutil, "which", lambda name: None)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    _mock_youtube_dl(monkeypatch)
+    result = app.download_youtube(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    try:
+        assert _FakeYoutubeDL.last_opts["js_runtimes"] == {
+            "deno": {"path": str(deno)}}
+    finally:
+        Path(result).unlink(missing_ok=True)
+
+
+def test_export_thumbnail_position(monkeypatch, tmp_path):
+    # Cover frame position: fraction through the clip, default
+    # middle (0.5). Regenerate passes other positions so a blink /
+    # blur middle frame can be replaced (Haroon, 2026-12-11).
+    calls = []
+
+    def fake_run(cmd):
+        calls.append(cmd)
+        Path(cmd[-1]).write_bytes(b"fake jpg")
+        return 0, "", ""
+
+    monkeypatch.setattr(app, "_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(app, "_run", fake_run)
+    clip = {"start": 10.0, "end": 30.0}
+
+    app.export_thumbnail("video.mp4", clip, tmp_path / "a.jpg")
+    assert calls[-1][calls[-1].index("-ss") + 1] == "20.0"  # middle
+
+    app.export_thumbnail("video.mp4", clip, tmp_path / "b.jpg",
+                         position=0.25)
+    assert calls[-1][calls[-1].index("-ss") + 1] == "15.0"
+
+    app.export_thumbnail("video.mp4", clip, tmp_path / "c.jpg",
+                         position=0.9)
+    assert calls[-1][calls[-1].index("-ss") + 1] == "28.0"
+
+    # Out-of-range positions clamp instead of seeking outside.
+    app.export_thumbnail("video.mp4", clip, tmp_path / "d.jpg",
+                         position=5)
+    assert calls[-1][calls[-1].index("-ss") + 1] == "30.0"
+
+
+def test_download_youtube_error_is_generic(monkeypatch):
+    # A DownloadError can contain local paths; the user-facing
+    # message must stay generic and leak nothing.
+    import yt_dlp.utils
+    monkeypatch.setattr(app.shutil, "which",
+                        lambda name: "/usr/bin/deno" if name == "deno"
+                        else None)
+    _mock_youtube_dl(
+        monkeypatch,
+        fail_with=yt_dlp.utils.DownloadError(
+            "ERROR: unable to write /home/someone/secret/file.mp4"))
+    with pytest.raises(ValueError) as exc:
+        app.download_youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert str(exc.value) == ("YouTube download failed. Use your own "
+                              "or permitted videos only.")
+    assert "secret" not in str(exc.value)
