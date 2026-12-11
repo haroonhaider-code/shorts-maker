@@ -267,7 +267,7 @@ var
   BaseDir, PkgDir: String;
 begin
   Result := False;
-  if FileExists(ExpandConstant('{userprofile}\.deno\bin\deno.exe')) then
+  if FileExists(ExpandConstant('{%USERPROFILE}\.deno\bin\deno.exe')) then
   begin
     Result := True;
     Exit;
