@@ -36,15 +36,26 @@ class AudioExtractError(Exception):
 
 
 def _default_wav_path(video_path, sample_rate, channels):
-    """Stable cache path for the extracted WAV of one video."""
+    """Stable cache path for the extracted WAV of one video.
+
+    Keyed by absolute path + file size + mtime: a size/mtime-free
+    key is WRONG, because a different video written over the same
+    path (e.g. a new YouTube download replacing downloaded.mp4)
+    would silently reuse the old video's audio.
+    """
     code_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cache_dir = os.path.join(code_dir, "storage", "cache")
     os.makedirs(cache_dir, exist_ok=True)
     stem = os.path.splitext(os.path.basename(video_path))[0]
     stem = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in stem) or "audio"
-    key = hashlib.sha256(
-        f"{os.path.abspath(video_path)}|{sample_rate}|{channels}".encode()
-    ).hexdigest()[:12]
+    try:
+        stat = os.stat(video_path)
+        fingerprint = (f"{os.path.abspath(video_path)}|{stat.st_size}|"
+                       f"{stat.st_mtime_ns}|{sample_rate}|{channels}")
+    except OSError:
+        fingerprint = (f"{os.path.abspath(video_path)}|{sample_rate}|"
+                       f"{channels}")
+    key = hashlib.sha256(fingerprint.encode()).hexdigest()[:12]
     return os.path.join(cache_dir, f"{stem}_{key}_{sample_rate}hz.wav")
 
 
@@ -99,9 +110,11 @@ def extract_audio(video_path, wav_path=None, sample_rate=16000, channels=1):
             "Audio extraction timed out. The video may be very long or corrupt."
         )
     if proc.returncode != 0 or not os.path.isfile(wav_path):
-        detail = (proc.stderr or "").strip().splitlines()
-        detail = detail[-1] if detail else "FFmpeg failed."
-        raise AudioExtractError(f"Could not extract audio from this video. {detail}")
+        # Never surface FFmpeg stderr: it contains the local file
+        # path and raw tool output.
+        raise AudioExtractError(
+            "Could not extract audio from this video. "
+            "The file may be corrupt or in an unsupported format.")
 
     return wav_path
 
