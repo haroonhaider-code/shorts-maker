@@ -151,3 +151,17 @@ def test_crop_preview_no_trim_starts_at_quarter(tmp_path):
     assert Path(out).exists()
     info = probe_video(out)
     assert 4.5 <= info["duration"] <= 5.5
+
+
+def test_crop_page_trim_accepts_mm_ss():
+    # Haroon, 2026-12-11: a 10-minute video meant converting minutes
+    # to seconds by hand. The Crop page must accept player-style
+    # times (3:00, 4:30) as well as plain seconds.
+    web = Path(__file__).parent.parent / "web"
+    html = (web / "crop.html").read_text(encoding="utf-8")
+    js = (web / "crop.js").read_text(encoding="utf-8")
+    assert "Start time" in html and "e.g. 3:00" in html
+    assert "End time" in html and "e.g. 4:30" in html
+    assert "function parseTrimTime" in js
+    assert "parseTrimTime($(\"trimStart\").value)" in js
+    assert "parseTrimTime($(\"trimEnd\").value)" in js
