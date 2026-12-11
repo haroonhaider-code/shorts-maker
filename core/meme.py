@@ -42,10 +42,10 @@ def list_memes():
 
 
 def _run(cmd):
+    """Run FFmpeg. Generic error only: stderr holds local paths."""
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
-        tail = (result.stderr or "").strip().splitlines()[-5:]
-        raise RuntimeError("Meme insert failed: " + " | ".join(tail))
+        raise RuntimeError("Meme insert failed. Try again.")
     return result
 
 
@@ -95,7 +95,7 @@ def insert_meme(main_path, meme_path, output_path, insert_at=3.0,
     try:
         duration = float(probe.stdout.strip())
     except ValueError:
-        raise RuntimeError("Could not read duration of: " + str(main_path))
+        raise RuntimeError("Could not read the duration of the video.")
     insert_at = max(0.0, min(float(insert_at), max(0.0, duration - 0.5)))
 
     with tempfile.TemporaryDirectory() as tmp:
