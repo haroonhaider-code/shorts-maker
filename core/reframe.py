@@ -21,13 +21,14 @@ TARGET_H = 1920
 
 
 def _run(cmd):
-    """Run an FFmpeg/ffprobe command, raise a readable error on failure."""
+    """Run an FFmpeg/ffprobe command, raise a readable error on failure.
+
+    Generic message only: the old version appended the command head
+    (which contains the input path) and FFmpeg stderr to the error.
+    """
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
-        tail = (result.stderr or "").strip().splitlines()[-5:]
-        raise RuntimeError(
-            "FFmpeg failed: " + " ".join(cmd[:4]) + " | " + " | ".join(tail)
-        )
+        raise RuntimeError("FFmpeg failed. Try again with a different video.")
     return result
 
 
@@ -40,7 +41,7 @@ def get_dimensions(path):
     data = json.loads(result.stdout)
     streams = data.get("streams", [])
     if not streams:
-        raise RuntimeError("No video stream found in: " + str(path))
+        raise RuntimeError("No video stream found in this file.")
     return int(streams[0]["width"]), int(streams[0]["height"])
 
 
