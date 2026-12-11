@@ -762,6 +762,15 @@ class PreviewRequest(BaseModel):
     end_adj: str | None = ""
 
 
+class CoverPreviewRequest(BaseModel):
+    token: str
+    clip_index: int
+    # Fraction through the clip (0 = first frame, 0.5 = middle,
+    # 1 = last frame). Regenerate cycles through positions.
+    position: float = 0.5
+    video_size: str = "9:16 Reel - 1080x1920"
+
+
 class TranscriptRequest(BaseModel):
     token: str
     transcript: str = ""
@@ -780,6 +789,10 @@ class ExportRequest(BaseModel):
     meme_tick: bool = False
     meme_choice: str = ""
     cover_tick: bool = False
+    # Fraction through the clip for the cover frame (0.5 = middle);
+    # the Step 4 cover preview / Regenerate button sets this so the
+    # exported cover JPG matches the frame the user last saw.
+    cover_position: float = 0.5
     video_size: str = "9:16 Reel - 1080x1920"
     music_id: str | None = None
     music_tick: bool = False
@@ -1394,6 +1407,47 @@ def preview(body: PreviewRequest):
     return {"preview_url": url, "note": note}
 
 
+@app.post("/api/cover-preview")
+def cover_preview(body: CoverPreviewRequest):
+    """Generate the cover JPG for the selected clip at the given
+    position (fraction through the clip) and return its /media/
+    URL, so Step 4 can preview it and Regenerate can try another
+    frame before export. Unique filename per call: the browser
+    must never show a cached older preview."""
+    state = STATES.get(body.token)
+    if state is None:
+        return JSONResponse(
+            status_code=404,
+            content={"error": "Project not found. Run Find Hooks first."})
+    candidates = state.get("candidates") or []
+    if body.clip_index < 0 or body.clip_index >= len(candidates):
+        return JSONResponse(status_code=400,
+                            content={"error": "Invalid clip index."})
+    try:
+        position = float(body.position)
+    except (TypeError, ValueError):
+        position = -1.0
+    if not (0.0 <= position <= 1.0):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Cover position must be between 0 and 1."})
+    out_dir = app_module.OUTPUT_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / ("cover_preview_%s.jpg" % uuid.uuid4().hex[:8])
+    try:
+        app_module.export_thumbnail(
+            state["video"], candidates[body.clip_index], out_path,
+            video_size=body.video_size, position=position)
+    except ValueError as exc:
+        return JSONResponse(status_code=200,
+                            content={"error": str(exc)})
+    url = _media_url(out_path)
+    if url is None:
+        return JSONResponse(status_code=200,
+                            content={"error": "Cover preview failed."})
+    return {"cover_url": url, "position": position}
+
+
 @app.post("/api/transcript")
 def save_transcript(body: TranscriptRequest):
     """Save the edited transcript text (SRT uses the edited text).
@@ -1534,6 +1588,14 @@ def export(body: ExportRequest):
     export_kwargs = {}
     if _HANDLE_EXPORT_ACCEPTS_MUSIC_VOLUME:
         export_kwargs["music_volume"] = music_volume
+    # Cover frame position from the Step 4 preview (fraction
+    # through the clip); anything invalid falls back to the middle.
+    try:
+        cover_position = float(body.cover_position)
+    except (TypeError, ValueError):
+        cover_position = 0.5
+    if not (0.0 <= cover_position <= 1.0):
+        cover_position = 0.5
     (video, srt, status, titles, cover) = app_module.handle_export(
         state, selected, body.start_adj, body.end_adj,
         body.captions_on and not word_by_word, body.caption_style,
@@ -1542,6 +1604,7 @@ def export(body: ExportRequest):
         body.cover_tick, body.video_size,
         music_tick=(body.music_tick and not music_mix_after),
         music_path=(music_path if not music_mix_after else None),
+        cover_position=cover_position,
         **export_kwargs)
     if isinstance(status, str) and status.startswith("Error:"):
         return {"error": status}
