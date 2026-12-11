@@ -47,6 +47,7 @@ _sanitize_no_proxy()
 
 import importlib
 import json
+import hashlib
 import math
 import re
 import shutil
@@ -54,6 +55,7 @@ import struct
 import subprocess
 import sys
 import time
+import uuid
 import wave
 from pathlib import Path
 
@@ -116,10 +118,12 @@ def save_project(state, platform="YouTube Shorts", clip_duration="30 seconds"):
     try:
         video_path = Path(str(state["video"]))
         size = video_path.stat().st_size if video_path.exists() else 0
+        mtime_ns = video_path.stat().st_mtime_ns if video_path.exists() else 0
         data = {
             "video": str(state["video"]),
             "stem": _safe_stem(video_path.name),
             "file_size": size,
+            "file_mtime_ns": mtime_ns,
             "platform": platform,
             "clip_duration": clip_duration,
             "words": state.get("words", []),
@@ -128,8 +132,12 @@ def save_project(state, platform="YouTube Shorts", clip_duration="30 seconds"):
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         path = PROJECTS_DIR / (data["stem"] + ".json")
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                        encoding="utf-8")
+        # Atomic write: a concurrent save (or a crash mid-write) must
+        # never leave a half-written project file behind.
+        tmp_path = path.with_name(path.name + ".tmp")
+        tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                            encoding="utf-8")
+        os.replace(tmp_path, path)
         return str(path)
     except Exception:
         return None
@@ -137,16 +145,19 @@ def save_project(state, platform="YouTube Shorts", clip_duration="30 seconds"):
 
 def load_project(video_path):
     """Load an auto-saved project for a video, or None.
-    Matches by stem + file size, so a different video with the same
-    name does not restore stale clips."""
+    Matches by stem + file size + mtime, so a different video with
+    the same name (or the same name re-downloaded) does not restore
+    stale clips."""
     try:
         path = Path(str(video_path))
         project_file = PROJECTS_DIR / (_safe_stem(path.name) + ".json")
         if not project_file.exists():
             return None
         data = json.loads(project_file.read_text(encoding="utf-8"))
-        if data.get("file_size") and path.exists():
-            if int(data["file_size"]) != int(path.stat().st_size):
+        if path.exists():
+            if data.get("file_size") and int(data["file_size"]) != int(path.stat().st_size):
+                return None
+            if data.get("file_mtime_ns") and int(data["file_mtime_ns"]) != int(path.stat().st_mtime_ns):
                 return None
         if not data.get("candidates"):
             return None
@@ -267,7 +278,6 @@ def _try_import(name):
 core_probe = _try_import("core.probe")
 core_transcribe = _try_import("core.transcribe")
 core_hooks = _try_import("core.hooks")
-core_clipper = _try_import("core.clipper")
 core_reframe = _try_import("core.reframe")
 core_captions = _try_import("core.captions")
 core_export = _try_import("core.export")
@@ -327,8 +337,10 @@ def probe_video(path):
     rc, out, err = _run([_ffprobe(), "-v", "error", "-show_format",
                          "-show_streams", "-of", "json", path])
     if rc != 0:
+        # Never show ffprobe's stderr: it contains the local file
+        # path and raw tool output, not a user-readable message.
         raise ValueError("Could not read this video. "
-                         "Unsupported format? Error: " + (err or out)[:300])
+                         "Unsupported format?")
     data = json.loads(out)
     duration = 0.0
     width = height = 0
@@ -352,7 +364,10 @@ def extract_wav(video_path, wav_path):
     rc, _, err = _run([_ffmpeg(), "-y", "-v", "error", "-i", str(video_path),
                        "-vn", "-ac", "1", "-ar", "16000", str(wav_path)])
     if rc != 0 or not os.path.isfile(wav_path):
-        raise ValueError("Could not extract audio from the video. " + err[:300])
+        # FFmpeg stderr can contain the local file path; keep the
+        # message generic.
+        raise ValueError("Could not extract audio from the video. "
+                         "The file may be corrupt or in an unsupported format.")
     return str(wav_path)
 
 
@@ -398,22 +413,87 @@ TRANSCRIBE_MODELS = {
 }
 
 
+def _transcript_cache_file(video_path, language, model_size):
+    """Cache file for one video + language + model size.
+
+    Keyed by stem + file size + mtime + normalised language +
+    model size (same fingerprinting as core/transcribe.py).
+    A stem-only name is WRONG: a different video with the same
+    name, or a language / model switch, would silently reuse a
+    stale transcript.
+    """
+    try:
+        st = Path(video_path).stat()
+        fingerprint = "%s|%d|%d" % (os.path.abspath(str(video_path)),
+                                    st.st_size, st.st_mtime_ns)
+    except OSError:
+        fingerprint = os.path.abspath(str(video_path))
+    lang_code = {"Urdu": "ur", "Hindi": "hi",
+                 "English": "en"}.get(language, "auto")
+    key = hashlib.sha256(
+        ("%s|%s|%s" % (fingerprint, lang_code, model_size)).encode()
+    ).hexdigest()[:12]
+    stem = _safe_stem(Path(video_path).name)
+    return CACHE_DIR / ("%s_%s.transcript.json" % (stem, key))
+
+
+def _write_cache_atomic(path, data):
+    """Write a JSON cache file atomically (temp file + replace), so
+    a concurrent reader never sees a half-written file."""
+    tmp_path = Path(str(path) + ".tmp")
+    tmp_path.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
+_FALLBACK_MODELS = {}
+
+
+def _fallback_whisper_model(model_size):
+    """Fallback-path Whisper model, cached per size. Loading the
+    model on every Find Hooks click is far too slow, and a second
+    load would also waste ~2 GB of RAM. Only used when
+    core.transcribe cannot be imported at all."""
+    if model_size in _FALLBACK_MODELS:
+        return _FALLBACK_MODELS[model_size]
+    from faster_whisper import WhisperModel
+    model = WhisperModel(model_size, device="cpu", compute_type="int8")
+    _FALLBACK_MODELS[model_size] = model
+    return model
+
+
+def _wav_to_array(wav_path):
+    """Decode a 16 kHz mono 16-bit WAV (as extract_wav produces it)
+    to a float32 NumPy array, for faster-whisper. The model must
+    NEVER be given a file path: faster-whisper's file decoding uses
+    av, which breaks on the pinned versions (see core/transcribe.py).
+    """
+    with wave.open(str(wav_path), "rb") as wav:
+        n_channels = wav.getnchannels()
+        rate = wav.getframerate()
+        raw = wav.readframes(wav.getnframes())
+    if np is None:
+        raise RuntimeError("numpy is not available for transcription.")
+    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if n_channels > 1:
+        samples = samples.reshape(-1, n_channels).mean(axis=1)
+    if rate != 16000:
+        raise RuntimeError("Expected a 16 kHz WAV file.")
+    return samples.astype(np.float32)
+
+
 def transcribe_cached(video_path, language, model_size="small"):
     """Transcribe once, cache per video. Returns (words, note).
     words: list of {"start": float, "end": float, "text": str}.
     Never crashes if Whisper is missing - returns ([], note) instead."""
-    stem = Path(video_path).stem
-    cache_file = CACHE_DIR / (stem + ".transcript.json")
-    # Legacy cache: older runs saved stem_transcript.json with
-    # {"words": [{"word": ...}]} instead of {"words": [{"text": ...}]}.
-    # Accept both names and both keys, so a cached transcript is
-    # never lost to a filename mismatch (Team C finding).
-    cache_files = [cache_file, CACHE_DIR / (stem + "_transcript.json")]
-    for legacy_file in cache_files:
-        if not legacy_file.exists():
-            continue
+    cache_file = _transcript_cache_file(video_path, language, model_size)
+    # Legacy cache: older runs saved stem.transcript.json /
+    # stem_transcript.json keyed on the bare stem only. Those files
+    # are deliberately NOT read any more: a different video with
+    # the same name would silently reuse the wrong transcript.
+    # Only the fingerprinted file below is trusted.
+    if cache_file.exists():
         try:
-            data = json.loads(legacy_file.read_text(encoding="utf-8"))
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
             words = [{"start": float(w["start"]), "end": float(w["end"]),
                       "text": str(w.get("text") or w.get("word") or "")}
                      for w in data.get("words", [])]
@@ -427,17 +507,16 @@ def transcribe_cached(video_path, language, model_size="small"):
                                                model_size=model_size)
             words = [{"start": float(w["start"]), "end": float(w["end"]),
                       "text": str(w["text"])} for w in words]
-            cache_file.write_text(json.dumps({"words": words}),
-                                  encoding="utf-8")
+            _write_cache_atomic(cache_file, {"words": words})
             return words, "Transcribed with core.transcribe."
-        except Exception as exc:  # noqa: BLE001 - fall through to whisper
-            note = "core.transcribe failed (%s). " % exc
+        except Exception:  # noqa: BLE001 - fall through to whisper
+            note = "core.transcribe failed. "
         else:
             note = ""
     else:
         note = ""
     try:
-        from faster_whisper import WhisperModel
+        from faster_whisper import WhisperModel  # noqa: F401 - import check
     except Exception:
         return [], (note + "Whisper model is not available yet. "
                    "Hook scoring will use audio only. "
@@ -446,7 +525,7 @@ def transcribe_cached(video_path, language, model_size="small"):
     try:
         lang = None if language == "auto" else {"Urdu": "ur", "Hindi": "hi",
                                                  "English": "en"}.get(language)
-        model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        model = _fallback_whisper_model(model_size)
         # Same VAD speed-up as core/transcribe (audit 2026-12-10):
         # guarded, because vad_filter needs onnxruntime.
         try:
@@ -454,19 +533,32 @@ def transcribe_cached(video_path, language, model_size="small"):
             _use_vad = True
         except ImportError:
             _use_vad = False
-        segments, _ = model.transcribe(str(video_path), language=lang,
-                                       word_timestamps=True,
-                                       vad_filter=_use_vad)
-        words = []
-        for seg in segments:
-            for w in (seg.words or []):
-                words.append({"start": float(w.start), "end": float(w.end),
-                              "text": str(w.word).strip()})
-        cache_file.write_text(json.dumps({"words": words}), encoding="utf-8")
+        # Extract the WAV first and pass a NumPy array, never the
+        # video file path (see _wav_to_array).
+        wav_path = CACHE_DIR / ("fallback_%s.wav" % uuid.uuid4().hex[:8])
+        try:
+            extract_wav(video_path, wav_path)
+            audio = _wav_to_array(wav_path)
+            segments, _ = model.transcribe(audio, language=lang,
+                                           word_timestamps=True,
+                                           vad_filter=_use_vad)
+            words = []
+            for seg in segments:
+                for w in (seg.words or []):
+                    words.append({"start": float(w.start), "end": float(w.end),
+                                  "text": str(w.word).strip()})
+        finally:
+            try:
+                wav_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+        _write_cache_atomic(cache_file, {"words": words})
         return words, note + "Transcribed with faster-whisper (small)."
-    except Exception as exc:  # noqa: BLE001 - Whisper download can fail
-        return [], (note + "Whisper transcription failed: %s. "
-                   "Hook scoring will use audio only." % exc)
+    except Exception:  # noqa: BLE001 - Whisper download can fail
+        # Never surface the raw exception: it can contain local
+        # paths (model cache dir) and raw library errors.
+        return [], (note + "Whisper transcription failed. "
+                   "Hook scoring will use audio only.")
 
 
 def _text_score(words, start, end):
@@ -489,6 +581,115 @@ def _text_score(words, start, end):
     if 5 <= words_count <= 25:
         score += 10  # short, punchy sentences
     return min(100.0, float(score))
+
+
+def _clip_reason(words, start, end, audio):
+    """Reason string for one clip: the text signals that picked it
+    plus the audio signal, so reasons actually differ per clip.
+
+    Before this fix every clip said only "Loud opening" or
+    "Steady audio" (one loudness threshold), so on a loud video
+    all 10 clips showed the identical reason. The text reasons
+    already existed in core/hooks.py text_score_for_window
+    ("Opens with a question", "Contains a number",
+    "Strong keyword: '...'", "Short opening line",
+    "Short punchy sentences", "Emphatic delivery",
+    "Plain statement opening") but were never surfaced.
+    Scores are NOT changed here: _text_score still supplies the
+    numeric text score, this only builds the display string."""
+    audio_label = "Loud opening" if audio >= 60 else "Steady audio"
+    if not words:
+        return audio_label
+    text_reasons = []
+    if core_hooks is not None and hasattr(
+            core_hooks, "text_score_for_window"):
+        try:
+            _score, text_reasons = core_hooks.text_score_for_window(
+                words, start, end)
+        except Exception:
+            text_reasons = []
+    text_reasons = [str(r) for r in (text_reasons or [])
+                    if r and str(r) != "No speech in this window"]
+    if not text_reasons:
+        # No usable text signal (e.g. core/hooks missing): keep the
+        # old "+ strong words" suffix so the reason still says
+        # something about the words.
+        if _text_score(words, start, end) >= 25:
+            return audio_label + " + strong words"
+        return audio_label
+    return " + ".join(text_reasons[:2] + [audio_label])
+
+
+def _audio_for_window(rms, start, end):
+    """Audio value 0-100 for one window, from per-second RMS.
+
+    Mean RMS inside the window, normalised by the loudest second
+    of the whole video, with the first 3 seconds weighted 0.4
+    (a hook lives or dies in its opening). Same formula score_clips
+    always used; factored out so a saved project can recompute its
+    audio value on load (see _refresh_reasons) with identical
+    numbers."""
+    if not rms:
+        return 0.0
+    max_rms = max(rms)
+    if max_rms <= 0:
+        return 0.0
+    seg = rms[int(start):int(end)]
+    if not seg:
+        return 0.0
+    first3 = rms[int(start):int(start) + 3]
+    base = sum(seg) / len(seg) / max_rms * 100
+    first = (sum(first3) / len(first3) / max_rms * 100) if first3 else base
+    return min(100.0, 0.6 * base + 0.4 * first)
+
+
+def _refresh_reasons(state):
+    """Recompute clip reasons on load, so a project saved before the
+    reason fix (every clip "Loud opening" / "Steady audio") shows
+    the new text reasons when it is re-opened, without re-running
+    Find Hooks.
+
+    Candidates saved WITH the audio value refresh straight from it.
+    Older saves without it get the audio value recomputed from the
+    saved video itself (extract the WAV once, RMS per second, same
+    formula as scoring) - one slow load for an old project, then
+    the caller re-saves it so later loads are instant. Returns True
+    when it filled in a missing audio value (the caller re-saves
+    the project then), False otherwise. A project whose video file
+    is gone keeps its stored reasons."""
+    words = state.get("words") or []
+    candidates = state.get("candidates") or []
+    filled = False
+    rms = None
+    missing = [c for c in candidates if c.get("audio") is None]
+    if missing:
+        video = state.get("video") or ""
+        if video and os.path.isfile(str(video)):
+            try:
+                wav_path = CACHE_DIR / (Path(str(video)).stem + ".wav")
+                extract_wav(video, wav_path)
+                rms = rms_per_second(wav_path)
+            except Exception:
+                rms = None
+    for cand in candidates:
+        audio = cand.get("audio")
+        if audio is None:
+            if not rms:
+                continue
+            try:
+                audio = _audio_for_window(
+                    rms, float(cand["start"]), float(cand["end"]))
+            except Exception:
+                continue
+            cand["audio"] = float(round(audio, 1))
+            filled = True
+        try:
+            cand["reason"] = _clip_reason(
+                words, float(cand["start"]), float(cand["end"]),
+                float(audio))
+        except Exception:
+            continue
+    return filled
 
 
 def score_clips(duration, rms, words, want=10, clip_len=30.0):
@@ -516,29 +717,26 @@ def score_clips(duration, rms, words, want=10, clip_len=30.0):
         s += step
     if not starts:
         starts = [0.0]
-    max_rms = max(rms) if rms else 0.0
     scored = []
     for s in starts:
         e = min(s + length, duration)
         if e - s < 15:
             continue
-        seg = rms[int(s):int(e)] if rms else []
-        audio = 0.0
-        if seg and max_rms > 0:
-            first3 = rms[int(s):int(s) + 3] if rms else []
-            base = sum(seg) / len(seg) / max_rms * 100
-            first = (sum(first3) / len(first3) / max_rms * 100) if first3 else base
-            audio = min(100.0, 0.6 * base + 0.4 * first)  # first 3s weighted
+        audio = _audio_for_window(rms, s, e)
         text = _text_score(words, s, e)
         if words:
             total = 0.5 * audio + 0.5 * text
         else:
             total = audio
-        reason = "Loud opening" if audio >= 60 else "Steady audio"
-        if text >= 25:
-            reason += " + strong words"
+        reason = _clip_reason(words, s, e, audio)
         scored.append({"start": float(s), "end": float(e),
-                       "score": float(round(total, 1)), "reason": reason})
+                       "score": float(round(total, 1)), "reason": reason,
+                       # Stored so a saved project can recompute its
+                       # reasons on load (see _refresh_reasons): the
+                       # audio value is what picks "Loud opening" vs
+                       # "Steady audio". Extra key, ignored by the
+                       # table and by export.
+                       "audio": float(round(audio, 1))})
     # Pick the set of non-overlapping clips with the HIGHEST TOTAL
     # score (weighted interval scheduling), not greedy single-best.
     # Greedy by score alone has a real flaw: one strong middle window
@@ -758,7 +956,8 @@ def export_clip(video_path, clip, out_path, captions_on, words,
         cmd[cmd.index("[out]")] = "[out2]"
     rc, _, err = _run(cmd)
     if rc != 0 or not os.path.isfile(out_path):
-        raise ValueError("Export failed. " + err[:300])
+        # FFmpeg stderr can contain the local file path; keep it generic.
+        raise ValueError("Export failed. Try again with a different video.")
     return str(out_path)
 
 
@@ -801,8 +1000,8 @@ def handle_upload_meme(meme_file):
         return (gr_update_meme_dropdown(memes),
                 "Saved %s to meme-storage. %d meme(s) now in storage."
                 % (name, len(memes)))
-    except Exception as exc:  # noqa: BLE001 - UI must never crash
-        return gr_update_meme_dropdown(), "Could not save meme: %s" % exc
+    except Exception:  # noqa: BLE001 - UI must never crash
+        return gr_update_meme_dropdown(), "Could not save meme. Try again."
 
 
 def gr_update_meme_dropdown(memes=None):
@@ -834,13 +1033,29 @@ def download_youtube(url):
     # Accept only http(s) YouTube URLs.
     from urllib.parse import urlparse
     parsed = urlparse(url)
+    # removeprefix, not lstrip: lstrip("www.") strips any leading
+    # w/./letters, so "w.youtube.com" or "ww.youtube.com" would
+    # also pass. Only the exact "www." prefix is stripped here.
+    netloc = parsed.netloc.lower().removeprefix("www.")
     if (parsed.scheme not in ("http", "https")
-            or parsed.netloc.lower().lstrip("www.") not in (
+            or netloc not in (
                 "youtube.com", "youtu.be", "m.youtube.com",
                 "music.youtube.com")):
         raise ValueError("Please paste a YouTube URL "
                          "(youtube.com or youtu.be) or upload a video file.")
-    if shutil.which("yt-dlp") is None:
+    yt_dlp = shutil.which("yt-dlp")
+    if yt_dlp is None:
+        # The venv's bin dir is not always on PATH when the server
+        # is started as `python server.py`: the venv python runs,
+        # but PATH still points at the system dirs, so yt-dlp
+        # (installed in the venv) looks missing. Look next to the
+        # running interpreter too before giving up.
+        for name in ("yt-dlp", "yt-dlp.exe"):
+            cand = Path(sys.executable).parent / name
+            if cand.is_file():
+                yt_dlp = str(cand)
+                break
+    if yt_dlp is None:
         raise ValueError("yt-dlp is not installed yet. "
                          "Upload a video file instead, or install yt-dlp.")
     # Newer yt-dlp needs a JavaScript runtime for YouTube extraction
@@ -855,15 +1070,21 @@ def download_youtube(url):
         raise ValueError("YouTube download needs Deno (free). Install it with: "
                          "winget install DenoLand.Deno "
                          "then restart Shorts Maker, or upload a video file instead.")
-    out_path = STORAGE_DIR / "downloaded.%(ext)s"
-    rc, _, err = _run(["yt-dlp", "--js-runtimes", js_runtime, "-f",
+    # Unique name per download: the old fixed "downloaded.%(ext)s"
+    # meant two downloads raced on the same file, and a second
+    # download silently replaced the video a first run was still
+    # processing.
+    token = uuid.uuid4().hex[:8]
+    out_path = STORAGE_DIR / ("downloaded_%s.%%(ext)s" % token)
+    rc, _, err = _run([yt_dlp, "--js-runtimes", js_runtime, "-f",
                        "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
                        "-o", str(out_path), url])
     if rc != 0:
+        # yt-dlp stderr can contain local paths; keep it generic.
         raise ValueError("YouTube download failed. Use your own or permitted "
-                         "videos only. " + err[:300])
+                         "videos only.")
     for ext in (".mp4", ".mkv", ".webm", ".mov"):
-        cand = STORAGE_DIR / ("downloaded" + ext)
+        cand = STORAGE_DIR / ("downloaded_%s%s" % (token, ext))
         if cand.exists():
             return str(cand)
     raise ValueError("YouTube download finished but no video file was found.")
@@ -1006,7 +1227,13 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
             if src.exists() and src.resolve() != saved_copy.resolve():
                 if not saved_copy.exists() or (
                         saved_copy.stat().st_size != src.stat().st_size):
-                    shutil.copy(str(src), str(saved_copy))
+                    # Atomic copy (temp + replace): two concurrent
+                    # Find Hooks runs on same-named videos must not
+                    # interleave writes into the same file.
+                    tmp_copy = saved_copy.with_name(
+                        saved_copy.name + ".tmp-%s" % uuid.uuid4().hex[:8])
+                    shutil.copy(str(src), str(tmp_copy))
+                    os.replace(tmp_copy, saved_copy)
                 video_path = str(saved_copy)
         except Exception:
             pass
@@ -1022,6 +1249,14 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
             state.update({"video": str(video_path), "words": words,
                           "candidates": candidates,
                           "transcript": transcript_text})
+            # Saved before the reason fix? Recompute the reasons
+            # from the stored audio + words (no re-transcription).
+            # A filled-in audio value is saved back, so the next
+            # load of this project is instant.
+            if _refresh_reasons(state):
+                save_project(state, saved.get("platform",
+                                              "YouTube Shorts"),
+                             saved.get("clip_duration", "30 seconds"))
             rows = [[i + 1, _fmt_time(c["start"]), _fmt_time(c["end"]),
                      c["score"], c["reason"]]
                     for i, c in enumerate(candidates)]
@@ -1039,7 +1274,12 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
             return (state, "Error: could not read the video duration.",
                     [], "", None, "Could not read this video.")
         _progress(progress, 0.10, "Audio extract ho raha hai...")
-        wav_path = CACHE_DIR / (Path(video_path).stem + ".wav")
+        # Unique WAV per run: the old fixed <stem>.wav meant two
+        # Find Hooks runs on same-named videos overwrote each
+        # other's audio mid-run.
+        wav_path = CACHE_DIR / ("%s_%s.wav"
+                                % (_safe_stem(Path(video_path).name),
+                                   uuid.uuid4().hex[:8]))
         extract_wav(video_path, wav_path)
         rms = rms_per_second(wav_path)
         if skip_transcription:
@@ -1090,8 +1330,11 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                 "Select clips below, then export.")
     except ValueError as exc:
         return (state, "Error: " + str(exc), [], "", None, "Error. See status.")
-    except Exception as exc:  # noqa: BLE001 - UI must never crash
-        return (state, "Error: " + str(exc), [], "", None, "Error. See status.")
+    except Exception:  # noqa: BLE001 - UI must never crash
+        # Never surface the raw exception: it can contain local
+        # paths (e.g. from FFmpeg / model errors).
+        return (state, "Error: something went wrong. Try again with a "
+                "different video.", [], "", None, "Error. See status.")
 
 
 def handle_save_transcript(state, edited_text):
@@ -1121,6 +1364,12 @@ def handle_load_project(project_name):
     state = {"video": data.get("video"), "words": data.get("words", []),
              "candidates": data.get("candidates", []),
              "transcript": data.get("transcript", "")}
+    # Saved before the reason fix? Recompute the reasons from the
+    # stored audio + words (no re-transcription). A filled-in audio
+    # value is saved back, so the next load is instant.
+    if _refresh_reasons(state):
+        save_project(state, data.get("platform", "YouTube Shorts"),
+                     data.get("clip_duration", "30 seconds"))
     rows = [[i + 1, _fmt_time(c["start"]), _fmt_time(c["end"]),
              c["score"], c["reason"]]
             for i, c in enumerate(state["candidates"])]
@@ -1158,8 +1407,8 @@ def handle_delete_project(project_name):
         return (gr_update_project_dropdown(),
                 "Deleted saved project %s. Exported clips were kept."
                 % project_name)
-    except Exception as exc:  # noqa: BLE001
-        return gr_update_project_dropdown(), "Could not delete: %s" % exc
+    except Exception:  # noqa: BLE001
+        return gr_update_project_dropdown(), "Could not delete. Try again."
 
 
 def gr_update_project_dropdown():
@@ -1195,7 +1444,10 @@ def handle_preview_clip(state, selected, start_adj=None, end_adj=None):
             return None, "Clip is too short to preview."
         if _ffmpeg() is None:
             return None, "FFmpeg is not installed, preview is not available."
-        preview_path = CACHE_DIR / "preview_clip.mp4"
+        # Unique preview file per call: the old fixed
+        # preview_clip.mp4 meant two previews (main + batch page,
+        # or two tabs) overwrote each other mid-stream.
+        preview_path = CACHE_DIR / ("preview_%s.mp4" % uuid.uuid4().hex[:8])
         duration = float(clip["end"]) - float(clip["start"])
         rc, _, err = _run([_ffmpeg(), "-y", "-v", "error",
                            "-ss", str(float(clip["start"])),
@@ -1205,7 +1457,7 @@ def handle_preview_clip(state, selected, start_adj=None, end_adj=None):
                            "-preset", "veryfast", "-crf", "24",
                            "-c:a", "aac", str(preview_path)])
         if rc != 0 or not preview_path.exists():
-            return None, "Preview failed. " + err[:200]
+            return None, "Preview failed. Try again."
         # Show the player now (it is hidden until a preview exists).
         try:
             import gradio as gr
@@ -1237,7 +1489,7 @@ def export_thumbnail(video_path, clip, out_path,
                                % (target_w, target_h, target_w, target_h)),
                        str(out_path)])
     if rc != 0 or not os.path.isfile(out_path):
-        raise ValueError("Cover thumbnail failed. " + err[:200])
+        raise ValueError("Cover thumbnail failed. Try again.")
     return str(out_path)
 
 
@@ -1404,8 +1656,11 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             return exported[0], srt_path, status, titles_text, cover_path
     except ValueError as exc:
         return None, None, "Error: " + str(exc), "", None
-    except Exception as exc:  # noqa: BLE001 - UI must never crash
-        return None, None, "Error: " + str(exc), "", None
+    except Exception:  # noqa: BLE001 - UI must never crash
+        # Never surface the raw exception: core FFmpeg errors can
+        # contain local paths and raw tool output.
+        return None, None, ("Error: export failed. "
+                            "Try again with a different video."), "", None
 
 
 # ---------------------------------------------------------------------------
