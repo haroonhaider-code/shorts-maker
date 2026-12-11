@@ -251,7 +251,12 @@ def transcribe_video(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
     cache_path = _cache_path(video_path, lang_code or "auto", model_size, cache_dir)
 
     if not force:
-        cached = load_cached_transcript(video_path, language, model_size, cache_dir)
+        # Load with the RESOLVED language code, not the raw UI label:
+        # the save path above is keyed by lang_code ("ur"), so loading
+        # with the raw label ("Urdu") would never hit the cache and
+        # every non-auto run re-transcribed from scratch.
+        cached = load_cached_transcript(video_path, lang_code or "auto",
+                                        model_size, cache_dir)
         if cached is not None:
             cached = dict(cached)
             cached["cached"] = True
@@ -326,14 +331,16 @@ def transcribe_video(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
             "cached": False,
             "cache_path": cache_path,
         }
-    except Exception as exc:
+    except Exception:
         # Model download failure, av/library incompatibility, etc.
         # Return a clear error + empty transcript, never raise.
+        # The raw exception is deliberately not included: it can
+        # contain local paths (model cache dir).
         return {
             "ok": False,
             "error": (
-                "Transcription failed: " + str(exc) +
-                " Hook scoring will use audio only."
+                "Transcription failed. "
+                "Hook scoring will use audio only."
             ),
             "language": lang_code,
             "language_probability": 0.0,
