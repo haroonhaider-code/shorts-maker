@@ -10,6 +10,25 @@
     video: null, // {id, name, width, height, duration, url}
   };
 
+  // Last-video restore (2026-12-11): same wipe-on-navigate bug as the
+  // Main page - the Crop page kept no state, so coming back lost the
+  // chosen video. The video id is remembered in localStorage when a
+  // video is picked, and re-selected from the saved-videos list on
+  // load. All guarded: a browser without storage just skips it.
+  var CURRENT_CROP_VIDEO_KEY = "shortsMaker.currentCropVideo";
+
+  function rememberCurrentCropVideo(id) {
+    try { if (id) localStorage.setItem(CURRENT_CROP_VIDEO_KEY, id); } catch (e) { /* no storage */ }
+  }
+
+  function forgetCurrentCropVideo() {
+    try { localStorage.removeItem(CURRENT_CROP_VIDEO_KEY); } catch (e) { /* no storage */ }
+  }
+
+  function currentCropVideoId() {
+    try { return localStorage.getItem(CURRENT_CROP_VIDEO_KEY) || ""; } catch (e) { return ""; }
+  }
+
   function fmtTime(seconds) {
     seconds = Math.max(0, Math.round(seconds || 0));
     var m = Math.floor(seconds / 60);
@@ -39,6 +58,44 @@
     updateRectInfo();
   }
 
+  function trimFromInputs() {
+    var startRaw = $("trimStart").value.trim();
+    var endRaw = $("trimEnd").value.trim();
+    return {
+      start: startRaw === "" ? null : Number(startRaw),
+      end: endRaw === "" ? null : Number(endRaw),
+    };
+  }
+
+  // Trim validation (client-side; the server checks again).
+  // Returns {ok: true, start, end} or {ok: false, message}.
+  // start/end are null when the field is empty (full video).
+  function validTrim() {
+    var v = state.video;
+    if (!v) {
+      return { ok: false, message: "Pick a video first." };
+    }
+    var t = trimFromInputs();
+    if (t.start !== null && (!isFinite(t.start) || t.start < 0)) {
+      return { ok: false, message: "Start must be 0 or more seconds." };
+    }
+    if (t.start !== null && t.start >= v.duration) {
+      return { ok: false, message: "Start is after the video ends (" +
+        fmtTime(v.duration) + ")." };
+    }
+    if (t.end !== null && (!isFinite(t.end) || t.end <= 0)) {
+      return { ok: false, message: "End must be more than 0 seconds." };
+    }
+    if (t.start !== null && t.end !== null && t.end <= t.start) {
+      return { ok: false, message: "End must be after Start." };
+    }
+    if (t.end !== null && t.end > v.duration) {
+      return { ok: false, message: "End is after the video ends (" +
+        fmtTime(v.duration) + ")." };
+    }
+    return { ok: true, start: t.start, end: t.end };
+  }
+
   function updateRectInfo() {
     var v = state.video;
     var info = $("rectInfo");
@@ -61,6 +118,7 @@
 
   function setVideo(video) {
     state.video = video;
+    rememberCurrentCropVideo(video.id);
     $("videoInfo").textContent = video.name + " — " + video.width + "x" + video.height +
       ", " + fmtTime(video.duration) + ".";
     var preview = $("sourcePreview");
@@ -79,6 +137,9 @@
     });
     $("aspect").value = "custom";
     $("position").value = "center";
+    // Fresh video, fresh trim: empty Start / End = full video.
+    $("trimStart").value = "";
+    $("trimEnd").value = "";
   }
 
   function applyPreset() {
@@ -193,6 +254,22 @@
     }
   }
 
+  // Restore the last-picked video after the saved list loads: if the
+  // remembered id is still there, select it exactly as a manual pick
+  // would. A deleted video just forgets the pointer.
+  function restoreCropVideo() {
+    var savedId = currentCropVideoId();
+    if (!savedId) return;
+    var select = $("savedVideo");
+    var opt = select.querySelector('option[value="' + savedId + '"]');
+    if (!opt || !opt.dataset.video) {
+      forgetCurrentCropVideo();
+      return;
+    }
+    select.value = savedId;
+    setVideo(JSON.parse(opt.dataset.video));
+  }
+
   function bind() {
     var dropArea = $("dropArea");
     var input = $("cropInput");
@@ -225,7 +302,6 @@
       }
       setVideo(JSON.parse(opt.dataset.video));
     });
-
     ["cropX", "cropY", "cropW", "cropH"].forEach(function (id) {
       $(id).addEventListener("input", updateRectInfo);
     });
@@ -236,14 +312,22 @@
       if (!r) {
         return;
       }
+      var t = validTrim();
+      if (!t.ok) {
+        $("previewStatus").textContent = t.message;
+        return;
+      }
       $("previewStatus").textContent = "Making a 5-second preview ...";
       try {
         var data = await postJson("/api/crop/preview", {
           video_id: state.video.id, x: r.x, y: r.y, w: r.w, h: r.h,
+          start: t.start, end: t.end,
         });
         $("previewPlayer").src = data.preview_url;
         $("previewWrap").hidden = false;
-        $("previewStatus").textContent = "Preview ready — " + r.w + "x" + r.h + ".";
+        $("previewStatus").textContent = "Preview ready — " + r.w + "x" + r.h +
+          (data.preview_start !== null && data.preview_start !== undefined
+            ? ", from " + data.preview_start + "s." : ".");
       } catch (err) {
         $("previewStatus").textContent = err.message;
       }
@@ -255,10 +339,16 @@
         $("exportStatus").textContent = $("previewStatus").textContent;
         return;
       }
+      var t = validTrim();
+      if (!t.ok) {
+        $("exportStatus").textContent = t.message;
+        return;
+      }
       $("exportStatus").textContent = "Cropping the full video ...";
       try {
         var data = await postJson("/api/crop/export", {
           video_id: state.video.id, x: r.x, y: r.y, w: r.w, h: r.h,
+          start: t.start, end: t.end,
         });
         $("exportPlayer").src = data.download_url;
         var link = $("downloadLink");
@@ -267,7 +357,9 @@
         link.textContent = "Download cropped video (" + data.filename + ")";
         $("exportResult").hidden = false;
         $("exportStatus").textContent = "Done — cropped to " +
-          data.width + "x" + data.height + ".";
+          data.width + "x" + data.height +
+          (data.duration !== undefined && data.duration !== null
+            ? ", " + Math.round(data.duration) + " seconds." : ".");
       } catch (err) {
         $("exportStatus").textContent = err.message;
       }
@@ -276,7 +368,9 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     bind();
-    loadSavedVideos().catch(function () {
+    loadSavedVideos().then(function () {
+      restoreCropVideo();
+    }).catch(function () {
       $("videoInfo").textContent = "Could not list saved videos.";
     });
   });
