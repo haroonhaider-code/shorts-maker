@@ -83,12 +83,12 @@ def probe_video(path):
         file_size (bytes, int), error (None on success).
     """
     if not path or not os.path.isfile(path):
-        raise ProbeError(f"Video file not found: {path}")
+        raise ProbeError("Video file not found. Please upload a video first.")
 
     ext = os.path.splitext(path)[1].lower()
     if ext not in SUPPORTED_EXTENSIONS:
         raise ProbeError(
-            f"Unsupported format '{ext}'. "
+            "Unsupported format. "
             "Supported formats: MP4, MOV, MKV, WebM."
         )
 
