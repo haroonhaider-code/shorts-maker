@@ -9,6 +9,7 @@ their own modules.
 """
 
 import json
+import math
 import subprocess
 from pathlib import Path
 
@@ -19,13 +20,14 @@ PREVIEW_SECONDS = 5.0
 
 
 def _run(cmd):
-    """Run an FFmpeg/ffprobe command, raise a readable error on failure."""
+    """Run an FFmpeg/ffprobe command, raise a readable error on failure.
+
+    Generic message only: the old version appended the command head
+    (which contains the input path) and FFmpeg stderr to the error.
+    """
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
-        tail = (result.stderr or "").strip().splitlines()[-5:]
-        raise RuntimeError(
-            "FFmpeg failed: " + " ".join(cmd[:4]) + " | " + " | ".join(tail)
-        )
+        raise RuntimeError("FFmpeg failed. Try again with a different video.")
     return result
 
 
@@ -39,7 +41,7 @@ def probe_video(path):
     data = json.loads(result.stdout)
     streams = data.get("streams", [])
     if not streams:
-        raise RuntimeError("No video stream found in: " + str(path))
+        raise RuntimeError("No video stream found in this file.")
     duration = float(data.get("format", {}).get("duration") or 0)
     return {
         "width": int(streams[0]["width"]),
@@ -172,14 +174,66 @@ def crop_video(src, dest, x, y, w, h, start=0.0, duration=None):
     return str(dest)
 
 
-def crop_preview(src, dest, x, y, w, h, preview_seconds=PREVIEW_SECONDS):
-    """A short preview clip of the crop, starting a quarter into the
-    video so it shows a representative frame. Returns the dest path."""
+def validate_trim(duration, start=None, end=None):
+    """Validate a trim (start/end seconds) against a video duration.
+
+    start/end are optional: None means "from the start" / "to the
+    end". Returns (start, end) as floats, with end None when the
+    trim runs to the end of the video. Raises ValueError with a
+    plain message on bad values (negative start, end at or before
+    start, either past the end of the video, not a number).
+    """
+    try:
+        duration = float(duration)
+    except (TypeError, ValueError):
+        raise ValueError("Could not read the video duration.")
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Could not read the video duration.")
+    if start is None or (isinstance(start, str) and start.strip() == ""):
+        start = 0.0
+    if end is None or (isinstance(end, str) and end.strip() == ""):
+        end = None
+    try:
+        start = float(start)
+    except (TypeError, ValueError):
+        raise ValueError("Trim start must be a number of seconds.")
+    if end is not None:
+        try:
+            end = float(end)
+        except (TypeError, ValueError):
+            raise ValueError("Trim end must be a number of seconds.")
+    if not math.isfinite(start) or start < 0:
+        raise ValueError("Trim start must be 0 or more seconds.")
+    if start >= duration:
+        raise ValueError("Trim start is after the video ends.")
+    if end is not None:
+        if not math.isfinite(end):
+            raise ValueError("Trim end must be a number of seconds.")
+        if end <= start:
+            raise ValueError("Trim end must be after the trim start.")
+        if end > duration:
+            raise ValueError("Trim end is after the video ends.")
+    return start, end
+
+
+def crop_preview(src, dest, x, y, w, h, preview_seconds=PREVIEW_SECONDS,
+                 start=None):
+    """A short preview clip of the crop.
+
+    start: where the preview starts (seconds). None (default) keeps
+    the old behaviour: a quarter into the video. A trim start is
+    passed through, clamped inside the video, so the preview shows
+    the trimmed part, not the untrimmed video.
+    Returns the dest path.
+    """
     info = probe_video(src)
     total = info["duration"] or 0
-    if total > preview_seconds * 2:
-        start = total * 0.25
+    if start is None:
+        if total > preview_seconds * 2:
+            start = total * 0.25
+        else:
+            start = 0.0
     else:
-        start = 0.0
+        start = max(0.0, min(float(start), max(0.0, total - 0.5)))
     return crop_video(src, dest, x, y, w, h,
                       start=start, duration=preview_seconds)
