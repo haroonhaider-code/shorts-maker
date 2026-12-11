@@ -23,6 +23,15 @@ on:
       - "web/**"
   workflow_dispatch:
 
+# Fix 2026-12-11: 18 pushes in one day started 18 concurrent runs and
+# 5 of them failed at the publish step in a --clobber race on the same
+# release asset (gh release upload v1.0.0 ... --clobber). One group per
+# branch, cancel-in-progress: only the latest run builds and publishes;
+# older runs are cancelled before they can reach the publish step.
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -80,4 +89,9 @@ jobs:
       - name: Publish Setup.exe to release v1.0.0
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v1.0.0 installer-output/ShortsMaker-Setup.exe --clobber
+        run: |
+          gh release view v1.0.0 --json tagName > $null 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            gh release create v1.0.0 --title "v1.0.0" --notes "Shorts Maker for Windows"
+          }
+          gh release upload v1.0.0 installer-output/ShortsMaker-Setup.exe --clobber
