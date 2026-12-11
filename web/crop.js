@@ -58,12 +58,32 @@
     updateRectInfo();
   }
 
+  // Trim time: accept what the video player shows, so nobody has to
+  // convert minutes to seconds by hand (Haroon, 2026-12-11, 10-minute
+  // video). "3:00" and "4:30" mean minutes:seconds, "1:02:30" means
+  // hours:minutes:seconds, and a plain number still means seconds.
+  // Returns null for empty, NaN for anything unreadable.
+  function parseTrimTime(raw) {
+    raw = String(raw || "").trim();
+    if (raw === "") return null;
+    if (raw.indexOf(":") === -1) return Number(raw);
+    var parts = raw.split(":");
+    if (parts.length < 2 || parts.length > 3) return NaN;
+    var total = 0;
+    for (var i = 0; i < parts.length; i++) {
+      if (!/^\d+(\.\d+)?$/.test(parts[i].trim())) return NaN;
+      var n = Number(parts[i]);
+      // Minutes and seconds parts must stay under 60 ("3:90" is a typo).
+      if (i > 0 && n >= 60) return NaN;
+      total = total * 60 + n;
+    }
+    return total;
+  }
+
   function trimFromInputs() {
-    var startRaw = $("trimStart").value.trim();
-    var endRaw = $("trimEnd").value.trim();
     return {
-      start: startRaw === "" ? null : Number(startRaw),
-      end: endRaw === "" ? null : Number(endRaw),
+      start: parseTrimTime($("trimStart").value),
+      end: parseTrimTime($("trimEnd").value),
     };
   }
 
@@ -77,14 +97,14 @@
     }
     var t = trimFromInputs();
     if (t.start !== null && (!isFinite(t.start) || t.start < 0)) {
-      return { ok: false, message: "Start must be 0 or more seconds." };
+      return { ok: false, message: "Start time is not clear. Write it like 3:00, or plain seconds like 180." };
     }
     if (t.start !== null && t.start >= v.duration) {
       return { ok: false, message: "Start is after the video ends (" +
         fmtTime(v.duration) + ")." };
     }
     if (t.end !== null && (!isFinite(t.end) || t.end <= 0)) {
-      return { ok: false, message: "End must be more than 0 seconds." };
+      return { ok: false, message: "End time is not clear. Write it like 4:30, or plain seconds like 270." };
     }
     if (t.start !== null && t.end !== null && t.end <= t.start) {
       return { ok: false, message: "End must be after Start." };
