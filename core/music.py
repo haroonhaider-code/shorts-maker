@@ -15,6 +15,7 @@ the app). Only files the user uploaded are used.
 import os
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
 
 MUSIC_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac"}
@@ -65,7 +66,11 @@ def save_music(src_path):
     dest = music_storage_dir() / _safe_name(src.name)
     if dest.exists() and dest.stat().st_size == src.stat().st_size:
         return str(dest)
-    shutil.copy(str(src), str(dest))
+    # Atomic copy (temp + replace): a concurrent save of the same
+    # name must not leave a half-written music file behind.
+    tmp_dest = dest.with_name(dest.name + ".tmp-%s" % uuid.uuid4().hex[:8])
+    shutil.copy(str(src), str(tmp_dest))
+    os.replace(tmp_dest, dest)
     return str(dest)
 
 
@@ -110,7 +115,7 @@ def mix_music(video_path, music_path, output_path, music_volume=0.15,
     if error is not None:
         raise RuntimeError("Background music: " + error)
     if not Path(str(video_path)).is_file():
-        raise RuntimeError("Video file not found: " + str(video_path))
+        raise RuntimeError("Video file not found.")
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         raise RuntimeError("FFmpeg is not installed or not on PATH.")
@@ -137,7 +142,5 @@ def mix_music(video_path, music_path, output_path, music_volume=0.15,
     except subprocess.TimeoutExpired:
         raise RuntimeError("Background music mix timed out.")
     if result.returncode != 0 or not Path(str(output_path)).is_file():
-        tail = (result.stderr or "").strip().splitlines()[-5:]
-        raise RuntimeError("Background music mix failed: "
-                           + " | ".join(tail))
+        raise RuntimeError("Background music mix failed. Try again.")
     return str(output_path)
