@@ -32,6 +32,11 @@ block_cipher = None
 
 datas = [
     ("web", "web"),
+    # Built-in CC0 music library + bundled Nastaliq font (Urdu
+    # captions). core/music.py and core/captions.py look in
+    # assets/ next to the bundled code (_internal/assets).
+    ("assets", "assets"),
+    ("MUSIC_LICENSES.md", "."),
 ]
 
 # Packages PyInstaller's analysis often misses in this stack.
@@ -83,6 +88,14 @@ hiddenimports = [
     "core.settings",
     "core.topic_video",
     "core.voiceover",
+    "core.effects",
+    "core.endcard",
+    "PIL",
+    "PIL.Image",
+    "PIL.ImageDraw",
+    "PIL.ImageFont",
+    "PIL.ImageFilter",
+    "PIL.ImageEnhance",
 ]
 
 a = Analysis(
