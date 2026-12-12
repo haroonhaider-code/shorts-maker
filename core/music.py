@@ -1,15 +1,21 @@
-"""Optional background music, mixed UNDER the original voice.
+"""Background music, mixed UNDER the original voice.
 
-What this is for: the user uploads their OWN music file (MP3/WAV),
-ticks "Add background music", and the exported clip gets that music
-mixed in quietly under the original voice.
+What this is for: (1) the built-in library in assets/music/ (10
+CC0 tracks, see MUSIC_LICENSES.md - licence verified per track
+page, redistribution inside this repo/installer and use in
+monetised videos both permitted by CC0), and (2) the user's OWN
+uploaded music file. Either way the music is a quiet bed under
+the original voice (default volume 0.15), looped to the clip
+length with a short fade in/out.
 What this is NOT for: voiceover, TTS, or replacing the original
-voice. The original voice always stays at full volume; the music is
-only ever a quiet bed under it (default volume 0.15). No music is
-ever downloaded, fetched, or generated. No paid API.
+voice. The original voice always stays at full volume. No music
+is downloaded at runtime and no paid API is used. Tracks whose
+licence forbids standalone redistribution (Pixabay, YouTube
+Audio Library and the like) are deliberately NOT bundled, however
+"copyright free" they claim to be for video use.
 
-Storage: code/storage/music/ (same storage folder as the rest of
-the app). Only files the user uploaded are used.
+Uploaded storage: code/storage/music/. Built-in tracks:
+code/assets/music/ (bundled by PyInstaller as data).
 """
 
 import os
@@ -25,6 +31,104 @@ MUSIC_VOLUME = 0.15
 # is code/, and music lives in code/storage/music/ next to the
 # cache, outputs, projects and videos folders.
 _DEFAULT_STORAGE = Path(__file__).resolve().parents[1] / "storage" / "music"
+_BUILTIN_DIR = Path(__file__).resolve().parents[1] / "assets" / "music"
+
+# Built-in library (Haroon 2026-12-12): 8 Eastern / South Asian
+# feel tracks + 2 Western piano tracks, all CC0. Har track ka
+# author, source page aur licence MUSIC_LICENSES.md mein hai;
+# test har bundled file ke liye wahan entry check karta hai.
+# Files 60 second ke loudness-matched loops hain taake installer
+# halka rahe; mix ke waqt loop ho kar poora clip cover karte hain.
+BUILTIN_TRACKS = [
+    {"id": "tabla-beat", "title": "Tabla Beat",
+     "author": "obscure music", "file": "tabla-beat.mp3",
+     "source": "https://opengameart.org/content/electronic-indian-tabla-tune",
+     "licence": "CC0"},
+    {"id": "sitar-mystery", "title": "Sitar Mystery",
+     "author": "CleytonKauffman", "file": "sitar-mystery.mp3",
+     "source": "https://opengameart.org/content/mystical-enigmatic-background-music",
+     "licence": "CC0"},
+    {"id": "temple-sitar", "title": "Temple Sitar",
+     "author": "Centurion_of_war", "file": "temple-sitar.mp3",
+     "source": "https://opengameart.org/node/158434",
+     "licence": "CC0"},
+    {"id": "desert-calm", "title": "Desert Calm",
+     "author": "Dizzy Crow", "file": "desert-calm.mp3",
+     "source": "https://opengameart.org/content/desert-calmness-and-fighting-orchestral-141",
+     "licence": "CC0"},
+    {"id": "egyptian-meditation", "title": "Egyptian Meditation",
+     "author": "brandon75689", "file": "egyptian-meditation.mp3",
+     "source": "https://opengameart.org/content/egyptian-meditation-music",
+     "licence": "CC0"},
+    {"id": "desert-plains", "title": "Desert Plains",
+     "author": "Tozan", "file": "desert-plains.mp3",
+     "source": "https://opengameart.org/node/64177",
+     "licence": "CC0"},
+    {"id": "pan-flute", "title": "Pan Flute",
+     "author": "Tozan", "file": "pan-flute.mp3",
+     "source": "https://opengameart.org/content/pan-flute-with-short-flute-melody",
+     "licence": "CC0"},
+    {"id": "asian-koto", "title": "Asian Koto",
+     "author": "Tozan", "file": "asian-koto.mp3",
+     "source": "https://opengameart.org/content/jaoan",
+     "licence": "CC0"},
+    {"id": "soft-piano-bells", "title": "Soft Piano Bells",
+     "author": "Tozan", "file": "soft-piano-bells.mp3",
+     "source": "http://opengameart.org/content/background-music-1",
+     "licence": "CC0"},
+    {"id": "emotional-piano", "title": "Emotional Piano",
+     "author": "extenz", "file": "emotional-piano.mp3",
+     "source": "https://opengameart.org/content/emotional-piano-loop",
+     "licence": "CC0"},
+]
+
+
+def builtin_dir():
+    """Folder with the bundled CC0 tracks."""
+    return _BUILTIN_DIR
+
+
+def list_builtin():
+    """Built-in tracks that are actually present, for the UI.
+
+    Har entry mein attribution line bhi hai jo user video
+    description mein copy kar sakta hai (CC0 mein lazmi nahi,
+    magar achi aadat hai aur claim ki surat mein saboot hai).
+    """
+    out = []
+    for track in BUILTIN_TRACKS:
+        if (_BUILTIN_DIR / track["file"]).is_file():
+            entry = dict(track)
+            entry["attribution"] = (
+                'Music: "%s" by %s (CC0) %s'
+                % (track["title"], track["author"], track["source"]))
+            out.append(entry)
+    return out
+
+
+def resolve_builtin(track_id):
+    """Built-in track id ko file path banao.
+
+    Unknown id par plain ValueError. Sirf BUILTIN_TRACKS wali ids
+    chalti hain, is liye koi path bahar se nahi ghus sakta.
+    """
+    wanted = str(track_id or "").strip().lower()
+    for track in BUILTIN_TRACKS:
+        if track["id"] == wanted:
+            path = _BUILTIN_DIR / track["file"]
+            if not path.is_file():
+                raise ValueError("That music track is missing. "
+                                 "Pick another track.")
+            return str(path)
+    raise ValueError("Unknown music track. Pick one from the list.")
+
+
+def is_builtin_path(path):
+    """True when path is one of the bundled library files."""
+    try:
+        return Path(str(path)).resolve().parent == _BUILTIN_DIR.resolve()
+    except (OSError, ValueError):
+        return False
 
 
 def music_storage_dir():
@@ -101,6 +205,21 @@ def validate_music(path):
     return None
 
 
+def _video_duration(path):
+    """Clip duration seconds mein, na mile to None."""
+    probe = shutil.which("ffprobe")
+    if probe is None:
+        return None
+    try:
+        result = subprocess.run(
+            [probe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=60)
+        return float(result.stdout.strip())
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
 def mix_music(video_path, music_path, output_path, music_volume=0.15,
               timeout=600):
     """Mix music UNDER the original voice of an exported clip.
@@ -124,14 +243,21 @@ def mix_music(video_path, music_path, output_path, music_volume=0.15,
     except (TypeError, ValueError):
         volume = MUSIC_VOLUME
     volume = max(0.0, min(0.5, volume))
+    # Music halki si fade in/out ke saath aaye/jaye, achanak cut
+    # na ho. End card ho to music card par bhi chalti hai aur
+    # aakhir mein fade hoti hai, kyunke mix sab se aakhri step hai.
+    fade = "afade=t=in:st=0:d=0.5"
+    duration = _video_duration(video_path)
+    if duration and duration > 2.0:
+        fade += ",afade=t=out:st=%.3f:d=1" % (duration - 1.0)
     cmd = [
         ffmpeg, "-y", "-v", "error",
         "-stream_loop", "-1", "-i", str(music_path),
         "-i", str(video_path),
         "-filter_complex",
-        ("[1:a]volume=1.0[a0];[0:a]volume=%s[a1];"
+        ("[1:a]volume=1.0[a0];[0:a]volume=%s,%s[a1];"
          "[a0][a1]amix=inputs=2:duration=first:"
-         "dropout_transition=0[a]" % volume),
+         "dropout_transition=0[a]" % (volume, fade)),
         "-map", "1:v", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-shortest",
         str(output_path),
