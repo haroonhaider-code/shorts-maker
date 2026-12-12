@@ -44,6 +44,9 @@ datas = [
     # raw urllib in the frozen app can fail certificate
     # verification and stock fetch silently returns nothing.
     *collect_data_files("certifi"),
+    # faster-whisper's Silero VAD model (assets/silero_vad_v6.onnx):
+    # without it vad_filter transcription fails in the frozen app.
+    *collect_data_files("faster_whisper"),
 ]
 
 # Packages PyInstaller's analysis often misses in this stack.
