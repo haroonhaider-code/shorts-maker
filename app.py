@@ -202,6 +202,9 @@ CAPTION_STYLE_MAP = {
     "cyan highlight": "cyan_highlight",
     "red highlight": "red_highlight",
     "yellow all": "yellow_all",
+    # Preview ke liye: export par server isay alag burn karta hai,
+    # magar preview mein bhi wahi style dikhna chahiye.
+    "word by word": "word_by_word",
 }
 PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok",
              "Facebook Reels"]
@@ -284,6 +287,8 @@ core_export = _try_import("core.export")
 core_meme = _try_import("core.meme")
 core_photo = _try_import("core.photo")
 core_music = _try_import("core.music")
+core_effects = _try_import("core.effects")
+core_endcard = _try_import("core.endcard")
 
 try:
     import numpy as np
@@ -861,7 +866,8 @@ def titles_and_hashtags(words, clip):
 def export_clip(video_path, clip, out_path, captions_on, words,
                 photo_path=None, photo_side="Left",
                 video_size="9:16 Reel - 1080x1920",
-                caption_style="yellow highlight"):
+                caption_style="yellow highlight",
+                caption_colour="", caption_font=""):
     """Cut one clip and convert to the chosen size, H.264 + AAC, CRF 24.
     Default 9:16 1080x1920 for Reels. Uses core modules only for the
     default size (their signature has no size), otherwise the
@@ -881,7 +887,9 @@ def export_clip(video_path, clip, out_path, captions_on, words,
                           and float(w["start"]) < float(clip["end"])]
             if clip_words:
                 ass_text = core_captions.generate_ass(
-                    clip_words, preset=preset)
+                    clip_words, preset=preset,
+                    colour=caption_colour or None,
+                    font=caption_font or None)
                 ass_path = str(Path(out_path).with_suffix(".ass"))
                 Path(ass_path).write_text(ass_text, encoding="utf-8")
         except Exception:
@@ -943,16 +951,18 @@ def export_clip(video_path, clip, out_path, captions_on, words,
     if ass_path:
         # Burn the chosen caption style in. The ass filter needs the
         # path escaped (core/captions.py) and a new output label.
-        safe_ass = ass_path
+        # ass_filter path quote karta hai aur bundled Nastaliq
+        # font ka fontsdir bhi deta hai (Urdu captions ke liye).
+        ass_filt = "ass='%s'" % ass_path
         if core_captions is not None and hasattr(core_captions,
-                                                 "escape_ass_path"):
+                                                 "ass_filter"):
             try:
-                safe_ass = core_captions.escape_ass_path(ass_path)
+                ass_filt = core_captions.ass_filter(ass_path)
             except Exception:
-                safe_ass = ass_path
+                ass_filt = "ass='%s'" % ass_path
         cmd[cmd.index("-filter_complex") + 1] = (
             cmd[cmd.index("-filter_complex") + 1]
-            + ";[out]ass='%s'[out2]" % safe_ass)
+            + ";[out]%s[out2]" % ass_filt)
         cmd[cmd.index("[out]")] = "[out2]"
     rc, _, err = _run(cmd)
     if rc != 0 or not os.path.isfile(out_path):
@@ -1454,7 +1464,115 @@ def gr_update_project_dropdown():
         return None
 
 
-def handle_preview_clip(state, selected, start_adj=None, end_adj=None):
+def _apply_voice_and_jump(path, clip, words, voice_preset, jump_cuts):
+    """Voice pitch + jump cuts ek file par lagao (preview/export dono).
+
+    Order: pehle jump cuts (sirf video framing, duration waisi),
+    phir voice pitch (sirf original voice). Yeh music mix se PEHLE
+    chalta hai, is liye background music par pitch nahi lagti.
+    Default Original/Off par kuch nahi hota, purana behaviour
+    bilkul waisa rehta hai. Ghalat value par plain ValueError.
+    """
+    voice_preset = voice_preset or "original"
+    jump_cuts = jump_cuts or "off"
+    if core_effects is None:
+        if str(voice_preset).strip().lower() not in ("", "original") \
+                or str(jump_cuts).strip().lower() not in ("", "off"):
+            raise ValueError("Voice / jump cuts are not available "
+                             "(effects module missing).")
+        return
+    # Pehle validate, phir kaam: ghalat value aadhe export ke baad
+    # nahi phat-ni chahiye.
+    core_effects.voice_semitones(voice_preset)
+    core_effects.jump_cut_interval(jump_cuts)
+    boundaries = core_effects.word_boundaries(
+        words, clip["start"], clip["end"])
+    core_effects.apply_jump_cuts(
+        str(path), jump_cuts, boundaries=boundaries,
+        ffmpeg=_ffmpeg() or "ffmpeg")
+    core_effects.apply_voice_pitch(
+        str(path), voice_preset, ffmpeg=_ffmpeg() or "ffmpeg")
+
+
+def _validate_caption_and_card(captions_on, caption_colour,
+                               caption_font, end_card,
+                               end_card_text, end_card_preset,
+                               end_card_duration):
+    """Caption colour/font aur end card values pehle check karo.
+
+    Ghalat value par plain ValueError, taake aadhe export ke baad
+    generic error na aaye. Tick off ho to us feature ki values
+    check nahi hotin (purana behaviour bilkul waisa).
+    """
+    if captions_on and core_captions is not None:
+        core_captions.parse_colour(caption_colour or None)
+        core_captions.validate_font(caption_font or None)
+    if end_card:
+        if core_endcard is None:
+            raise ValueError("End card is not available "
+                             "(end card module missing).")
+        core_endcard.validate_preset(end_card_preset)
+        core_endcard.validate_duration(end_card_duration)
+        text = core_endcard.validate_text(end_card_text)
+        if not text and not core_endcard.current_logo():
+            raise ValueError(
+                "End card needs a logo or some text. Add one, or "
+                "untick End card.")
+
+
+def _burn_preview_captions(path, clip, words, caption_style,
+                           caption_colour, caption_font):
+    """Preview clip par captions burn karo, export jaisay hi.
+
+    Words clip-relative hote hain. Words na hon to kuch nahi
+    hota. Urdu script ho to Nastaliq font khud lag jata hai
+    (core/captions.py), preview aur export dono mein ek jaisa.
+    """
+    if core_captions is None or not words:
+        return
+    clip_words = [{"start": float(w["start"]) - float(clip["start"]),
+                   "end": float(w["end"]) - float(clip["start"]),
+                   "text": str(w["text"])}
+                  for w in words
+                  if float(w["end"]) > float(clip["start"])
+                  and float(w["start"]) < float(clip["end"])]
+    if not clip_words:
+        return
+    preset = CAPTION_STYLE_MAP.get(
+        str(caption_style or "").strip().lower(), "yellow_highlight")
+    ass_text = core_captions.generate_ass(
+        clip_words, preset=preset, colour=caption_colour or None,
+        font=caption_font or None)
+    ass_path = str(Path(str(path)).with_suffix(".ass"))
+    tmp_path = str(Path(str(path)).with_name(
+        Path(str(path)).stem + "_cap.mp4"))
+    try:
+        Path(ass_path).write_text(ass_text, encoding="utf-8")
+        core_captions.burn_captions(str(path), ass_path, tmp_path)
+        os.replace(tmp_path, str(path))
+    finally:
+        Path(ass_path).unlink(missing_ok=True)
+        Path(tmp_path).unlink(missing_ok=True)
+
+
+def _apply_end_card(path, end_card_text, end_card_preset,
+                    end_card_duration):
+    """Saved logo (ho to) + text wala end card clip ke baad jodo."""
+    core_endcard.append_end_card(
+        str(path), text=end_card_text, preset=end_card_preset,
+        duration=end_card_duration,
+        logo_path=core_endcard.current_logo())
+
+
+
+def handle_preview_clip(state, selected, start_adj=None, end_adj=None,
+                        voice_preset="original", jump_cuts="off",
+                        captions_on=False,
+                        caption_style="yellow highlight",
+                        caption_colour="", caption_font="",
+                        music_path=None, music_volume=0.15,
+                        end_card=False, end_card_text="",
+                        end_card_preset="pop", end_card_duration=2.0):
     """Preview the selected clip range in the preview player.
     Bug fix (Haroon 2026-12-09): this used to return the FULL source
     video path, so Gradio showed the same video from the start and
@@ -1463,6 +1581,20 @@ def handle_preview_clip(state, selected, start_adj=None, end_adj=None):
     player shows only the clip."""
     if not state or not state.get("video") or not selected:
         return None, "Select a clip first."
+    # Voice / jump cuts ki value pehle check karo, taake ghalat
+    # value par saaf message mile, generic preview error nahi.
+    if core_effects is not None:
+        try:
+            core_effects.voice_semitones(voice_preset or "original")
+            core_effects.jump_cut_interval(jump_cuts or "off")
+        except ValueError as exc:
+            return None, str(exc)
+    try:
+        _validate_caption_and_card(
+            captions_on, caption_colour, caption_font, end_card,
+            end_card_text, end_card_preset, end_card_duration)
+    except ValueError as exc:
+        return None, str(exc)
     try:
         idx = int(selected[0].split()[1]) - 1
         clip = dict(state["candidates"][idx])
@@ -1488,6 +1620,27 @@ def handle_preview_clip(state, selected, start_adj=None, end_adj=None):
                            "-c:a", "aac", str(preview_path)])
         if rc != 0 or not preview_path.exists():
             return None, "Preview failed. Try again."
+        # Preview mein wahi sab dikhai/sunai de jo export mein
+        # hoga, usi order mein: captions burn, jump cuts, voice
+        # pitch, end card, phir music (card par fade out hoti hai).
+        # Tick off wali cheez preview mein bhi nahi aati aur us ka
+        # processing time bhi nahi lagta.
+        if captions_on:
+            _burn_preview_captions(
+                preview_path, clip, state.get("words", []),
+                caption_style, caption_colour, caption_font)
+        _apply_voice_and_jump(preview_path, clip, state.get("words", []),
+                              voice_preset, jump_cuts)
+        if end_card:
+            _apply_end_card(preview_path, end_card_text,
+                            end_card_preset, end_card_duration)
+        if music_path and core_music is not None:
+            mixed_path = preview_path.with_name(
+                preview_path.stem + "_music.mp4")
+            core_music.mix_music(str(preview_path), music_path,
+                                 str(mixed_path),
+                                 music_volume=music_volume)
+            os.replace(str(mixed_path), str(preview_path))
         # Show the player now (it is hidden until a preview exists).
         try:
             import gradio as gr
@@ -1538,6 +1691,11 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                   video_size="9:16 Reel - 1080x1920",
                   music_tick=False, music_path=None,
                   cover_position=0.5,
+                  voice_preset="original", jump_cuts="off",
+                  caption_colour="", caption_font="",
+                  music_volume=0.15,
+                  end_card=False, end_card_text="",
+                  end_card_preset="pop", end_card_duration=2.0,
                   progress=_DEFAULT_PROGRESS):
     """Step 2: cut the selected clips, convert to the chosen size,
     export MP4 + SRT. Returns (video, srt, status, titles, cover).
@@ -1549,7 +1707,23 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
         return None, None, "No video yet. Run Find Hooks first.", "", None
     if not selected:
         return None, None, "Select at least one clip to export.", "", None
+    # Voice / jump cuts: validate before any export work starts.
+    if core_effects is not None:
+        try:
+            core_effects.voice_semitones(voice_preset or "original")
+            core_effects.jump_cut_interval(jump_cuts or "off")
+        except ValueError as exc:
+            return None, None, "Error: " + str(exc), "", None
+    try:
+        _validate_caption_and_card(
+            captions_on, caption_colour, caption_font, end_card,
+            end_card_text, end_card_preset, end_card_duration)
+    except ValueError as exc:
+        return None, None, "Error: " + str(exc), "", None
     # Background music: validate before any export work starts.
+    # Built-in library track seedha assets se chalta hai, storage
+    # mein copy nahi hota (warna user ki apni list mein ghus
+    # jayega). User ki apni file pehle jaisay save hoti hai.
     stored_music = None
     if music_tick:
         if core_music is None:
@@ -1557,7 +1731,13 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                     "Error: Background music is not available "
                     "(music module missing).", "", None)
         try:
-            stored_music = core_music.save_music(music_path)
+            if music_path and core_music.is_builtin_path(music_path):
+                error = core_music.validate_music(music_path)
+                if error is not None:
+                    raise ValueError(error)
+                stored_music = str(music_path)
+            else:
+                stored_music = core_music.save_music(music_path)
         except ValueError as exc:
             return None, None, "Error: " + str(exc), "", None
     try:
@@ -1605,7 +1785,9 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             export_clip(video_path, clip, out_path, captions_on, words,
                         photo_path=photo, photo_side=photo_side,
                         video_size=video_size,
-                        caption_style=caption_style)
+                        caption_style=caption_style,
+                        caption_colour=caption_colour,
+                        caption_font=caption_font)
             # Meme insert, tick-gated: cut the chosen meme in at
             # 3 seconds (core/meme.insert_meme). The meme is scaled
             # to this export's own size, so it works for 1:1 and
@@ -1627,13 +1809,26 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                             meme_failed = "the meme file could not be used"
                     except Exception as exc:  # noqa: BLE001
                         meme_failed = str(exc)[:120]
-            # Background music, tick-gated: mix the user's own music
-            # under the original voice, then replace the export.
+            # Jump cuts + voice pitch, music mix se PEHLE: jump cuts
+            # sirf framing badalte hain (poori duration, captions
+            # timing waisi), pitch sirf original voice par lagti
+            # hai, background music par nahi.
+            _apply_voice_and_jump(out_path, clip, words,
+                                  voice_preset, jump_cuts)
+            # End card clip ke baad, music se pehle: music card par
+            # bhi chalti hai aur aakhir mein fade out hoti hai.
+            # Cover thumbnail clip se banta hai, card se nahi.
+            if end_card:
+                _apply_end_card(out_path, end_card_text,
+                                end_card_preset, end_card_duration)
+            # Background music, tick-gated: built-in track ya user
+            # ki apni file, voice ke neeche halki si.
             if music_tick and stored_music:
                 mixed_path = out_path.with_name(
                     out_path.stem + "_music.mp4")
                 core_music.mix_music(str(out_path), stored_music,
-                                     str(mixed_path))
+                                     str(mixed_path),
+                                     music_volume=music_volume)
                 os.replace(str(mixed_path), str(out_path))
             exported.append(str(out_path))
             if cover_tick and cover_path is None:
@@ -1671,15 +1866,25 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
         status = ("Exported %d clip(s) for %s, %s, H.264 + AAC, "
                   "CRF 24. Completed in %d seconds. Captions %s. "
                   "Original voice only, no voiceover."
-                  "%s%s%s"
+                  "%s%s%s%s%s%s"
                   % (len(exported), platform, video_size,
                      int(time.time() - started),
                      "burned in (" + caption_style + ")" if captions_on
                      else "OFF, SRT file provided for CapCut",
                      note,
                      " Cover thumbnail saved." if cover_path else "",
-                     " Background music added (your own file, quiet, "
-                     "under the original voice)." if music_tick else ""))
+                     " Background music added (quiet, under the "
+                     "original voice)." if music_tick else "",
+                     " End card added (%s)." % str(
+                         end_card_preset).replace("_", " ")
+                     if end_card else "",
+                     " Voice: %s." % str(voice_preset).replace("_", " ")
+                     if str(voice_preset or "original").strip().lower()
+                     not in ("", "original") else "",
+                     " Jump cuts: %s (full duration kept)."
+                     % jump_cuts
+                     if str(jump_cuts or "off").strip().lower()
+                     not in ("", "off") else ""))
         _progress(progress, 1.0, "Complete - export done.")
         # Show the result boxes now (they are hidden until an
         # export exists). Without Gradio, return plain values.
