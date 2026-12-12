@@ -117,7 +117,7 @@
     <div class="status-box" id="statusBox" role="status" aria-live="polite"></div>
 
     <details class="accordion">
-      <summary>Settings &mdash; language, speed, captions, duration</summary>
+      <summary>Settings &mdash; language, speed, duration</summary>
       <div class="accordion-body">
         <div class="field">
           <label for="language">Video language</label>
@@ -133,17 +133,6 @@
             <span>Skip transcription (fastest - audio only)</span>
           </label>
           <p class="hint">Hooks are found from audio energy only, no text, no SRT. A 2:41 video finishes in seconds.</p>
-        </div>
-        <div class="field check-field">
-          <label class="check-label">
-            <input type="checkbox" id="captionsOn">
-            <span>Captions ON (burn captions into the video)</span>
-          </label>
-          <p class="hint">Default OFF. Transcription still runs once for hook detection.</p>
-        </div>
-        <div class="field">
-          <label for="captionStyle">Caption style</label>
-          <select id="captionStyle" name="caption_style" disabled></select>
         </div>
         <div class="field">
           <label for="clipDuration">Clip duration</label>
@@ -269,6 +258,121 @@
         <div class="field">
           <label for="memeSelect">Meme video (from meme-storage)</label>
           <select id="memeSelect" name="meme_choice"></select>
+        </div>
+        <div class="field">
+          <label for="voicePreset">Voice</label>
+          <select id="voicePreset" name="voice_preset">
+            <option value="original" selected>Original</option>
+            <option value="slightly_thin">Slightly thin</option>
+            <option value="thin">Thin</option>
+            <option value="slightly_deep">Slightly deep</option>
+            <option value="deep">Deep</option>
+          </select>
+          <p class="hint">Same original voice, a little thinner or deeper. Pick one, then Preview in Step 2 to hear it before export.</p>
+        </div>
+        <div class="field">
+          <label for="jumpCuts">Jump cuts</label>
+          <select id="jumpCuts" name="jump_cuts">
+            <option value="off" selected>Off</option>
+            <option value="normal">Normal (about 5 cuts in 30 sec)</option>
+            <option value="fast">Fast (about 10 cuts in 30 sec)</option>
+          </select>
+          <p class="hint">Light visible cuts with a slight zoom change, so the clip does not look plain. No cut in the first 3 seconds, so the hook plays clean. Full clip length is kept. Preview in Step 2 to check.</p>
+        </div>
+        <div class="field check-field">
+          <label class="check-label">
+            <input type="checkbox" id="captionsOn">
+            <span>Captions (burn captions into the video)</span>
+          </label>
+          <p class="hint">Tick = captions added. No tick = no captions, faster export. <span id="captionLanguageHint"></span></p>
+        </div>
+        <div class="field">
+          <label for="captionStyle">Caption style</label>
+          <select id="captionStyle" name="caption_style" disabled></select>
+        </div>
+        <div class="field">
+          <label for="captionColour">Caption colour</label>
+          <select id="captionColour" name="caption_colour" disabled>
+            <option value="yellow" selected>Yellow</option>
+            <option value="white">White</option>
+            <option value="green">Green</option>
+            <option value="pink">Pink</option>
+            <option value="orange">Orange</option>
+            <option value="custom">Custom colour</option>
+          </select>
+          <input type="color" id="captionColourCustom" value="#FF7A00" disabled hidden>
+          <p class="hint">Colour of the word being spoken. Other words stay white. White = all words white.</p>
+          <p class="hint"><span id="captionSample" style="background:#111;color:#fff;padding:2px 10px;border-radius:6px;font-weight:700;">Sample <span id="captionSampleWord">caption</span> text</span></p>
+        </div>
+        <div class="field">
+          <label for="captionFont">Caption font</label>
+          <select id="captionFont" name="caption_font" disabled>
+            <option value="Arial" selected>Arial</option>
+            <option value="Verdana">Verdana</option>
+            <option value="Georgia">Georgia</option>
+            <option value="Impact">Impact</option>
+          </select>
+          <p class="hint">Urdu script captions use the built-in Nastaliq font automatically.</p>
+        </div>
+        <div class="field">
+          <label for="musicTrack">Background music</label>
+          <select id="musicTrack" name="music_track">
+            <option value="" selected>None</option>
+          </select>
+          <p class="hint">Built-in tracks are copyright free (CC0), safe for monetised videos. Music stays quiet under your voice. Preview in Step 2 to hear it with the clip.</p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-secondary" id="musicPlayBtn">Play track</button>
+          </div>
+          <audio id="musicPlayer" controls preload="none" hidden></audio>
+          <p class="hint" id="musicAttribution"></p>
+        </div>
+        <div class="field">
+          <label for="musicVolume">Music volume</label>
+          <input type="range" id="musicVolume" min="0.05" max="0.30" step="0.01" value="0.15">
+          <p class="hint" id="musicVolumeLabel">Quiet (0.15)</p>
+        </div>
+        <div class="field">
+          <label for="musicUpload">Or upload your own music (MP3, WAV)</label>
+          <input type="file" id="musicUpload" accept=".mp3,.wav,.ogg,.m4a,.flac,audio/*">
+          <p class="hint" id="musicUploadStatus"></p>
+        </div>
+        <div class="field check-field">
+          <label class="check-label">
+            <input type="checkbox" id="endCardOn">
+            <span>End card (logo + text at the end)</span>
+          </label>
+          <p class="hint">Tick = a short card is added after the clip. No logo = text-only card. Preview in Step 2 to see it.</p>
+        </div>
+        <div class="field">
+          <label for="endCardLogo">End card logo (PNG or JPG)</label>
+          <input type="file" id="endCardLogo" accept=".png,.jpg,.jpeg,image/png,image/jpeg" disabled>
+          <p class="hint" id="endCardLogoStatus"></p>
+          <img id="endCardLogoPreview" alt="End card logo preview" hidden
+               style="max-width: 120px; width: 100%; border-radius: 8px; display: block;">
+          <div class="btn-row">
+            <button type="button" class="btn btn-secondary" id="endCardLogoRemove" disabled>Remove logo</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="endCardText">End card text</label>
+          <input type="text" id="endCardText" maxlength="60" placeholder="e.g. Follow for more" autocomplete="off" disabled>
+        </div>
+        <div class="field">
+          <label for="endCardPreset">End card style</label>
+          <select id="endCardPreset" name="end_card_preset" disabled>
+            <option value="pop" selected>Pop</option>
+            <option value="fade_slide">Fade slide</option>
+            <option value="zoom">Zoom</option>
+            <option value="slide">Slide</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="endCardDuration">End card time</label>
+          <select id="endCardDuration" name="end_card_duration" disabled>
+            <option value="1.5">1.5 seconds</option>
+            <option value="2" selected>2 seconds</option>
+            <option value="3">3 seconds</option>
+          </select>
         </div>
       </div>
     </details>
