@@ -256,7 +256,7 @@ def mix_music(video_path, music_path, output_path, music_volume=0.15,
         "-i", str(video_path),
         "-filter_complex",
         ("[1:a]volume=1.0[a0];[0:a]volume=%s,%s[a1];"
-         "[a0][a1]amix=inputs=2:duration=first:"
+         "[a0][a1]amix=inputs=2:duration=first:normalize=0:"
          "dropout_transition=0[a]" % (volume, fade)),
         "-map", "1:v", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-shortest",
