@@ -137,7 +137,7 @@ def test_colour_scheme_v2():
     assert "background:#192134" not in src
     # Adjust start/end are Textboxes, not Numbers: Gradio 6 renders
     # Number with value=None as 0, which looked wrong.
-    assert 'label="Adjust start (seconds)"' in src
+    assert 'label="Adjust start (seconds or mm:ss)"' in src
     assert "empty = keep" in src
 
 
@@ -656,9 +656,10 @@ def test_export_thumbnail_position(monkeypatch, tmp_path):
     assert calls[-1][calls[-1].index("-ss") + 1] == "28.0"
 
     # Out-of-range positions clamp instead of seeking outside.
+    # Position 1.0 stays 0.1s inside the clip end (frame exists).
     app.export_thumbnail("video.mp4", clip, tmp_path / "d.jpg",
                          position=5)
-    assert calls[-1][calls[-1].index("-ss") + 1] == "30.0"
+    assert calls[-1][calls[-1].index("-ss") + 1] == "29.9"
 
 
 def test_download_youtube_error_is_generic(monkeypatch):
