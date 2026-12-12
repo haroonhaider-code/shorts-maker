@@ -40,3 +40,11 @@ yt-dlp>=2024.1.1
 # Second page only: free voiceover + topic-to-video (Edge TTS, no
 # key, no account). The main page and Gradio stay original-voice-only.
 edge-tts==7.4.2
+
+# CA bundle for raw urllib HTTPS calls (core/topic_video.py stock
+# fetch + free LLM script). In the frozen PyInstaller app there may
+# be no system CA store for urllib to verify against, so every
+# HTTPS call failed certificate verification and stock fetch
+# silently returned nothing. Listed explicitly (not just pulled in
+# transitively) so the bundle always carries cacert.pem.
+certifi>=2024.0
