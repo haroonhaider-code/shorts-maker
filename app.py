@@ -1062,27 +1062,70 @@ def _find_js_runtime():
     return None
 
 
-def download_youtube(url):
-    """Download a YouTube URL with yt-dlp, only for own / permitted videos.
-    Returns the local path, or raises ValueError with a clear message."""
-    url = (url or "").strip()
-    if not url:
-        raise ValueError("Please paste a YouTube URL or upload a video file.")
-    # Team D fix: a non-YouTube URL could make yt-dlp download
-    # arbitrary files from arbitrary sites. Accept only http(s)
-    # YouTube URLs.
+def _download_service(url):
+    """Which supported service a download URL belongs to, or None.
+
+    Strict allowlist (Team D fix): a URL from any other site could
+    make yt-dlp download arbitrary files from arbitrary sites, and
+    a URL starting with "-" could be parsed as a yt-dlp option.
+    Accept only http(s) URLs on exact hosts: YouTube, Snapchat
+    Spotlight (snapchat.com/spotlight/<id> only, public videos,
+    no login), TikTok (incl. vm/vt short links, public videos
+    only, no login), and Pinterest (pinterest.com + country
+    domains + pin.it short links, public pins only, no login).
+    Returns "YouTube", "Snapchat", "TikTok", "Pinterest" or None.
+    """
     from urllib.parse import urlparse
     parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return None
     # removeprefix, not lstrip: lstrip("www.") strips any leading
     # w/./letters, so "w.youtube.com" or "ww.youtube.com" would
     # also pass. Only the exact "www." prefix is stripped here.
     netloc = parsed.netloc.lower().removeprefix("www.")
-    if (parsed.scheme not in ("http", "https")
-            or netloc not in (
-                "youtube.com", "youtu.be", "m.youtube.com",
-                "music.youtube.com")):
+    if netloc in ("youtube.com", "youtu.be", "m.youtube.com",
+                  "music.youtube.com"):
+        return "YouTube"
+    if netloc == "snapchat.com":
+        # Spotlight only, mirroring yt-dlp's SnapchatSpotlight
+        # extractor: /spotlight/<id>. Profile/story links need
+        # login and are out of scope.
+        parts = [p for p in parsed.path.split("/") if p]
+        if (len(parts) == 2 and parts[0] == "spotlight"
+                and parts[1].replace("_", "").isalnum()):
+            return "Snapchat"
+        return None
+    if netloc in ("tiktok.com", "vm.tiktok.com", "vt.tiktok.com"):
+        return "TikTok"
+    if netloc == "pin.it":
+        return "Pinterest"
+    # Pinterest country domains (pinterest.co.uk, pinterest.de,
+    # ...): strict pattern so lookalikes such as
+    # pinterest.com.evil.com or notpinterest.com are rejected.
+    if re.fullmatch(r"pinterest\.[a-z]{2,}(\.[a-z]{2})?", netloc):
+        return "Pinterest"
+    return None
+
+
+def download_video_url(url):
+    """Download a YouTube / Snapchat Spotlight / TikTok / Pinterest
+    URL with yt-dlp, only for own / permitted videos. Returns the
+    local path, or raises ValueError with a clear message.
+    Snapchat, TikTok and Pinterest files are the original CDN
+    file, normally without the app watermark."""
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("Please paste a YouTube, Snapchat "
+                         "Spotlight, TikTok or Pinterest link, or "
+                         "upload a video file.")
+    service = _download_service(url)
+    if service is None:
         raise ValueError("Please paste a YouTube URL "
-                         "(youtube.com or youtu.be) or upload a video file.")
+                         "(youtube.com or youtu.be), a Snapchat "
+                         "Spotlight link (snapchat.com/spotlight/...), "
+                         "a TikTok link (tiktok.com) or a Pinterest "
+                         "link (pinterest.com), or upload a video "
+                         "file.")
     # Use the yt_dlp Python package as a library, never the yt-dlp
     # executable: the PyInstaller bundle ships the package (spec
     # hiddenimports) but no yt-dlp.exe, so looking for the executable
@@ -1091,43 +1134,66 @@ def download_youtube(url):
     try:
         import yt_dlp
     except Exception:
-        raise ValueError("YouTube download is not available in this "
+        raise ValueError("Video download is not available in this "
                          "build. Upload a video file instead.")
-    # Newer yt-dlp needs a JavaScript runtime for YouTube extraction
-    # (deno by default). Without one it only warns and then fails, so
-    # detect the runtime first and say plainly what is missing.
-    js_runtime = _find_js_runtime()
-    if js_runtime is None:
-        raise ValueError("YouTube download needs Deno (free). Install it with: "
-                         "winget install DenoLand.Deno "
-                         "then restart Shorts Maker, or upload a video file instead.")
-    js_name, js_path = js_runtime
     # Unique name per download: the old fixed "downloaded.%(ext)s"
     # meant two downloads raced on the same file, and a second
     # download silently replaced the video a first run was still
     # processing.
     token = uuid.uuid4().hex[:8]
     out_path = STORAGE_DIR / ("downloaded_%s.%%(ext)s" % token)
-    opts = {
-        "format": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
-        "outtmpl": str(out_path),
-        "js_runtimes": {js_name: {"path": js_path}},
-        "quiet": True,
-        "no_warnings": True,
-        "noprogress": True,
-    }
+    if service == "YouTube":
+        # Newer yt-dlp needs a JavaScript runtime for YouTube
+        # extraction (deno by default). Without one it only warns
+        # and then fails, so detect the runtime first and say
+        # plainly what is missing. Snapchat Spotlight and TikTok
+        # extraction do not need a JS runtime, so they are not
+        # blocked when Deno is missing.
+        js_runtime = _find_js_runtime()
+        if js_runtime is None:
+            raise ValueError(
+                "YouTube download needs Deno (free). Install it "
+                "with: winget install DenoLand.Deno "
+                "then restart Shorts Maker, or upload a video file "
+                "instead.")
+        js_name, js_path = js_runtime
+        opts = {
+            "format": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
+            "outtmpl": str(out_path),
+            "js_runtimes": {js_name: {"path": js_path}},
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+        }
+    else:
+        # Snapchat Spotlight / TikTok / Pinterest: one combined
+        # MP4 file, no separate audio merge and no JS runtime
+        # needed.
+        opts = {
+            "format": "b[ext=mp4]/b",
+            "outtmpl": str(out_path),
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+        }
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([url])
     except Exception:
         # DownloadError text can contain local paths; keep it generic.
-        raise ValueError("YouTube download failed. Use your own or permitted "
-                         "videos only.")
+        raise ValueError("%s download failed. Use your own or "
+                         "permitted videos only." % service)
     for ext in (".mp4", ".mkv", ".webm", ".mov"):
         cand = STORAGE_DIR / ("downloaded_%s%s" % (token, ext))
         if cand.exists():
             return str(cand)
-    raise ValueError("YouTube download finished but no video file was found.")
+    raise ValueError("%s download finished but no video file was "
+                     "found." % service)
+
+
+def download_youtube(url):
+    """Backwards-compatible alias for download_video_url."""
+    return download_video_url(url)
 
 
 # ---------------------------------------------------------------------------
@@ -1254,9 +1320,11 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         if video_file is not None:
             video_path = video_file
         elif youtube_url and youtube_url.strip():
-            video_path = download_youtube(youtube_url)
+            video_path = download_video_url(youtube_url)
         else:
-            return (state, "Please upload a video file or paste a YouTube URL.",
+            return (state, "Please upload a video file or paste a "
+                    "YouTube, Snapchat Spotlight, TikTok or "
+                    "Pinterest link.",
                     [], "", None, "No video yet.")
         # Auto-save: copy the uploaded video into storage/videos/,
         # so it survives a restart (Gradio temp uploads do not).
@@ -2124,7 +2192,8 @@ def build_demo():
             "margin-bottom:8px;'>1</div>"
             "<div style='font-weight:700;color:#0F172A;'>Upload</div>"
             "<div style='font-size:13px;color:#64748B;'>"
-            "Upload a long video or paste a YouTube URL.</div></div>"
+            "Upload a long video or paste a YouTube, Snapchat "
+            "Spotlight, TikTok or Pinterest link.</div></div>"
             "<div class='sm-step-card' style='flex:1;min-width:180px;'>"
             "<div style='width:32px;height:32px;border-radius:50%;"
             "background:#0B2A5B;color:#ffffff;font-weight:800;"
@@ -2211,8 +2280,13 @@ def build_demo():
                     lines=2, interactive=False,
                     value="Not started yet. Press Find Hooks.")
                 youtube_input = gr.Textbox(
-                    label="Or YouTube URL (your own or permitted videos only)",
-                    placeholder="https://www.youtube.com/watch?v=...")
+                    label=("Or YouTube, Snapchat Spotlight, TikTok "
+                           "or Pinterest link (your own or permitted "
+                           "videos only)"),
+                    placeholder=("https://www.youtube.com/watch?v=... "
+                                 "or snapchat.com/spotlight/... "
+                                 "or tiktok.com/... "
+                                 "or pinterest.com/pin/..."))
                 gr.Markdown("Use your own content or content you have "
                             "permission to use. Downloading other creators' "
                             "videos may break platform rules.")
