@@ -42,6 +42,7 @@ import app as app_module  # noqa: E402  (app.py, the Gradio engine)
 
 from core import batch as batch_module  # noqa: E402
 from core import crop as crop_module  # noqa: E402
+from core import endcard as endcard_module  # noqa: E402
 from core import music as music_module  # noqa: E402
 from core import settings as settings_module  # noqa: E402
 from core import topic_video as topic_module  # noqa: E402
@@ -513,7 +514,8 @@ def _apply_speed_and_fade(video_path, speed=1.0, fade_seconds=0.0):
     return video_path
 
 
-def _burn_word_by_word_captions(video_path, state, clip):
+def _burn_word_by_word_captions(video_path, state, clip,
+                                caption_colour="", caption_font=""):
     """Burn word-by-word captions onto an exported clip.
 
     app.py's CAPTION_STYLE_MAP has no "Word by word" entry, so
@@ -538,8 +540,9 @@ def _burn_word_by_word_captions(video_path, state, clip):
                   if float(w["end"]) > start and float(w["start"]) < end]
     if not clip_words:
         return False
-    ass_text = captions_module.generate_ass(clip_words,
-                                            preset="word_by_word")
+    ass_text = captions_module.generate_ass(
+        clip_words, preset="word_by_word",
+        colour=caption_colour or None, font=caption_font or None)
     ass_path = str(Path(str(video_path)).with_suffix(".ass"))
     tmp_path = str(Path(str(video_path)).with_name(
         Path(str(video_path)).stem + "_wbw.mp4"))
@@ -760,6 +763,24 @@ class PreviewRequest(BaseModel):
     clip_index: int
     start_adj: str | None = ""
     end_adj: str | None = ""
+    # Voice pitch + jump cuts (2026-12-12): preview mein bhi wahi
+    # sunai/dikhai de jo export hoga. Default = purana behaviour.
+    voice_preset: str = "original"
+    jump_cuts: str = "off"
+    # Captions / music / end card (2026-12-12): preview mein wahi
+    # dikhe jo export hoga. Sab optional, default = feature off.
+    captions_on: bool = False
+    caption_style: str = "yellow highlight"
+    caption_colour: str = ""
+    caption_font: str = ""
+    # music_track: "" = none, "builtin:<id>" = library track,
+    # "uploaded:<name>" = user ki apni saved file.
+    music_track: str = ""
+    music_volume: float = 0.15
+    end_card: bool = False
+    end_card_text: str = ""
+    end_card_preset: str = "pop"
+    end_card_duration: float = 2.0
 
 
 class CoverPreviewRequest(BaseModel):
@@ -799,6 +820,18 @@ class ExportRequest(BaseModel):
     music_volume: float = 0.15
     clip_speed: float = 1.0
     fade_in_out: bool = True
+    # Voice pitch (original voice patli/moti, TTS nahi) aur jump
+    # cuts (visible cuts, poori duration). Default off/original.
+    voice_preset: str = "original"
+    jump_cuts: str = "off"
+    # Caption colour/font, music library, end card (2026-12-12).
+    caption_colour: str = ""
+    caption_font: str = ""
+    music_track: str = ""
+    end_card: bool = False
+    end_card_text: str = ""
+    end_card_preset: str = "pop"
+    end_card_duration: float = 2.0
 
 
 class CropRequest(BaseModel):
@@ -810,6 +843,21 @@ class CropRequest(BaseModel):
     # Trim (seconds, crop page only): empty / null = full video.
     start: float | None = None
     end: float | None = None
+    # Clean frame (2026-12-12): logo/branding hatana bina object
+    # kaate. Sab fields optional hain, default = feature off, taake
+    # purani requests waisi ki waisi chalein. clean_mode: "off",
+    # "blur" (corner boxes, poora frame rehta hai) ya "edges"
+    # (percent edges kaat kar aspect centre mein fit).
+    clean_mode: str = "off"
+    logo_corners: list[str] = []
+    logo_size: str = "medium"
+    edge_left: float = 0
+    edge_right: float = 0
+    edge_top: float = 0
+    edge_bottom: float = 0
+    # Aspect preset for "edges" mode; "custom" keeps the remaining
+    # area as it is.
+    clean_aspect: str = "custom"
 
 
 # ---------------------------------------------------------------------------
@@ -855,6 +903,16 @@ def config():
             "default": settings_module.MUSIC_VOLUME_DEFAULT,
         },
         "word_by_word_captions": _WORD_BY_WORD_AVAILABLE,
+        "caption_colours": list(
+            getattr(captions_module, "CAPTION_COLOURS", {}).keys())
+        if captions_module else [],
+        "caption_fonts": list(
+            getattr(captions_module, "CAPTION_FONTS", []))
+        if captions_module else [],
+        "builtin_music": music_module.list_builtin(),
+        "end_card_presets": [
+            {"id": key, "label": label}
+            for key, label in endcard_module.PRESET_LABELS.items()],
         "clip_speeds": list(_VALID_SPEEDS),
         "fade_seconds": 0.5,
     }
@@ -1210,17 +1268,43 @@ def download_topic_draft(draft_id: str):
                         filename=Path(str(final_path)).name)
 
 
+
+def _resolve_music_track(music_track):
+    """Main page music_track value ko file path banao.
+
+    "" = koi music nahi (None, None). "builtin:<id>" = library
+    track, "uploaded:<name>" = user ki saved file. Ghalat value
+    par (None, plain error). Client kabhi seedha path nahi bhejta.
+    """
+    value = str(music_track or "").strip()
+    if not value:
+        return None, None
+    if value.startswith("builtin:"):
+        try:
+            return music_module.resolve_builtin(value[8:]), None
+        except ValueError as exc:
+            return None, str(exc)
+    if value.startswith("uploaded:"):
+        name = Path(value[9:]).name
+        candidate = music_module.music_storage_dir() / name
+        if (candidate.is_file()
+                and candidate.suffix.lower() in music_module.MUSIC_EXTS):
+            return str(candidate), None
+        return None, "That music file was not found. Upload it again."
+    return None, "Unknown music choice. Pick one from the list."
+
+
 @app.get("/api/music")
 def list_music():
-    """Names of the user's own saved music files."""
-    return {"music": music_module.list_music()}
+    """User ki apni saved files + built-in CC0 library."""
+    return {"music": music_module.list_music(),
+            "builtin": music_module.list_builtin()}
 
 
 @app.post("/api/music")
 def upload_music(file: UploadFile = File(...)):
-    """Save the user's own music file into storage/music/. Only the
-    user's file is ever used: no music is downloaded or generated.
-    A bad file (wrong type, no audio track) is a 400, not a crash."""
+    """Save the user's own music file into storage/music/. A bad
+    file (wrong type, no audio track) is a 400, not a crash."""
     temp_path = _save_upload(file, UPLOADS_DIR)
     # save_music keeps the source file's name, and _save_upload
     # prefixes a uuid: drop the prefix first, so the stored music
@@ -1270,6 +1354,58 @@ def preview_music(name: str = ""):
     media_type, _ = mimetypes.guess_type(str(path))
     return FileResponse(str(path),
                         media_type=media_type or "audio/mpeg")
+
+
+@app.get("/api/music/library/preview")
+def preview_builtin_music(track_id: str = ""):
+    """Built-in track sunne ke liye stream karo (export se pehle)."""
+    try:
+        path = music_module.resolve_builtin(track_id)
+    except ValueError:
+        return JSONResponse(status_code=404,
+                            content={"error": "Music track not found."})
+    return FileResponse(path, media_type="audio/mpeg")
+
+
+@app.get("/api/endcard/logo")
+def get_endcard_logo():
+    """Saved end-card logo ki info (preview ke liye)."""
+    path = endcard_module.current_logo()
+    return {"logo": Path(path).name if path else None,
+            "logo_url": "/api/endcard/logo/preview" if path else None}
+
+
+@app.post("/api/endcard/logo")
+def upload_endcard_logo(file: UploadFile = File(...)):
+    """End-card logo save karo; purana logo badal jata hai."""
+    temp_path = _save_upload(file, UPLOADS_DIR)
+    try:
+        saved = endcard_module.save_logo(temp_path)
+    except ValueError as exc:
+        return JSONResponse(status_code=400,
+                            content={"error": str(exc)})
+    finally:
+        try:
+            Path(temp_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+    return {"logo": Path(saved).name,
+            "logo_url": "/api/endcard/logo/preview"}
+
+
+@app.get("/api/endcard/logo/preview")
+def preview_endcard_logo():
+    path = endcard_module.current_logo()
+    if not path:
+        return JSONResponse(status_code=404,
+                            content={"error": "No logo saved."})
+    media_type, _ = mimetypes.guess_type(path)
+    return FileResponse(path, media_type=media_type or "image/png")
+
+
+@app.delete("/api/endcard/logo")
+def delete_endcard_logo():
+    return {"removed": endcard_module.remove_logo()}
 
 
 # ---------------------------------------------------------------------------
@@ -1394,8 +1530,26 @@ def preview(body: PreviewRequest):
         return JSONResponse(status_code=400,
                             content={"error": "Invalid clip index."})
     label = _clip_label(candidates[body.clip_index], body.clip_index)
+    music_path, music_error = _resolve_music_track(body.music_track)
+    if music_error:
+        return JSONResponse(status_code=200,
+                            content={"error": music_error})
+    try:
+        music_volume = float(body.music_volume)
+    except (TypeError, ValueError):
+        music_volume = music_module.MUSIC_VOLUME
+    music_volume = max(0.05, min(0.30, music_volume))
     shown, note = app_module.handle_preview_clip(
-        state, [label], body.start_adj, body.end_adj)
+        state, [label], body.start_adj, body.end_adj,
+        voice_preset=body.voice_preset, jump_cuts=body.jump_cuts,
+        captions_on=body.captions_on,
+        caption_style=body.caption_style,
+        caption_colour=body.caption_colour,
+        caption_font=body.caption_font,
+        music_path=music_path, music_volume=music_volume,
+        end_card=body.end_card, end_card_text=body.end_card_text,
+        end_card_preset=body.end_card_preset,
+        end_card_duration=body.end_card_duration)
     if shown is None:
         return JSONResponse(status_code=200,
                             content={"error": note or "Preview failed."})
@@ -1532,7 +1686,15 @@ def export(body: ExportRequest):
     if body.photo_id:
         photo_path = PHOTOS.get(body.photo_id)
     music_path = None
-    if body.music_id:
+    music_tick = bool(body.music_tick)
+    if str(body.music_track or "").strip():
+        # Main page choice: library track ya uploaded file. Yeh
+        # legacy music_id/music_tick (second page) se upar hai.
+        music_path, music_error = _resolve_music_track(body.music_track)
+        if music_error:
+            return {"error": music_error}
+        music_tick = music_path is not None
+    if body.music_id and music_path is None:
         music_path = MUSIC.get(body.music_id)
         if music_path is None:
             # Server restarted after the upload: the file is still
@@ -1550,6 +1712,12 @@ def export(body: ExportRequest):
     # them server-side afterwards instead (see
     # _burn_word_by_word_captions). Any other style goes through
     # handle_export unchanged.
+    if body.captions_on and captions_module is not None:
+        try:
+            captions_module.parse_colour(body.caption_colour or None)
+            captions_module.validate_font(body.caption_font or None)
+        except ValueError as exc:
+            return {"error": str(exc)}
     word_by_word = (
         bool(body.captions_on)
         and " ".join(str(body.caption_style or "").split())
@@ -1580,7 +1748,7 @@ def export(body: ExportRequest):
         music_volume = music_module.MUSIC_VOLUME
     music_volume = max(0.05, min(0.30, music_volume))
     music_mix_after = False
-    if body.music_tick and music_path:
+    if music_tick and music_path:
         error = music_module.validate_music(music_path)
         if error is not None:
             return {"error": "Background music: " + error}
@@ -1602,9 +1770,17 @@ def export(body: ExportRequest):
         body.platform,
         photo_path, body.photo_side, body.meme_tick, body.meme_choice,
         body.cover_tick, body.video_size,
-        music_tick=(body.music_tick and not music_mix_after),
+        music_tick=(music_tick and not music_mix_after),
         music_path=(music_path if not music_mix_after else None),
         cover_position=cover_position,
+        # Pitch handle_export ke andar music mix se pehle lagti hai,
+        # is liye server-side music mix par bhi pitch nahi lagti.
+        voice_preset=body.voice_preset, jump_cuts=body.jump_cuts,
+        caption_colour=body.caption_colour,
+        caption_font=body.caption_font,
+        end_card=body.end_card, end_card_text=body.end_card_text,
+        end_card_preset=body.end_card_preset,
+        end_card_duration=body.end_card_duration,
         **export_kwargs)
     if isinstance(status, str) and status.startswith("Error:"):
         return {"error": status}
@@ -1618,7 +1794,9 @@ def export(body: ExportRequest):
         if first is not None:
             try:
                 burned = _burn_word_by_word_captions(
-                    str(video_path), state, first)
+                    str(video_path), state, first,
+                    caption_colour=body.caption_colour,
+                    caption_font=body.caption_font)
             except RuntimeError as exc:
                 return {"error": str(exc)}
             if burned:
@@ -1647,8 +1825,8 @@ def export(body: ExportRequest):
             return {"error": str(exc)}
         os.replace(str(mixed_path), str(video_path))
         status = ((status or "")
-                  + " Background music added (your own file, quiet, "
-                    "under the original voice).")
+                  + " Background music added (quiet, under the "
+                    "original voice).")
     return {
         "video_url": _media_url(video_path),
         "srt_url": _media_url(_unwrap(srt)),
@@ -1765,6 +1943,38 @@ def crop_videos():
     return found
 
 
+def _clean_frame(body, info):
+    """Resolve a crop request to (x, y, w, h, logo_corners, logo_size).
+
+    "off": the rectangle as sent. "blur": same rectangle, plus the
+    chosen logo corners cleaned before the crop. "edges": the
+    rectangle is computed from the edge percents with the aspect
+    fitted centred inside what remains, so the object is not cut
+    in half. Raises ValueError with a plain message on bad input.
+    """
+    mode = (body.clean_mode or "off").strip().lower()
+    if mode == "off":
+        return body.x, body.y, body.w, body.h, None, body.logo_size
+    if mode == "blur":
+        corners = list(body.logo_corners or [])
+        if not corners:
+            raise ValueError("Tick at least one logo corner, or "
+                             "choose Clean frame: Off.")
+        # Validate now so preview/export fail with the plain message,
+        # not an FFmpeg error halfway through.
+        crop_module.logo_filter(info["width"], info["height"],
+                                corners, body.logo_size)
+        return body.x, body.y, body.w, body.h, corners, body.logo_size
+    if mode == "edges":
+        x, y, w, h = crop_module.edge_trim_rect(
+            info["width"], info["height"],
+            left=body.edge_left, right=body.edge_right,
+            top=body.edge_top, bottom=body.edge_bottom,
+            aspect=body.clean_aspect)
+        return x, y, w, h, None, body.logo_size
+    raise ValueError("Unknown clean frame mode: " + str(body.clean_mode))
+
+
 @app.post("/api/crop/preview")
 def crop_preview(body: CropRequest):
     """A 5-second preview clip of the crop. Without a trim it starts
@@ -1794,15 +2004,19 @@ def crop_preview(body: CropRequest):
         # crop_preview.mp4 meant two previews overwrote each other.
         dest = app_module.CACHE_DIR / ("crop_preview_%s.mp4"
                                        % uuid.uuid4().hex[:8])
+        x, y, w, h, corners, size = _clean_frame(body, info)
         out = crop_module.crop_preview(str(path), str(dest),
-                                       body.x, body.y, body.w, body.h,
+                                       x, y, w, h,
                                        preview_seconds=preview_seconds,
-                                       start=preview_start)
+                                       start=preview_start,
+                                       logo_corners=corners,
+                                       logo_size=size)
     except (RuntimeError, ValueError) as exc:
         return JSONResponse(status_code=400,
                             content={"error": str(exc)})
     return {"preview_url": _media_url(out),
-            "preview_start": preview_start}
+            "preview_start": preview_start,
+            "width": w, "height": h}
 
 
 @app.post("/api/crop/export")
@@ -1820,13 +2034,16 @@ def crop_export(body: CropRequest):
             info["duration"], body.start, body.end)
         trim_duration = (None if trim_end is None
                          else trim_end - trim_start)
+        x, y, w, h, corners, size = _clean_frame(body, info)
         dest = (STORAGE_DIR / "outputs" /
                 ("crop_%s_%dx%d_%s.mp4"
-                 % (path.stem, body.w, body.h, uuid.uuid4().hex[:6])))
+                 % (path.stem, w, h, uuid.uuid4().hex[:6])))
         out = crop_module.crop_video(str(path), str(dest),
-                                     body.x, body.y, body.w, body.h,
+                                     x, y, w, h,
                                      start=trim_start,
-                                     duration=trim_duration)
+                                     duration=trim_duration,
+                                     logo_corners=corners,
+                                     logo_size=size)
         info = crop_module.probe_video(out)
     except (RuntimeError, ValueError) as exc:
         return JSONResponse(status_code=400,
