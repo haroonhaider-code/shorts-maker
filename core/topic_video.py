@@ -35,9 +35,12 @@ storage/voiceovers/, Pexels downloads in storage/material/.
 """
 
 import json
+import os
 import shutil
+import ssl
 import subprocess
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -74,6 +77,49 @@ _LLM_MAX_TOKENS = {"short": 150, "medium": 250, "long": 400}
 STOCK_SOURCES = ("auto", "pexels", "pixabay")
 
 _DEFAULT_MATERIAL = Path(__file__).resolve().parents[1] / "storage" / "material"
+
+# A normal browser-like User-Agent: urllib's default
+# "Python-urllib/x.y" is blocked by some CDNs and firewalls, which
+# made stock fetches fail silently on user machines.
+_USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+               "ShortsMaker/1.0")
+
+_SSL_CONTEXT = None
+
+
+def _ssl_context():
+    """HTTPS context backed by certifi's CA bundle when available.
+
+    In the frozen PyInstaller app there may be no system CA store
+    for raw urllib to verify against, so every HTTPS call failed
+    certificate verification and stock fetch silently returned
+    nothing. certifi ships cacert.pem inside the bundle (see
+    shorts-maker.spec). Falls back to the default context when
+    certifi is not installed (source runs on a normal machine).
+    """
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is None:
+        try:
+            import certifi
+            _SSL_CONTEXT = ssl.create_default_context(
+                cafile=certifi.where())
+        except Exception:
+            _SSL_CONTEXT = ssl.create_default_context()
+    return _SSL_CONTEXT
+
+
+def _request(url, headers=None, data=None, method="GET"):
+    """urllib Request with our User-Agent always set."""
+    merged = {"User-Agent": _USER_AGENT}
+    merged.update(headers or {})
+    return urllib.request.Request(url, data=data, headers=merged,
+                                  method=method)
+
+
+def _open(request, timeout=30):
+    """urlopen with the certifi-backed SSL context (see above)."""
+    return urllib.request.urlopen(request, timeout=timeout,
+                                  context=_ssl_context())
 
 
 def material_storage_dir():
@@ -201,13 +247,13 @@ def _groq_script(topic, api_key, length="long", timeout=30):
         "max_tokens": _LLM_MAX_TOKENS.get(
             length, _LLM_MAX_TOKENS["long"]),
     }).encode("utf-8")
-    request = urllib.request.Request(
+    request = _request(
         "https://api.groq.com/openai/v1/chat/completions",
         data=body,
         headers={"Content-Type": "application/json",
                  "Authorization": "Bearer " + api_key},
         method="POST")
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _open(request, timeout=timeout) as response:
         data = json.loads(response.read().decode("utf-8"))
     text = (data["choices"][0]["message"]["content"] or "").strip()
     if len(text.split()) < max(20, low - 10):
@@ -231,10 +277,10 @@ def _gemini_script(topic, api_key, length="long", timeout=30):
     url = ("https://generativelanguage.googleapis.com/v1beta/models/"
            "gemini-2.0-flash:generateContent?key="
            + urllib.parse.quote(api_key))
-    request = urllib.request.Request(
+    request = _request(
         url, data=body, headers={"Content-Type": "application/json"},
         method="POST")
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _open(request, timeout=timeout) as response:
         data = json.loads(response.read().decode("utf-8"))
     parts = (data["candidates"][0]["content"]["parts"])
     text = " ".join(p.get("text", "") for p in parts).strip()
@@ -280,33 +326,66 @@ def generate_script(topic, llm_provider="", api_key="", length="long"):
 # Stock material: free Pexels video, or the user's own uploads.
 # ---------------------------------------------------------------------------
 
+def _stock_failure_reason(service, exc):
+    """Plain-English reason a stock API call failed.
+
+    HTTP 400/401/403 from these APIs means the key was rejected;
+    anything network-shaped means the app could not reach the
+    service at all. The key itself is never included.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in (400, 401, 403):
+            if service == "Pixabay":
+                return ("Pixabay key looks wrong. Copy the full key "
+                        "from pixabay.com/api/docs and paste it "
+                        "again.")
+            return ("Pexels key looks wrong. Copy the full key "
+                    "from pexels.com/api and paste it again.")
+        return ("%s is busy right now (error %d). Wait a minute "
+                "and try again." % (service, exc.code))
+    if isinstance(exc, (urllib.error.URLError, OSError)):
+        return ("Could not reach %s. Check your internet "
+                "connection and try again." % service)
+    return ("%s returned something unexpected. Try again." % service)
+
+
 def fetch_stock(topic, pexels_key="", count=3):
     """Download up to `count` free Pexels stock videos for a topic.
 
-    Returns a list of local file paths in storage/material/. On ANY
-    failure, or with no key, returns [] and the caller uses the
-    user's own uploaded videos instead. The key is used only inside
-    this one call, never stored or logged.
+    Returns (paths, reason): paths is a list of local files in
+    storage/material/; reason is None on success, otherwise a
+    short plain-English message saying WHY nothing came back
+    (wrong key / no videos for the topic / no internet), so the
+    UI can tell the user what to fix instead of a bare "returned
+    no videos". No key or no topic returns ([], None): that is
+    not an error, the caller messages it. The key is used only
+    inside this one call, never stored or logged, and never
+    appears in the reason.
     """
     key = (pexels_key or "").strip()
     if not key:
-        return []
+        return [], None
     topic = " ".join(str(topic or "").split()).strip()
     if not topic:
-        return []
+        return [], None
     try:
         url = ("https://api.pexels.com/videos/search?query="
                + urllib.parse.quote(topic)
                + "&per_page=" + str(max(1, min(10, int(count)))))
-        request = urllib.request.Request(
-            url, headers={"Authorization": key}, method="GET")
-        with urllib.request.urlopen(request, timeout=30) as response:
+        request = _request(url, headers={"Authorization": key})
+        with _open(request, timeout=30) as response:
             data = json.loads(response.read().decode("utf-8"))
-    except Exception:
-        return []
+    except Exception as exc:
+        return [], _stock_failure_reason("Pexels", exc)
+    videos = []
+    if isinstance(data, dict):
+        videos = (data.get("videos") or [])[:count]
+    if not videos:
+        return [], ("Pexels has no videos for this topic. Try a "
+                    "shorter English topic, like nature.")
     paths = []
     folder = material_storage_dir()
-    for video in (data.get("videos") or [])[:count]:
+    for video in videos:
         try:
             files = video.get("video_files") or []
             if not files:
@@ -317,45 +396,54 @@ def fetch_stock(topic, pexels_key="", count=3):
             dest = folder / ("%s_%s.mp4"
                              % (uuid.uuid4().hex[:8],
                                 str(video.get("id") or "clip")))
-            request = urllib.request.Request(link, method="GET")
-            with urllib.request.urlopen(request, timeout=120) as response:
+            request = _request(link)
+            with _open(request, timeout=120) as response:
                 dest.write_bytes(response.read())
             if dest.stat().st_size > 0:
                 paths.append(str(dest))
         except Exception:
             continue
-    return paths
+    if not paths:
+        return [], ("Pexels videos could not be downloaded. Check "
+                    "your internet connection and try again.")
+    return paths, None
 
 
 def fetch_pixabay(topic, pixabay_key="", count=3):
     """Download up to `count` free Pixabay stock videos for a topic.
 
-    Same contract as fetch_stock: the user's own FREE Pixabay key,
-    used only inside this one call, never stored or logged. On ANY
-    failure, or with no key, returns [] and the caller falls back
-    to the user's own uploaded videos instead. Pixabay's video
-    sizes are tried largest first (large, medium, small, tiny).
+    Same contract as fetch_stock: returns (paths, reason), the
+    user's own FREE Pixabay key is used only inside this one
+    call, never stored or logged, and never appears in the
+    reason. Pixabay's video sizes are tried largest first
+    (large, medium, small, tiny).
     """
     key = (pixabay_key or "").strip()
     if not key:
-        return []
+        return [], None
     topic = " ".join(str(topic or "").split()).strip()
     if not topic:
-        return []
+        return [], None
     try:
         url = ("https://pixabay.com/api/videos/?key="
                + urllib.parse.quote(key)
                + "&q=" + urllib.parse.quote(topic)
                + "&per_page=" + str(max(1, min(10, int(count))))
                + "&safesearch=true")
-        request = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(request, timeout=30) as response:
+        request = _request(url)
+        with _open(request, timeout=30) as response:
             data = json.loads(response.read().decode("utf-8"))
-    except Exception:
-        return []
+    except Exception as exc:
+        return [], _stock_failure_reason("Pixabay", exc)
+    hits = []
+    if isinstance(data, dict):
+        hits = (data.get("hits") or [])[:count]
+    if not hits:
+        return [], ("Pixabay has no videos for this topic. Try a "
+                    "shorter English topic, like nature.")
     paths = []
     folder = material_storage_dir()
-    for hit in (data.get("hits") or [])[:count]:
+    for hit in hits:
         try:
             videos = hit.get("videos") or {}
             link = None
@@ -369,14 +457,17 @@ def fetch_pixabay(topic, pixabay_key="", count=3):
             dest = folder / ("%s_pixabay_%s.mp4"
                              % (uuid.uuid4().hex[:8],
                                 str(hit.get("id") or "clip")))
-            request = urllib.request.Request(link, method="GET")
-            with urllib.request.urlopen(request, timeout=120) as response:
+            request = _request(link)
+            with _open(request, timeout=120) as response:
                 dest.write_bytes(response.read())
             if dest.stat().st_size > 0:
                 paths.append(str(dest))
         except Exception:
             continue
-    return paths
+    if not paths:
+        return [], ("Pixabay videos could not be downloaded. Check "
+                    "your internet connection and try again.")
+    return paths, None
 
 
 def choose_material(topic, stock_source="auto", pexels_key="",
@@ -396,30 +487,33 @@ def choose_material(topic, stock_source="auto", pexels_key="",
     source = (stock_source or "auto").strip().lower()
     if source not in STOCK_SOURCES:
         source = "auto"
-    tried = []
+    reasons = []
     if source in ("auto", "pexels") and (pexels_key or "").strip():
-        paths = fetch_stock(topic, pexels_key, count=count)
+        paths, reason = fetch_stock(topic, pexels_key, count=count)
         if paths:
             return paths, ("Stock video from Pexels (%d clip%s)."
                            % (len(paths), "s" if len(paths) != 1 else ""))
-        tried.append("Pexels")
+        if reason:
+            reasons.append(reason)
     if source in ("auto", "pixabay") and (pixabay_key or "").strip():
-        paths = fetch_pixabay(topic, pixabay_key, count=count)
+        paths, reason = fetch_pixabay(topic, pixabay_key, count=count)
         if paths:
             return paths, ("Stock video from Pixabay (%d clip%s)."
                            % (len(paths), "s" if len(paths) != 1 else ""))
-        tried.append("Pixabay")
+        if reason:
+            reasons.append(reason)
     if own:
-        if tried:
-            return own, ("%s returned no videos, using your own "
-                         "clips." % " and ".join(tried))
+        if reasons:
+            return own, (" ".join(reasons)
+                         + " Using your own clips instead.")
         if source == "auto":
             return own, "No stock key given, using your own clips."
         return own, ("No %s key given, using your own clips."
                      % ("Pexels" if source == "pexels" else "Pixabay"))
-    if tried:
-        return [], ("%s returned no videos and no own clips were "
-                    "uploaded." % " and ".join(tried))
+    if reasons:
+        return [], (" ".join(reasons)
+                    + " Upload your own clips, or fix this and "
+                      "try again.")
     return [], ("No material video. Upload your own clips, or add a "
                 "free Pexels or Pixabay key so stock video can be "
                 "fetched.")
