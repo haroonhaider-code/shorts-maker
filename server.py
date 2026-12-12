@@ -487,7 +487,7 @@ def _apply_speed_and_fade(video_path, speed=1.0, fade_seconds=0.0):
                     "afade=t=out:st=%s:d=%s" % (out_duration - a_fade,
                                                a_fade))
     tmp_path = str(Path(video_path).with_name(
-        Path(video_path).stem + "_speedfade.mp4"))
+        Path(video_path).stem + "_speedfade_%s.mp4" % uuid.uuid4().hex[:8]))
     cmd = [ffmpeg, "-y", "-v", "error", "-i", video_path]
     if video_filters:
         cmd += ["-vf", ",".join(video_filters)]
@@ -545,7 +545,7 @@ def _burn_word_by_word_captions(video_path, state, clip,
         colour=caption_colour or None, font=caption_font or None)
     ass_path = str(Path(str(video_path)).with_suffix(".ass"))
     tmp_path = str(Path(str(video_path)).with_name(
-        Path(str(video_path)).stem + "_wbw.mp4"))
+        Path(str(video_path)).stem + "_wbw_%s.mp4" % uuid.uuid4().hex[:8]))
     try:
         Path(ass_path).write_text(ass_text, encoding="utf-8")
         captions_module.burn_captions(str(video_path), ass_path,
@@ -573,14 +573,10 @@ def _srt_seconds(hours, minutes, seconds, millis):
 
 def _fmt_srt_time(seconds):
     """Seconds (float) to SRT time HH:MM:SS,mmm."""
-    seconds = max(0.0, float(seconds))
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    secs = int(seconds % 60)
-    millis = int(round((seconds - int(seconds)) * 1000))
-    if millis == 1000:
-        millis = 0
-        secs += 1
+    total_ms = int(round(max(0.0, float(seconds)) * 1000))
+    hours, rem = divmod(total_ms, 3600000)
+    minutes, rem = divmod(rem, 60000)
+    secs, millis = divmod(rem, 1000)
     return "%02d:%02d:%02d,%03d" % (hours, minutes, secs, millis)
 
 
@@ -628,11 +624,42 @@ def _scale_srt_file(path, speed):
     return True
 
 
+_SAFE_TOPIC_ERRORS = {
+    "Write a topic first.",
+    "FFmpeg is not installed or not on PATH.",
+    "FFmpeg failed. Try again.",
+    "Could not read the duration of this file.",
+    "Voiceover duration is 0, cannot build video.",
+    "Voiceover has no duration, cannot build video.",
+}
+_SAFE_TOPIC_PREFIXES = (
+    "Voiceover failed",
+    "Script is too",
+    "Unknown voice",
+    "No material",
+    "Write a script first",
+    "Edge TTS is not installed",
+    "Voiceover timed out",
+    "Could not list Edge TTS voices",
+)
+
+
+def _safe_topic_error(exc):
+    message = str(exc or "").strip()
+    if message in _SAFE_TOPIC_ERRORS:
+        return message
+    if (message.startswith(_SAFE_TOPIC_PREFIXES)
+            and "/" not in message and "\\" not in message
+            and len(message) <= 200):
+        return message
+    return "Topic video failed. Try again."
+
+
 def _run_topic_video(job_id, topic, script, voice, llm_provider,
                      llm_key, pexels_key, pixabay_key, stock_source,
                      length, material_paths, captions_on,
                      caption_style="yellow highlight", clip_speed=1.0,
-                     fade_in_out=True):
+                     fade_in_out=False):
     """Background thread for POST /api/topic-video. Same job record
     shape as the batch job, so the existing SSE endpoint streams it
     unchanged. Keys (llm_key, pexels_key, pixabay_key) live only in
@@ -746,10 +773,11 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
                 "fade_in_out": bool(fade_in_out),
                 "status": status,
             }
-    except Exception:  # noqa: BLE001 - job must end, not hang
-        # Generic job error: str(exc) can contain local paths and
-        # raw library errors (network, FFmpeg).
-        _fail("Topic video failed. Try again.")
+    except Exception as exc:  # noqa: BLE001 - job must end, not hang
+        # Known-safe plain messages pass through (they tell the
+        # user what to fix); anything else stays generic because
+        # str(exc) can contain local paths and raw library errors.
+        _fail(_safe_topic_error(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -819,7 +847,7 @@ class ExportRequest(BaseModel):
     music_tick: bool = False
     music_volume: float = 0.15
     clip_speed: float = 1.0
-    fade_in_out: bool = True
+    fade_in_out: bool = False
     # Voice pitch (original voice patli/moti, TTS nahi) aur jump
     # cuts (visible cuts, poori duration). Default off/original.
     voice_preset: str = "original"
@@ -864,6 +892,35 @@ class CropRequest(BaseModel):
 # App.
 # ---------------------------------------------------------------------------
 app = FastAPI(title="Shorts Maker API")
+
+# Local-only guard: the server binds 127.0.0.1, but any website
+# the user visits could still POST to it (CSRF / DNS rebinding).
+# Only our own Host values are served, and cross-site POST/DELETE
+# requests are rejected. "testserver" is FastAPI TestClient's
+# default host, allowed so the test suite can call the app; it
+# never occurs from a real browser on this machine.
+_ALLOWED_HOSTS = {"127.0.0.1:8000", "localhost:8000", "testserver"}
+_ALLOWED_ORIGINS = {"http://127.0.0.1:8000", "http://localhost:8000",
+                    "http://testserver"}
+
+
+@app.middleware("http")
+async def _local_only_guard(request: Request, call_next):
+    host = (request.headers.get("host") or "").strip().lower()
+    if host not in _ALLOWED_HOSTS:
+        return JSONResponse(status_code=403,
+                            content={"error": "Local use only."})
+    if request.method in ("POST", "DELETE", "PUT", "PATCH"):
+        origin = (request.headers.get("origin") or "").strip().lower()
+        if origin and origin not in _ALLOWED_ORIGINS:
+            return JSONResponse(status_code=403,
+                                content={"error": "Local use only."})
+        fetch_site = (request.headers.get("sec-fetch-site")
+                      or "").strip().lower()
+        if fetch_site == "cross-site":
+            return JSONResponse(status_code=403,
+                                content={"error": "Local use only."})
+    return await call_next(request)
 
 
 @app.exception_handler(Exception)
@@ -1080,7 +1137,7 @@ def topic_video(
     captions_on: bool = Form(True),
     caption_style: str = Form("yellow highlight"),
     clip_speed: str = Form("1"),
-    fade_in_out: bool = Form(True),
+    fade_in_out: bool = Form(False),
 ):
     """Start a topic video in a background thread. Same job record
     shape as /api/batch, so the existing SSE endpoint
@@ -1236,7 +1293,7 @@ def get_topic_draft(draft_id: str):
         "caption_style": draft.get("caption_style",
                                    "yellow highlight"),
         "clip_speed": draft.get("clip_speed", 1.0),
-        "fade_in_out": draft.get("fade_in_out", True),
+        "fade_in_out": draft.get("fade_in_out", False),
         "approved": bool(draft.get("approved")),
         "status": ("Approved. Topic video exported."
                    if draft.get("approved")
@@ -1614,7 +1671,12 @@ def save_transcript(body: TranscriptRequest):
         return JSONResponse(
             status_code=404,
             content={"error": "Project not found. Run Find Hooks first."})
-    _state, note = app_module.handle_save_transcript(state, body.transcript)
+    new_state, note = app_module.handle_save_transcript(
+        state, body.transcript)
+    if new_state is not None:
+        # The edited words must replace the stored state, or
+        # export/captions/SRT keep using the old transcript.
+        STATES[body.token] = new_state
     return {"message": note}
 
 
@@ -1767,6 +1829,7 @@ def export(body: ExportRequest):
         cover_position = 0.5
     if not (0.0 <= cover_position <= 1.0):
         cover_position = 0.5
+    exports = []
     (video, srt, status, titles, cover) = app_module.handle_export(
         state, selected, body.start_adj, body.end_adj,
         body.captions_on and not word_by_word, body.caption_style,
@@ -1784,56 +1847,85 @@ def export(body: ExportRequest):
         end_card=body.end_card, end_card_text=body.end_card_text,
         end_card_preset=body.end_card_preset,
         end_card_duration=body.end_card_duration,
+        exports_out=exports,
         **export_kwargs)
     if isinstance(status, str) and status.startswith("Error:"):
         return {"error": status}
-    video_path = _unwrap(video)
-    if word_by_word and video_path:
-        first = None
-        for idx in body.clip_indexes:
-            if 0 <= idx < len(candidates):
-                first = candidates[idx]
-                break
-        if first is not None:
+    # Per-clip exports: every selected clip gets its own video,
+    # SRT and cover, and the post-steps below (word-by-word burn,
+    # speed/fade, music) run on EACH clip, not only the first.
+    # The flat video_url/srt_url/cover_url fields stay for older
+    # clients and always describe the first clip.
+    if not exports and _unwrap(video):
+        exports = [{"clip_index": body.clip_indexes[0]
+                    if body.clip_indexes else 0,
+                    "video": _unwrap(video), "srt": _unwrap(srt),
+                    "cover": _unwrap(cover)}]
+    if word_by_word and exports:
+        burned_any = False
+        for item in exports:
+            idx = item.get("clip_index")
+            if idx is None or not (0 <= idx < len(candidates)):
+                continue
+            clip = dict(candidates[idx])
+            if item.get("start") is not None:
+                clip["start"] = item["start"]
+                clip["end"] = item["end"]
             try:
                 burned = _burn_word_by_word_captions(
-                    str(video_path), state, first,
+                    str(item["video"]), state, clip,
                     caption_colour=body.caption_colour,
                     caption_font=body.caption_font)
             except RuntimeError as exc:
                 return {"error": str(exc)}
-            if burned:
-                status = (status or "").replace(
-                    "Captions OFF, SRT file provided for CapCut",
-                    "Captions burned in (Word by word)")
-    if video_path and (clip_speed != 1.0 or fade_seconds > 0):
-        try:
-            _apply_speed_and_fade(str(video_path), clip_speed,
-                                  fade_seconds)
-        except RuntimeError as exc:
-            return {"error": str(exc)}
-        if clip_speed != 1.0:
-            srt_path = _unwrap(srt)
-            if srt_path and _scale_srt_file(str(srt_path), clip_speed):
-                status = ((status or "")
-                          + " SRT times scaled to the clip speed.")
-    if music_mix_after and video_path:
-        mixed_path = Path(str(video_path)).with_name(
-            Path(str(video_path)).stem + "_music.mp4")
-        try:
-            music_module.mix_music(str(video_path), music_path,
-                                   str(mixed_path),
-                                   music_volume=music_volume)
-        except RuntimeError as exc:
-            return {"error": str(exc)}
-        os.replace(str(mixed_path), str(video_path))
+            burned_any = burned_any or burned
+        if burned_any:
+            status = re.sub(
+                r"Captions [^.]*\.",
+                "Captions burned in (Word by word).",
+                status or "", count=1)
+    if exports and (clip_speed != 1.0 or fade_seconds > 0):
+        scaled_any = False
+        for item in exports:
+            try:
+                _apply_speed_and_fade(str(item["video"]), clip_speed,
+                                      fade_seconds)
+            except RuntimeError as exc:
+                return {"error": str(exc)}
+            if clip_speed != 1.0 and item.get("srt"):
+                if _scale_srt_file(str(item["srt"]), clip_speed):
+                    scaled_any = True
+        if scaled_any:
+            status = ((status or "")
+                      + " SRT times scaled to the clip speed.")
+    if music_mix_after and exports:
+        for item in exports:
+            mixed_path = Path(str(item["video"])).with_name(
+                Path(str(item["video"])).stem
+                + "_music_%s.mp4" % uuid.uuid4().hex[:8])
+            try:
+                music_module.mix_music(str(item["video"]), music_path,
+                                       str(mixed_path),
+                                       music_volume=music_volume)
+            except RuntimeError as exc:
+                return {"error": str(exc)}
+            os.replace(str(mixed_path), str(item["video"]))
         status = ((status or "")
                   + " Background music added (quiet, under the "
                     "original voice).")
+    exports_payload = [{
+        "clip_index": item.get("clip_index"),
+        "video_url": _media_url(item.get("video")),
+        "srt_url": _media_url(item.get("srt")),
+        "cover_url": _media_url(item.get("cover")),
+    } for item in exports]
+    first = exports_payload[0] if exports_payload else {}
     return {
-        "video_url": _media_url(video_path),
-        "srt_url": _media_url(_unwrap(srt)),
-        "cover_url": _media_url(_unwrap(cover)),
+        "video_url": first.get("video_url")
+        or _media_url(_unwrap(video)),
+        "srt_url": first.get("srt_url"),
+        "cover_url": first.get("cover_url"),
+        "exports": exports_payload,
         "status": status,
         "titles": _unwrap(titles) or "",
     }
