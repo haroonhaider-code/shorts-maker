@@ -918,6 +918,23 @@
         if (data.srt_url) { srt.href = data.srt_url; srt.hidden = false; } else { srt.hidden = true; }
         var cover = el("coverLink");
         if (data.cover_url) { cover.href = data.cover_url; cover.hidden = false; } else { cover.hidden = true; }
+        // Multi-clip export: one download row per clip.
+        var list = el("exportList");
+        list.textContent = "";
+        (data.exports || []).forEach(function (item, i) {
+          var li = document.createElement("li");
+          li.textContent = "Clip " + ((item.clip_index != null ? item.clip_index : i) + 1) + ": ";
+          [["MP4", item.video_url], ["SRT", item.srt_url], ["Cover JPG", item.cover_url]].forEach(function (pair) {
+            if (!pair[1]) return;
+            var a = document.createElement("a");
+            a.href = pair[1];
+            a.setAttribute("download", "");
+            a.textContent = pair[0];
+            li.appendChild(a);
+            li.appendChild(document.createTextNode(" "));
+          });
+          list.appendChild(li);
+        });
         el("titlesBox").value = data.titles || "";
         el("resultsWrap").hidden = false;
         el("exportEmpty").hidden = true;
