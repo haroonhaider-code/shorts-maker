@@ -221,7 +221,7 @@ var
 begin
   Result := False;
   if Exec(ExpandConstant('{cmd}'),
-    '/c winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements',
+    '/c winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements --silent --disable-interactivity',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     Result := ResultCode = 0;
 end;
@@ -330,7 +330,7 @@ var
 begin
   Result := False;
   if Exec(ExpandConstant('{cmd}'),
-    '/c winget install --id DenoLand.Deno -e --accept-source-agreements --accept-package-agreements',
+    '/c winget install --id DenoLand.Deno -e --accept-source-agreements --accept-package-agreements --silent --disable-interactivity',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     Result := ResultCode = 0;
 end;
