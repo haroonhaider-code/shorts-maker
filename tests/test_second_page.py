@@ -316,6 +316,7 @@ class _FakeResponse:
 
     def __init__(self, payload):
         self._payload = payload
+        self._pos = 0
 
     def __enter__(self):
         return self
@@ -323,8 +324,14 @@ class _FakeResponse:
     def __exit__(self, *exc):
         return False
 
-    def read(self):
-        return self._payload
+    def read(self, size=-1):
+        if size is None or size < 0:
+            chunk = self._payload[self._pos:]
+            self._pos = len(self._payload)
+            return chunk
+        chunk = self._payload[self._pos:self._pos + size]
+        self._pos += len(chunk)
+        return chunk
 
 
 def test_pixabay_wrong_key_says_key_looks_wrong(monkeypatch):
