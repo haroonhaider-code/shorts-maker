@@ -959,8 +959,11 @@ def find_hooks(
     """Start Find Hooks in a background thread. Returns 202 with the
     job id (which is also the state token). Progress and the final
     result come from GET /api/jobs/{job_id}/events. No file and no
-    YouTube URL is NOT pre-validated here: handle_find_hooks produces
-    that error itself, so the message stays identical to the Gradio UI."""
+    download link (YouTube / Snapchat Spotlight / TikTok /
+    Pinterest, carried in the youtube_url field) is NOT
+    pre-validated here:
+    handle_find_hooks produces that error itself, so the message
+    stays identical to the Gradio UI."""
     token = _new_token()
     saved_path = None
     if file is not None and file.filename:
