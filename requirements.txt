@@ -33,6 +33,11 @@ numpy>=1.26
 # plain HTML/CSS/JS frontend in web/. Local only, 127.0.0.1:8000.
 fastapi>=0.110
 uvicorn>=0.29
+# Form/file uploads in server.py need python-multipart; request
+# bodies are pydantic models. Listed explicitly, not just pulled
+# in transitively, so the bundle never misses them.
+python-multipart>=0.0.9
+pydantic>=2.0
 
 # Optional YouTube URL download (own / permitted videos only)
 yt-dlp>=2024.1.1
