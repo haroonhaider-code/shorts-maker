@@ -116,6 +116,58 @@
     return { ok: true, start: t.start, end: t.end };
   }
 
+  // Clean frame (2026-12-12): logo/branding hatana bina object
+  // kaate. Blur mode mein corner tick karo, poora frame rehta hai.
+  // Edges mode mein percent edges kat-te hain aur aspect bachi hui
+  // jagah ke centre mein fit hota hai (server hisaab karta hai,
+  // preview aur export bilkul ek jaisay rehte hain).
+  function cleanFromInputs() {
+    var mode = $("cleanMode").value;
+    if (mode === "blur") {
+      var corners = [];
+      if ($("logoTopLeft").checked) corners.push("top-left");
+      if ($("logoTopRight").checked) corners.push("top-right");
+      if ($("logoBottomLeft").checked) corners.push("bottom-left");
+      if ($("logoBottomRight").checked) corners.push("bottom-right");
+      if (!corners.length) {
+        // Koi tick nahi = koi change nahi, error bhi nahi.
+        return { ok: true, mode: "off", fields: { clean_mode: "off" } };
+      }
+      return { ok: true, mode: "blur", fields: {
+        clean_mode: "blur", logo_corners: corners,
+        logo_size: $("logoSize").value } };
+    }
+    if (mode === "edges") {
+      var pct = {};
+      var ids = { edge_left: "edgeLeft", edge_right: "edgeRight",
+                  edge_top: "edgeTop", edge_bottom: "edgeBottom" };
+      for (var key in ids) {
+        var n = Number($(ids[key]).value);
+        if (!isFinite(n) || n < 0 || n > 40) {
+          return { ok: false,
+            message: "Edge percent must be between 0 and 40." };
+        }
+        pct[key] = n;
+      }
+      if (pct.edge_left + pct.edge_right >= 80 ||
+          pct.edge_top + pct.edge_bottom >= 80) {
+        return { ok: false, message: "Edge trim is too much. Leave " +
+          "at least 20 percent of the video in the middle." };
+      }
+      pct.clean_mode = "edges";
+      pct.clean_aspect = $("aspect").value;
+      return { ok: true, mode: "edges", fields: pct };
+    }
+    return { ok: true, mode: "off", fields: { clean_mode: "off" } };
+  }
+
+  function updateCleanRows() {
+    var mode = $("cleanMode").value;
+    $("logoCornersRow").hidden = mode !== "blur";
+    $("logoSize").disabled = mode !== "blur";
+    $("edgeTrimRow").hidden = mode !== "edges";
+  }
+
   function updateRectInfo() {
     var v = state.video;
     var info = $("rectInfo");
@@ -160,6 +212,12 @@
     // Fresh video, fresh trim: empty Start / End = full video.
     $("trimStart").value = "";
     $("trimEnd").value = "";
+    // Fresh video, fresh clean frame: no corner ticked, edges 0,
+    // taake pichli video ki setting galti se na lag jaye.
+    ["logoTopLeft", "logoTopRight", "logoBottomLeft",
+     "logoBottomRight"].forEach(function (id) { $(id).checked = false; });
+    ["edgeLeft", "edgeRight", "edgeTop", "edgeBottom"].forEach(
+      function (id) { $(id).value = 0; });
   }
 
   function applyPreset() {
@@ -326,9 +384,30 @@
       $(id).addEventListener("input", updateRectInfo);
     });
     $("applyPresetBtn").addEventListener("click", applyPreset);
+    $("cleanMode").addEventListener("change", updateCleanRows);
+    updateCleanRows();
+
+    // Edges mode mein rectangle server edge percents se banata hai,
+    // is liye X/Y/Width/Height check nahi hota; baaki modes mein
+    // rectangle waisa hi check hota hai jaisa pehle hota tha.
+    function rectForClean(clean, statusId) {
+      if (!state.video) {
+        $(statusId).textContent = "Pick a video first.";
+        return null;
+      }
+      if (clean.mode === "edges") {
+        return rectFromInputs();
+      }
+      return validRect();
+    }
 
     $("previewBtn").addEventListener("click", async function () {
-      var r = validRect();
+      var clean = cleanFromInputs();
+      if (!clean.ok) {
+        $("previewStatus").textContent = clean.message;
+        return;
+      }
+      var r = rectForClean(clean, "previewStatus");
       if (!r) {
         return;
       }
@@ -339,24 +418,35 @@
       }
       $("previewStatus").textContent = "Making a 5-second preview ...";
       try {
-        var data = await postJson("/api/crop/preview", {
+        var body = {
           video_id: state.video.id, x: r.x, y: r.y, w: r.w, h: r.h,
           start: t.start, end: t.end,
-        });
+        };
+        Object.assign(body, clean.fields);
+        var data = await postJson("/api/crop/preview", body);
         $("previewPlayer").src = data.preview_url;
         $("previewWrap").hidden = false;
-        $("previewStatus").textContent = "Preview ready — " + r.w + "x" + r.h +
+        $("previewStatus").textContent = "Preview ready — " +
+          (data.width || r.w) + "x" + (data.height || r.h) +
           (data.preview_start !== null && data.preview_start !== undefined
-            ? ", from " + data.preview_start + "s." : ".");
+            ? ", from " + data.preview_start + "s." : ".") +
+          " Check the object is whole and no logo shows.";
       } catch (err) {
         $("previewStatus").textContent = err.message;
       }
     });
 
     $("exportBtn").addEventListener("click", async function () {
-      var r = validRect();
+      var clean = cleanFromInputs();
+      if (!clean.ok) {
+        $("exportStatus").textContent = clean.message;
+        return;
+      }
+      var r = rectForClean(clean, "exportStatus");
       if (!r) {
-        $("exportStatus").textContent = $("previewStatus").textContent;
+        if (clean.mode !== "edges") {
+          $("exportStatus").textContent = $("previewStatus").textContent;
+        }
         return;
       }
       var t = validTrim();
@@ -366,10 +456,12 @@
       }
       $("exportStatus").textContent = "Cropping the full video ...";
       try {
-        var data = await postJson("/api/crop/export", {
+        var body = {
           video_id: state.video.id, x: r.x, y: r.y, w: r.w, h: r.h,
           start: t.start, end: t.end,
-        });
+        };
+        Object.assign(body, clean.fields);
+        var data = await postJson("/api/crop/export", body);
         $("exportPlayer").src = data.download_url;
         var link = $("downloadLink");
         link.href = data.download_url;
