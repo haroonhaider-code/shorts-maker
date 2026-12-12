@@ -28,6 +28,8 @@ Design notes (read before changing):
 """
 import os
 
+from PyInstaller.utils.hooks import collect_data_files
+
 block_cipher = None
 
 datas = [
@@ -37,6 +39,11 @@ datas = [
     # assets/ next to the bundled code (_internal/assets).
     ("assets", "assets"),
     ("MUSIC_LICENSES.md", "."),
+    # certifi's cacert.pem: core/topic_video.py verifies stock/LLM
+    # HTTPS calls against it. Without the data file in the bundle,
+    # raw urllib in the frozen app can fail certificate
+    # verification and stock fetch silently returns nothing.
+    *collect_data_files("certifi"),
 ]
 
 # Packages PyInstaller's analysis often misses in this stack.
@@ -70,6 +77,9 @@ hiddenimports = [
     "librosa",
     "edge_tts",
     "yt_dlp",
+    # Imported lazily inside core/topic_video._ssl_context, so
+    # static analysis cannot see it; list it explicitly.
+    "certifi",
     "multipart",
     "sse_starlette",
     "core.probe",
