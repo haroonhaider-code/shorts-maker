@@ -130,6 +130,61 @@
     </div>
     <p class="hint">Trim is optional. Leave both empty to keep the full video. Write the time as the player shows it, like 3:00 to 4:30. Plain seconds also work, like 180 to 270.</p>
 
+    <h3>Clean frame: hide logo / branding</h3>
+    <p class="guide">Blur logo corners keeps the full frame, so the object is never cut. Crop branded edges trims the sides and keeps the object centred. Preview first and check the object is whole.</p>
+    <div class="field-row">
+      <div class="field">
+        <label for="cleanMode">Clean frame</label>
+        <select id="cleanMode" name="cleanMode">
+          <option value="blur" selected>Blur logo corners (safest)</option>
+          <option value="edges">Crop branded edges</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="logoSize">Logo size</label>
+        <select id="logoSize" name="logoSize">
+          <option value="small">Small</option>
+          <option value="medium" selected>Medium</option>
+          <option value="large">Large</option>
+        </select>
+      </div>
+    </div>
+    <div class="field-row" id="logoCornersRow">
+      <div class="field check-field">
+        <label class="check-label"><input type="checkbox" id="logoTopLeft"> <span>Top-left logo</span></label>
+      </div>
+      <div class="field check-field">
+        <label class="check-label"><input type="checkbox" id="logoTopRight"> <span>Top-right logo</span></label>
+      </div>
+      <div class="field check-field">
+        <label class="check-label"><input type="checkbox" id="logoBottomLeft"> <span>Bottom-left logo</span></label>
+      </div>
+      <div class="field check-field">
+        <label class="check-label"><input type="checkbox" id="logoBottomRight"> <span>Bottom-right logo</span></label>
+      </div>
+    </div>
+    <div class="field-row" id="edgeTrimRow" hidden>
+      <div class="field">
+        <label for="edgeLeft">Left edge %</label>
+        <input type="number" id="edgeLeft" min="0" max="40" step="1" value="0">
+      </div>
+      <div class="field">
+        <label for="edgeRight">Right edge %</label>
+        <input type="number" id="edgeRight" min="0" max="40" step="1" value="0">
+      </div>
+      <div class="field">
+        <label for="edgeTop">Top edge %</label>
+        <input type="number" id="edgeTop" min="0" max="40" step="1" value="0">
+      </div>
+      <div class="field">
+        <label for="edgeBottom">Bottom edge %</label>
+        <input type="number" id="edgeBottom" min="0" max="40" step="1" value="0">
+      </div>
+    </div>
+    <p class="hint" id="cleanHint">Tick the corners where a logo shows. No tick means no change. Crop branded edges uses the Aspect chosen above.</p>
+    <p class="hint">Use this on videos you have the right to edit.</p>
+
     <p class="hint" id="rectInfo">Pick a video first, then set the rectangle.</p>
 
     <div class="btn-row">
