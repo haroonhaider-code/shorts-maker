@@ -432,6 +432,233 @@
     };
   }
 
+
+  /* ---------- Captions / music / end card extras (2026-12-12) ---------- */
+
+  var builtinMusic = [];
+
+  function captionColourValue() {
+    var choice = el("captionColour").value;
+    if (choice === "custom") return el("captionColourCustom").value;
+    return choice;
+  }
+
+  function extrasPayload() {
+    return {
+      captions_on: el("captionsOn").checked,
+      caption_style: el("captionStyle").value,
+      caption_colour: captionColourValue(),
+      caption_font: el("captionFont").value,
+      music_track: el("musicTrack").value,
+      music_volume: parseFloat(el("musicVolume").value) || 0.15,
+      end_card: el("endCardOn").checked,
+      end_card_text: el("endCardText").value.trim(),
+      end_card_preset: el("endCardPreset").value,
+      end_card_duration: parseFloat(el("endCardDuration").value) || 2
+    };
+  }
+
+  function updateCaptionSample() {
+    var colours = { white: "#FFFFFF", yellow: "#FFFF00", green: "#00FF00",
+                    pink: "#EC4899", orange: "#FF7A00" };
+    var choice = el("captionColour").value;
+    var colour = choice === "custom"
+      ? el("captionColourCustom").value : (colours[choice] || "#FFFF00");
+    el("captionSampleWord").style.color = colour;
+    el("captionSample").style.fontFamily = el("captionFont").value;
+    el("captionColourCustom").hidden = choice !== "custom";
+  }
+
+  function updateCaptionLanguageHint() {
+    var lang = el("language").value || "auto";
+    var text;
+    if (lang === "Urdu") {
+      text = "Video language is Urdu, so captions will be in Urdu script.";
+    } else if (lang === "English") {
+      text = "Video language is English, so captions will be in English.";
+    } else if (lang === "Hindi") {
+      text = "Video language is Hindi, so captions will follow the Hindi speech.";
+    } else {
+      text = "Caption language follows the video language (Settings, now: auto). Pick Urdu there for Urdu script captions.";
+    }
+    el("captionLanguageHint").textContent = text;
+  }
+
+  function updateCaptionControls() {
+    var on = el("captionsOn").checked;
+    el("captionStyle").disabled = !on;
+    el("captionColour").disabled = !on;
+    el("captionColourCustom").disabled = !on;
+    el("captionFont").disabled = !on;
+    updateCaptionSample();
+  }
+
+  function fillMusicSelect(builtin, uploaded) {
+    builtinMusic = builtin || [];
+    var select = el("musicTrack");
+    var current = select.value;
+    select.textContent = "";
+    var none = document.createElement("option");
+    none.value = "";
+    none.textContent = "None";
+    select.appendChild(none);
+    builtinMusic.forEach(function (track) {
+      var opt = document.createElement("option");
+      opt.value = "builtin:" + track.id;
+      opt.textContent = track.title + " (built-in, copyright free)";
+      select.appendChild(opt);
+    });
+    (uploaded || []).forEach(function (name) {
+      var opt = document.createElement("option");
+      opt.value = "uploaded:" + name;
+      opt.textContent = name + " (my uploaded music)";
+      select.appendChild(opt);
+    });
+    if (current) select.value = current;
+    updateMusicAttribution();
+  }
+
+  function refreshMusic() {
+    fetch("/api/music")
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        fillMusicSelect(data.builtin || [], data.music || []);
+      })
+      .catch(function () { fillMusicSelect([], []); });
+  }
+
+  function updateMusicAttribution() {
+    var value = el("musicTrack").value;
+    var line = "";
+    if (value.indexOf("builtin:") === 0) {
+      var id = value.slice(8);
+      builtinMusic.forEach(function (track) {
+        if (track.id === id) line = track.attribution || "";
+      });
+      if (line) line += " - copy this into your video description if you like (not required).";
+    }
+    el("musicAttribution").textContent = line;
+  }
+
+  function playMusicTrack() {
+    var value = el("musicTrack").value;
+    var player = el("musicPlayer");
+    if (!value) {
+      el("musicAttribution").textContent = "Pick a music track first, then press Play track.";
+      return;
+    }
+    if (value.indexOf("builtin:") === 0) {
+      player.src = "/api/music/library/preview?track_id=" +
+        encodeURIComponent(value.slice(8));
+    } else {
+      player.src = "/api/music/preview?name=" +
+        encodeURIComponent(value.slice(9));
+    }
+    player.hidden = false;
+    player.play();
+  }
+
+  function uploadMusic() {
+    var file = el("musicUpload").files[0];
+    if (!file) return;
+    var form = new FormData();
+    form.append("file", file);
+    el("musicUploadStatus").textContent = "Saving music...";
+    fetch("/api/music", { method: "POST", body: form })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        fillMusicSelect(builtinMusic, data.music || []);
+        el("musicTrack").value = "uploaded:" + data.name;
+        updateMusicAttribution();
+        el("musicUploadStatus").textContent = "Music saved and selected: " + data.name;
+      })
+      .catch(function (err) {
+        el("musicUploadStatus").textContent = err.message || "Music upload failed. Try again.";
+      });
+  }
+
+  var ENDCARD_KEY = "shortsMaker.endCard";
+
+  function rememberEndCard() {
+    try {
+      localStorage.setItem(ENDCARD_KEY, JSON.stringify({
+        on: el("endCardOn").checked,
+        text: el("endCardText").value,
+        preset: el("endCardPreset").value,
+        duration: el("endCardDuration").value
+      }));
+    } catch (e) { /* no storage */ }
+  }
+
+  function restoreEndCard() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(ENDCARD_KEY) || "null");
+      if (!saved) return;
+      el("endCardOn").checked = !!saved.on;
+      el("endCardText").value = saved.text || "";
+      if (saved.preset) el("endCardPreset").value = saved.preset;
+      if (saved.duration) el("endCardDuration").value = saved.duration;
+    } catch (e) { /* no storage */ }
+    updateEndCardControls();
+  }
+
+  function updateEndCardControls() {
+    var on = el("endCardOn").checked;
+    el("endCardLogo").disabled = !on;
+    el("endCardText").disabled = !on;
+    el("endCardPreset").disabled = !on;
+    el("endCardDuration").disabled = !on;
+    el("endCardLogoRemove").disabled = !on;
+    rememberEndCard();
+  }
+
+  function showEndCardLogo(data) {
+    var img = el("endCardLogoPreview");
+    if (data && data.logo_url) {
+      img.src = data.logo_url + "?t=" + Date.now();
+      img.hidden = false;
+      el("endCardLogoStatus").textContent =
+        "Logo saved. Upload another any time to change it.";
+    } else {
+      img.hidden = true;
+      el("endCardLogoStatus").textContent =
+        "No logo yet. Text-only card will be used.";
+    }
+  }
+
+  function refreshEndCardLogo() {
+    fetch("/api/endcard/logo")
+      .then(function (res) { return res.json(); })
+      .then(showEndCardLogo)
+      .catch(function () { showEndCardLogo(null); });
+  }
+
+  function uploadEndCardLogo() {
+    var file = el("endCardLogo").files[0];
+    if (!file) return;
+    var form = new FormData();
+    form.append("file", file);
+    el("endCardLogoStatus").textContent = "Saving logo...";
+    fetch("/api/endcard/logo", { method: "POST", body: form })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        showEndCardLogo(data);
+      })
+      .catch(function (err) {
+        el("endCardLogoStatus").textContent =
+          err.message || "Logo upload failed. Try again.";
+      });
+  }
+
+  function removeEndCardLogo() {
+    fetch("/api/endcard/logo", { method: "DELETE" })
+      .then(function (res) { return res.json(); })
+      .then(function () { showEndCardLogo(null); })
+      .catch(function () { showEndCardLogo(null); });
+  }
+
   /* ---------- Preview ---------- */
 
   function runPreview() {
@@ -452,7 +679,19 @@
         token: token,
         clip_index: clipIndex,
         start_adj: el("adjustStart").value.trim(),
-        end_adj: el("adjustEnd").value.trim()
+        end_adj: el("adjustEnd").value.trim(),
+        voice_preset: el("voicePreset").value,
+        jump_cuts: el("jumpCuts").value,
+        captions_on: extrasPayload().captions_on,
+        caption_style: extrasPayload().caption_style,
+        caption_colour: extrasPayload().caption_colour,
+        caption_font: extrasPayload().caption_font,
+        music_track: extrasPayload().music_track,
+        music_volume: extrasPayload().music_volume,
+        end_card: extrasPayload().end_card,
+        end_card_text: extrasPayload().end_card_text,
+        end_card_preset: extrasPayload().end_card_preset,
+        end_card_duration: extrasPayload().end_card_duration
       })
     })
       .then(function (res) {
@@ -642,8 +881,16 @@
         clip_indexes: indexes,
         start_adj: el("adjustStart").value.trim(),
         end_adj: el("adjustEnd").value.trim(),
-        captions_on: el("captionsOn").checked,
-        caption_style: el("captionStyle").value,
+        captions_on: extrasPayload().captions_on,
+        caption_style: extrasPayload().caption_style,
+        caption_colour: extrasPayload().caption_colour,
+        caption_font: extrasPayload().caption_font,
+        music_track: extrasPayload().music_track,
+        music_volume: extrasPayload().music_volume,
+        end_card: extrasPayload().end_card,
+        end_card_text: extrasPayload().end_card_text,
+        end_card_preset: extrasPayload().end_card_preset,
+        end_card_duration: extrasPayload().end_card_duration,
         platform: currentPlatform(),
         photo_id: photoId,
         photo_side: el("photoSide").value,
@@ -651,6 +898,8 @@
         meme_choice: el("memeSelect").value,
         cover_tick: el("coverTick").checked,
         cover_position: coverPosition,
+        voice_preset: el("voicePreset").value,
+        jump_cuts: el("jumpCuts").value,
         video_size: el("videoSize").value
       })
     })
@@ -827,17 +1076,37 @@
   function init() {
     loadConfig();
     refreshMemes();
+    refreshMusic();
     refreshProjects();
+    refreshEndCardLogo();
+    restoreEndCard();
     restoreCurrentProject();
+    updateCaptionControls();
+    updateCaptionLanguageHint();
 
     el("platform").addEventListener("change", updatePlatformUI);
     el("clipDuration").addEventListener("change", function () {
       updateCustomDurationState();
     });
 
-    el("captionsOn").addEventListener("change", function () {
-      el("captionStyle").disabled = !el("captionsOn").checked;
+    el("captionsOn").addEventListener("change", updateCaptionControls);
+    el("captionColour").addEventListener("change", updateCaptionSample);
+    el("captionColourCustom").addEventListener("input", updateCaptionSample);
+    el("captionFont").addEventListener("change", updateCaptionSample);
+    el("language").addEventListener("change", updateCaptionLanguageHint);
+    el("musicTrack").addEventListener("change", updateMusicAttribution);
+    el("musicPlayBtn").addEventListener("click", playMusicTrack);
+    el("musicUpload").addEventListener("change", uploadMusic);
+    el("musicVolume").addEventListener("input", function () {
+      el("musicVolumeLabel").textContent =
+        "Quiet (" + parseFloat(el("musicVolume").value).toFixed(2) + ")";
     });
+    el("endCardOn").addEventListener("change", updateEndCardControls);
+    el("endCardText").addEventListener("input", rememberEndCard);
+    el("endCardPreset").addEventListener("change", rememberEndCard);
+    el("endCardDuration").addEventListener("change", rememberEndCard);
+    el("endCardLogo").addEventListener("change", uploadEndCardLogo);
+    el("endCardLogoRemove").addEventListener("click", removeEndCardLogo);
 
     // Drop area
     var dropArea = el("dropArea");
