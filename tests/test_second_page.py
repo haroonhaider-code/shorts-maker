@@ -311,6 +311,140 @@ def test_pixabay_no_key_falls_back_to_own_clips():
     assert "No material video" in note
 
 
+class _FakeResponse:
+    """Minimal urlopen response stand-in (context manager + read)."""
+
+    def __init__(self, payload):
+        self._payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self._payload
+
+
+def test_pixabay_wrong_key_says_key_looks_wrong(monkeypatch):
+    """HTTP 400 from Pixabay = key rejected. The note must say so
+    plainly (Haroon could not tell a wrong key from no internet),
+    must never contain the key, and own clips still fall back."""
+    import urllib.error
+
+    from core import topic_video as topic_module
+
+    def fake_urlopen(request, timeout=None, context=None):
+        raise urllib.error.HTTPError(
+            "https://pixabay.com/api/videos/", 400, "Bad Request",
+            None, None)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    paths, note = topic_module.choose_material(
+        "nature", stock_source="pixabay",
+        pixabay_key="FAKE-KEY-DO-NOT-USE")
+    assert paths == []
+    assert "Pixabay key looks wrong" in note
+    assert "FAKE-KEY-DO-NOT-USE" not in note
+    paths, note = topic_module.choose_material(
+        "nature", stock_source="pixabay",
+        pixabay_key="FAKE-KEY-DO-NOT-USE",
+        own_paths=[str(TEST_VIDEO)])
+    assert paths == [str(TEST_VIDEO)]
+    assert "Pixabay key looks wrong" in note
+    assert "own clips" in note
+
+
+def test_pixabay_no_hits_says_topic_message(monkeypatch):
+    from core import topic_video as topic_module
+
+    def fake_urlopen(request, timeout=None, context=None):
+        return _FakeResponse(json.dumps({"hits": []}).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    paths, note = topic_module.choose_material(
+        "some very specific topic", stock_source="pixabay",
+        pixabay_key="FAKE-KEY-DO-NOT-USE")
+    assert paths == []
+    assert "Pixabay has no videos for this topic" in note
+
+
+def test_pixabay_network_error_says_internet_message(monkeypatch):
+    import ssl
+    import urllib.error
+
+    from core import topic_video as topic_module
+
+    for failure in (urllib.error.URLError("no route to host"),
+                    urllib.error.URLError(
+                        ssl.SSLError("certificate verify failed")),
+                    TimeoutError("timed out")):
+        def fake_urlopen(request, timeout=None, context=None,
+                         failure=failure):
+            raise failure
+
+        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+        paths, note = topic_module.choose_material(
+            "nature", stock_source="pixabay",
+            pixabay_key="FAKE-KEY-DO-NOT-USE")
+        assert paths == []
+        assert "Could not reach Pixabay" in note
+        assert "Check your internet" in note
+
+
+def test_pixabay_success_downloads_clip(monkeypatch, tmp_path):
+    """Success path unchanged, and requests carry a normal
+    User-Agent plus an SSL context (frozen-app HTTPS fix)."""
+    from core import topic_video as topic_module
+
+    monkeypatch.setenv("SHORTS_MAKER_MATERIAL_STORAGE", str(tmp_path))
+    seen = []
+
+    def fake_urlopen(request, timeout=None, context=None):
+        seen.append((request, context))
+        if "pixabay.com/api/videos" in request.full_url:
+            payload = {"hits": [{
+                "id": 42,
+                "videos": {"large": {
+                    "url": "https://cdn.example.invalid/clip.mp4"}},
+            }]}
+            return _FakeResponse(json.dumps(payload).encode())
+        return _FakeResponse(b"fake-mp4-bytes")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    paths, note = topic_module.choose_material(
+        "nature", stock_source="pixabay",
+        pixabay_key="FAKE-KEY-DO-NOT-USE")
+    assert len(paths) == 1
+    assert Path(paths[0]).read_bytes() == b"fake-mp4-bytes"
+    assert note == "Stock video from Pixabay (1 clip)."
+    assert len(seen) == 2
+    for request, context in seen:
+        assert request.get_header("User-agent")
+        assert "Python-urllib" not in request.get_header("User-agent")
+        assert context is not None
+
+
+def test_pexels_wrong_key_says_key_looks_wrong(monkeypatch):
+    import urllib.error
+
+    from core import topic_video as topic_module
+
+    def fake_urlopen(request, timeout=None, context=None):
+        raise urllib.error.HTTPError(
+            "https://api.pexels.com/videos/search", 401,
+            "Unauthorized", None, None)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    paths, note = topic_module.choose_material(
+        "nature", stock_source="pexels",
+        pexels_key="FAKE-KEY-DO-NOT-USE")
+    assert paths == []
+    assert "Pexels key looks wrong" in note
+    assert "FAKE-KEY-DO-NOT-USE" not in note
+
+
 def test_topic_length_scripts_differ():
     from core import topic_video as topic_module
 
