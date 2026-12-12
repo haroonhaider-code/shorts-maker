@@ -148,15 +148,139 @@ def position_rect(src_w, src_h, w, h, position):
     return positions[position]
 
 
-def crop_video(src, dest, x, y, w, h, start=0.0, duration=None):
+# Clean frame (Haroon, 2026-12-12): uploaded videos often carry a
+# logo / branding in a corner or along the edges. Do tareeqay hain
+# taake object aadha andar aadha bahar na ho jaye: (1) corner box ko
+# delogo se saaf karo, poora frame aur object waisa ka waisa rehta
+# hai; (2) branded edges percent mein kaat kar bachi hui jagah ke
+# centre mein aspect fit karo. Yeh sirf rectangle/filter ka hisaab
+# hai, koi AI inpainting nahi.
+LOGO_CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
+# Box width as a fraction of the frame width; box height follows the
+# width (a logo is wider than tall), capped so a portrait frame does
+# not get a huge box.
+LOGO_SIZES = {"small": 0.16, "medium": 0.22, "large": 0.30}
+LOGO_BOX_RATIO = 0.45  # box height = box width * this
+# delogo refuses a box that touches the frame edge ("Logo area is
+# outside of the frame", verified on FFmpeg 8.1), so the box sits
+# this many pixels inside the corner. Broadcast logos normally have
+# padding from the edge anyway, so nothing visible is left behind.
+LOGO_INSET = 2
+
+
+def corner_box(src_w, src_h, corner, size="medium"):
+    """The delogo box (x, y, w, h) for one corner of the frame.
+
+    size is 'small', 'medium' or 'large'. The box is inset
+    LOGO_INSET px from the edges because delogo rejects a box flush
+    with the frame. Raises ValueError on an unknown corner/size or
+    a frame too small for the box.
+    """
+    src_w = _to_int(src_w, "video width")
+    src_h = _to_int(src_h, "video height")
+    if corner not in LOGO_CORNERS:
+        raise ValueError("Unknown logo corner: " + str(corner))
+    if size not in LOGO_SIZES:
+        raise ValueError("Unknown logo size: " + str(size))
+    if src_w <= 0 or src_h <= 0:
+        raise ValueError("Video has no size to crop.")
+    w = int(round(src_w * LOGO_SIZES[size]))
+    h = int(round(w * LOGO_BOX_RATIO))
+    h = min(h, int(src_h * 0.25))
+    w = max(w, 16)
+    h = max(h, 16)
+    if w + 2 * LOGO_INSET > src_w or h + 2 * LOGO_INSET > src_h:
+        raise ValueError("Video is too small to clean a logo corner.")
+    x = LOGO_INSET if corner.endswith("left") else src_w - LOGO_INSET - w
+    y = LOGO_INSET if corner.startswith("top") else src_h - LOGO_INSET - h
+    return x, y, w, h
+
+
+def logo_filter(src_w, src_h, corners, size="medium"):
+    """FFmpeg filter string cleaning the chosen logo corners.
+
+    delogo interpolates the box from the pixels around it, which on
+    a synthetic logo-over-background test restored the background
+    cleanly, where a gblur overlay left a visible ghost of the logo.
+    Isi liye delogo chuna, blur overlay nahi. Returns '' when no
+    corner is chosen. Duplicate corners are applied once.
+    """
+    parts = []
+    for corner in dict.fromkeys(corners or []):
+        x, y, w, h = corner_box(src_w, src_h, corner, size)
+        parts.append("delogo=x=%d:y=%d:w=%d:h=%d" % (x, y, w, h))
+    return ",".join(parts)
+
+
+def _edge_percent(value, name):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(name + " must be a number of percent.")
+    if not math.isfinite(value) or value < 0 or value > 40:
+        raise ValueError(name + " must be between 0 and 40 percent.")
+    return value
+
+
+def edge_trim_rect(src_w, src_h, left=0, right=0, top=0, bottom=0,
+                   aspect=None):
+    """Crop rectangle after trimming branded edges by percent.
+
+    left/right are percent of the width, top/bottom percent of the
+    height. With an aspect preset, the largest centred rectangle of
+    that aspect is fitted inside the remaining area, so the object
+    stays centred and whole; without one, the remaining area itself
+    is the rectangle. Returns a validated (x, y, w, h).
+    """
+    src_w = _to_int(src_w, "video width")
+    src_h = _to_int(src_h, "video height")
+    if src_w <= 0 or src_h <= 0:
+        raise ValueError("Video has no size to crop.")
+    left = _edge_percent(left, "Left edge")
+    right = _edge_percent(right, "Right edge")
+    top = _edge_percent(top, "Top edge")
+    bottom = _edge_percent(bottom, "Bottom edge")
+    if left + right >= 80 or top + bottom >= 80:
+        raise ValueError("Edge trim is too much. Leave at least 20 "
+                         "percent of the video in the middle.")
+    area_x = int(round(src_w * left / 100.0))
+    area_y = int(round(src_h * top / 100.0))
+    area_w = src_w - area_x - int(round(src_w * right / 100.0))
+    area_h = src_h - area_y - int(round(src_h * bottom / 100.0))
+    if area_w < 32 or area_h < 32:
+        raise ValueError("Edge trim leaves too little video. "
+                         "Use smaller percents.")
+    if aspect is None or aspect == "custom":
+        return validate_crop(src_w, src_h, area_x, area_y, area_w, area_h)
+    if aspect not in ASPECT_PRESETS:
+        raise ValueError("Unknown aspect preset: " + str(aspect))
+    ratio = ASPECT_PRESETS[aspect]
+    h = area_h
+    w = int(h * ratio)
+    if w > area_w:
+        w = area_w
+        h = int(w / ratio)
+    w -= w % 2
+    h -= h % 2
+    x = area_x + (area_w - w) // 2
+    y = area_y + (area_h - h) // 2
+    return validate_crop(src_w, src_h, x, y, w, h)
+
+
+def crop_video(src, dest, x, y, w, h, start=0.0, duration=None,
+               logo_corners=None, logo_size="medium"):
     """Crop a rectangle out of a video with FFmpeg.
 
     Video is re-encoded (libx264, veryfast); audio is copied untouched
     when the source has an audio stream. start/duration (seconds) crop
-    a time slice too - used by the preview. Returns the dest path.
+    a time slice too - used by the preview. logo_corners (clean
+    frame) cleans those corners with delogo BEFORE the crop, in
+    source coordinates, so the crop rectangle keeps its meaning and
+    the object inside it is untouched. Returns the dest path.
     """
     src_w, src_h = get_dimensions(src)
     x, y, w, h = validate_crop(src_w, src_h, x, y, w, h)
+    clean = logo_filter(src_w, src_h, logo_corners, logo_size)
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     cmd = ["ffmpeg", "-y"]
@@ -165,7 +289,10 @@ def crop_video(src, dest, x, y, w, h, start=0.0, duration=None):
     cmd += ["-i", str(src)]
     if duration is not None and duration > 0:
         cmd += ["-t", str(float(duration))]
-    cmd += ["-vf", "crop=%d:%d:%d:%d" % (w, h, x, y),
+    vf = "crop=%d:%d:%d:%d" % (w, h, x, y)
+    if clean:
+        vf = clean + "," + vf
+    cmd += ["-vf", vf,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
     if _has_audio(src):
         cmd += ["-c:a", "copy"]
@@ -217,7 +344,7 @@ def validate_trim(duration, start=None, end=None):
 
 
 def crop_preview(src, dest, x, y, w, h, preview_seconds=PREVIEW_SECONDS,
-                 start=None):
+                 start=None, logo_corners=None, logo_size="medium"):
     """A short preview clip of the crop.
 
     start: where the preview starts (seconds). None (default) keeps
@@ -235,5 +362,8 @@ def crop_preview(src, dest, x, y, w, h, preview_seconds=PREVIEW_SECONDS,
             start = 0.0
     else:
         start = max(0.0, min(float(start), max(0.0, total - 0.5)))
+    # Preview bilkul wahi dikhata hai jo export karega, clean frame
+    # ke saath, taake object poora hai ya nahi pehle hi check ho jaye.
     return crop_video(src, dest, x, y, w, h,
-                      start=start, duration=preview_seconds)
+                      start=start, duration=preview_seconds,
+                      logo_corners=logo_corners, logo_size=logo_size)
