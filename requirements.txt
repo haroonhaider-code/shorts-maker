@@ -4,6 +4,9 @@
 
 # UI (Milestone 1)
 gradio>=5.0
+# End card rendering + logo checks (core/endcard.py). Gradio
+# pulls Pillow in anyway; listed so the bundle never misses it.
+Pillow>=10.0
 
 # Transcription - local, offline after the first model download.
 # The small model is downloaded once on first run (needs internet once).
