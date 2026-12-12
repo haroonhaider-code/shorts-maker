@@ -90,6 +90,76 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+
+def find_ffmpeg_dir(environ=None, which=None):
+    """Folder holding ffmpeg, or None.
+
+    PATH first. On Windows the installer auto-installs FFmpeg via
+    winget, but an already-running app (first launch right after
+    install) may not see the updated PATH yet, so the known install
+    folders are checked too, mirroring _find_js_runtime for Deno:
+    WinGet Packages (Gyan.FFmpeg*/**/bin), WinGet Links,
+    %USERPROFILE% folders, Scoop shims, Chocolatey bin and
+    C:\\ffmpeg\\bin. environ/which are injectable for tests.
+    """
+    env = os.environ if environ is None else environ
+    which = shutil.which if which is None else which
+    found = which("ffmpeg")
+    if found:
+        return str(Path(found).parent)
+    names = ("ffmpeg.exe", "ffmpeg")
+    candidates = []
+    localappdata = env.get("LOCALAPPDATA")
+    if localappdata:
+        winget = Path(localappdata) / "Microsoft" / "WinGet"
+        packages = winget / "Packages"
+        if packages.is_dir():
+            for pkg in sorted(packages.glob("Gyan.FFmpeg*")):
+                candidates.extend(sorted(pkg.glob("**/bin")))
+                candidates.append(pkg)
+        candidates.append(winget / "Links")
+    userprofile = env.get("USERPROFILE")
+    if userprofile:
+        home = Path(userprofile)
+        candidates += [home / "scoop" / "shims", home / ".local" / "bin",
+                       home / "ffmpeg" / "bin"]
+    programdata = env.get("ProgramData") or env.get("PROGRAMDATA")
+    if programdata:
+        candidates.append(Path(programdata) / "chocolatey" / "bin")
+    for var in ("ProgramFiles", "ProgramFiles(x86)"):
+        if env.get(var):
+            candidates.append(Path(env[var]) / "ffmpeg" / "bin")
+    system_drive = env.get("SystemDrive")
+    if system_drive:
+        candidates.append(Path(system_drive + "\\") / "ffmpeg" / "bin")
+    for folder in candidates:
+        try:
+            if any((folder / name).is_file() for name in names):
+                return str(folder)
+        except OSError:
+            continue
+    return None
+
+
+def _ensure_ffmpeg_on_path():
+    """Prepend the found FFmpeg folder to PATH once at startup, so
+    every literal "ffmpeg"/"ffprobe" call site in core/ works on
+    first launch after a winget install. Never raises."""
+    try:
+        folder = find_ffmpeg_dir()
+        if not folder:
+            return None
+        parts = [p for p in os.environ.get("PATH", "").split(os.pathsep)
+                 if p]
+        if folder not in parts:
+            os.environ["PATH"] = os.pathsep.join([folder] + parts)
+        return folder
+    except Exception:
+        return None
+
+
+_ensure_ffmpeg_on_path()
+
 STORAGE_DIR = BASE_DIR / "storage"
 CACHE_DIR = STORAGE_DIR / "cache"
 OUTPUT_DIR = STORAGE_DIR / "outputs"
@@ -109,13 +179,19 @@ def _safe_stem(name):
                    for c in stem) or "video"
 
 
-def save_project(state, platform="YouTube Shorts", clip_duration="30 seconds"):
+def save_project(state, platform="YouTube Shorts", clip_duration="30 seconds",
+                 language=None, transcribe_model=None,
+                 custom_duration=None, skip_transcription=None):
     """Auto-save a project to storage/projects/<stem>.json.
-    Saves video path, words, candidates, transcript, platform and
-    clip duration. Never raises: a failed save must not fail the run."""
+    Saves video path, words, candidates, transcript and the Find
+    Hooks settings (platform, clip duration, language, model,
+    custom duration, skip flag) so auto-restore can check the
+    settings still match. Missing values fall back to
+    state["settings"]. Never raises."""
     if not state or not state.get("video"):
         return None
     try:
+        saved_settings = state.get("settings") or {}
         video_path = Path(str(state["video"]))
         size = video_path.stat().st_size if video_path.exists() else 0
         mtime_ns = video_path.stat().st_mtime_ns if video_path.exists() else 0
@@ -126,6 +202,17 @@ def save_project(state, platform="YouTube Shorts", clip_duration="30 seconds"):
             "file_mtime_ns": mtime_ns,
             "platform": platform,
             "clip_duration": clip_duration,
+            "language": (language if language is not None
+                         else saved_settings.get("language")),
+            "transcribe_model": (
+                transcribe_model if transcribe_model is not None
+                else saved_settings.get("transcribe_model")),
+            "custom_duration": (
+                custom_duration if custom_duration is not None
+                else saved_settings.get("custom_duration")),
+            "skip_transcription": (
+                skip_transcription if skip_transcription is not None
+                else saved_settings.get("skip_transcription")),
             "words": state.get("words", []),
             "candidates": state.get("candidates", []),
             "transcript": state.get("transcript", ""),
@@ -274,7 +361,10 @@ KEYWORDS_URDU = ["raaz", "ghalti", "kabhi nahi", "mat karo", "muft", "behtareen"
 def _try_import(name):
     try:
         return importlib.import_module(name)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - optional module
+        # Module + exception type only: no paths, no secrets.
+        print("Shorts Maker: optional module %s not loaded (%s)."
+              % (name, type(exc).__name__), file=sys.stderr)
         return None
 
 
@@ -797,12 +887,86 @@ def score_clips(duration, rms, words, want=10, clip_len=30.0):
 # Step 2 - SRT, titles + hashtags, 9:16 export, photo / meme options.
 # ---------------------------------------------------------------------------
 def _fmt_srt_time(seconds):
-    seconds = max(0.0, float(seconds))
-    h = int(seconds // 3600)
-    m = int((seconds % 3600) // 60)
-    s = int(seconds % 60)
-    ms = int(round((seconds - int(seconds)) * 1000))
+    total_ms = int(round(max(0.0, float(seconds)) * 1000))
+    h, rem = divmod(total_ms, 3600000)
+    m, rem = divmod(rem, 60000)
+    s, ms = divmod(rem, 1000)
     return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+
+
+def parse_adjust_time(value, label="Adjust"):
+    """Adjust start/end value to seconds (float), or None if empty.
+
+    Accepts plain seconds ("70", "70.5"), mm:ss ("1:10") and
+    hh:mm:ss ("1:02:30"), like the crop page Trim fields. Raises
+    ValueError with a plain message for anything else."""
+    if value is None or str(value).strip() == "":
+        return None
+    raw = str(value).strip()
+    plain_error = ValueError(
+        "%s must be seconds (like 70) or mm:ss (like 1:10)."
+        % label)
+    if ":" not in raw:
+        try:
+            seconds = float(raw)
+        except ValueError:
+            raise plain_error
+        if not math.isfinite(seconds) or seconds < 0:
+            raise plain_error
+        return seconds
+    parts = raw.split(":")
+    if len(parts) not in (2, 3):
+        raise plain_error
+    total = 0.0
+    for i, part in enumerate(parts):
+        part = part.strip()
+        if not re.fullmatch(r"\d+(\.\d+)?", part):
+            raise plain_error
+        number = float(part)
+        if i > 0 and number >= 60:
+            raise plain_error
+        total = total * 60 + number
+    if not math.isfinite(total):
+        raise plain_error
+    return total
+
+
+def remap_edited_words(words, edited_text):
+    """Edited transcript text on the original word timestamps.
+
+    Same word count: each edited word keeps its timestamp. A
+    different count: edited words are spread proportionally
+    (by word length) over the original span. No words or no
+    edited text: []. This is what SRT, titles and burned
+    captions consume, so an edit really changes the output."""
+    tokens = str(edited_text or "").split()
+    clean = []
+    for w in words or []:
+        try:
+            clean.append({"start": float(w["start"]),
+                          "end": float(w["end"]),
+                          "text": str(w["text"])})
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not tokens or not clean:
+        return []
+    if len(tokens) == len(clean):
+        return [{"start": w["start"], "end": w["end"], "text": token}
+                for w, token in zip(clean, tokens)]
+    span_start = clean[0]["start"]
+    span_end = max(clean[-1]["end"], span_start + 0.1)
+    weights = [len(token) + 1 for token in tokens]
+    total_weight = float(sum(weights))
+    remapped = []
+    cursor = span_start
+    for token, weight in zip(tokens, weights):
+        duration = (span_end - span_start) * weight / total_weight
+        remapped.append({"start": cursor,
+                         "end": max(cursor + 0.01, cursor + duration),
+                         "text": token})
+        cursor += duration
+    remapped[-1]["end"] = max(remapped[-1]["end"], span_end)
+    return remapped
 
 
 def write_srt(words, start, end, out_path):
@@ -1062,6 +1226,19 @@ def _find_js_runtime():
     return None
 
 
+# Pinterest country domains: explicit allowlist only. A pattern
+# like pinterest.<anything> also accepted pinterest.evil.co and
+# pinterest.local, which are not Pinterest at all.
+_PINTEREST_SUFFIXES = {
+    "com", "co.uk", "ca", "de", "fr", "es", "it", "nl", "com.au",
+    "co.jp", "co.nz", "com.br", "com.mx", "se", "ch", "at", "be",
+    "dk", "no", "fi", "ie", "pt", "pl", "co.kr", "com.tw", "in",
+    "co.in", "com.sg", "com.hk", "com.ar", "com.co", "cl", "pe",
+    "hu", "cz", "ro", "gr", "tr", "ru", "id", "ph", "th", "vn",
+    "my", "za", "ng", "ke", "eg", "sa", "ae", "il", "ua",
+}
+
+
 def _download_service(url):
     """Which supported service a download URL belongs to, or None.
 
@@ -1071,39 +1248,77 @@ def _download_service(url):
     Accept only http(s) URLs on exact hosts: YouTube, Snapchat
     Spotlight (snapchat.com/spotlight/<id> only, public videos,
     no login), TikTok (incl. vm/vt short links, public videos
-    only, no login), and Pinterest (pinterest.com + country
-    domains + pin.it short links, public pins only, no login).
-    Returns "YouTube", "Snapchat", "TikTok", "Pinterest" or None.
+    only, no login), and Pinterest (allowlisted country domains
+    + pin.it short links, public pins only, no login).
+    Playlist / channel / profile / board pages are rejected:
+    one video link only. Returns "YouTube", "Snapchat",
+    "TikTok", "Pinterest" or None.
     """
     from urllib.parse import urlparse
-    parsed = urlparse(url)
+    parsed = urlparse(str(url or "").strip())
     if parsed.scheme not in ("http", "https"):
         return None
+    if parsed.username or parsed.password:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    # Hostname-based check: an explicit :443 (or :80) is fine,
+    # any other port is not a normal video link. A trailing dot
+    # (youtube.com.) is the same host.
+    if port not in (None, 80, 443):
+        return None
+    host = (parsed.hostname or "").lower().rstrip(".")
     # removeprefix, not lstrip: lstrip("www.") strips any leading
     # w/./letters, so "w.youtube.com" or "ww.youtube.com" would
     # also pass. Only the exact "www." prefix is stripped here.
-    netloc = parsed.netloc.lower().removeprefix("www.")
-    if netloc in ("youtube.com", "youtu.be", "m.youtube.com",
-                  "music.youtube.com"):
-        return "YouTube"
-    if netloc == "snapchat.com":
+    host = host.removeprefix("www.")
+    parts = [part for part in parsed.path.split("/") if part]
+    if host in ("youtube.com", "youtu.be", "m.youtube.com",
+                "music.youtube.com"):
+        if host == "youtu.be":
+            return "YouTube" if len(parts) == 1 else None
+        if not parts:
+            return None
+        # One video only, not a playlist/channel/profile page.
+        if parts[0] in ("playlist", "channel", "c", "user", "feed",
+                        "results", "hashtag") or parts[0].startswith("@"):
+            return None
+        if parts[0] == "watch":
+            from urllib.parse import parse_qs
+            return "YouTube" if parse_qs(parsed.query).get("v") else None
+        if parts[0] in ("shorts", "live", "embed", "v") \
+                and len(parts) >= 2:
+            return "YouTube"
+        return None
+    if host == "snapchat.com":
         # Spotlight only, mirroring yt-dlp's SnapchatSpotlight
         # extractor: /spotlight/<id>. Profile/story links need
-        # login and are out of scope.
-        parts = [p for p in parsed.path.split("/") if p]
+        # login and are out of scope. IDs may contain - and _.
         if (len(parts) == 2 and parts[0] == "spotlight"
-                and parts[1].replace("_", "").isalnum()):
+                and re.fullmatch(r"[A-Za-z0-9_-]+", parts[1])):
             return "Snapchat"
         return None
-    if netloc in ("tiktok.com", "vm.tiktok.com", "vt.tiktok.com"):
-        return "TikTok"
-    if netloc == "pin.it":
-        return "Pinterest"
-    # Pinterest country domains (pinterest.co.uk, pinterest.de,
-    # ...): strict pattern so lookalikes such as
-    # pinterest.com.evil.com or notpinterest.com are rejected.
-    if re.fullmatch(r"pinterest\.[a-z]{2,}(\.[a-z]{2})?", netloc):
-        return "Pinterest"
+    if host in ("vm.tiktok.com", "vt.tiktok.com"):
+        return "TikTok" if parts else None
+    if host == "tiktok.com":
+        # One video only: /@user/video/<id>, not a profile page.
+        if (len(parts) >= 3 and parts[0].startswith("@")
+                and parts[1] in ("video", "photo")):
+            return "TikTok"
+        if parts and parts[0] in ("video", "photo") and len(parts) >= 2:
+            return "TikTok"
+        return None
+    if host == "pin.it":
+        return "Pinterest" if parts else None
+    if host.startswith("pinterest."):
+        suffix = host[len("pinterest."):]
+        if suffix in _PINTEREST_SUFFIXES:
+            # One pin only: /pin/<id>/..., not a profile/board.
+            if len(parts) >= 2 and parts[0] == "pin":
+                return "Pinterest"
+            return None
     return None
 
 
@@ -1161,6 +1376,9 @@ def download_video_url(url):
             "format": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
             "outtmpl": str(out_path),
             "js_runtimes": {js_name: {"path": js_path}},
+            "noplaylist": True,
+            "max_filesize": 500 * 1024 * 1024,
+            "socket_timeout": 30,
             "quiet": True,
             "no_warnings": True,
             "noprogress": True,
@@ -1172,6 +1390,9 @@ def download_video_url(url):
         opts = {
             "format": "b[ext=mp4]/b",
             "outtmpl": str(out_path),
+            "noplaylist": True,
+            "max_filesize": 500 * 1024 * 1024,
+            "socket_timeout": 30,
             "quiet": True,
             "no_warnings": True,
             "noprogress": True,
@@ -1349,6 +1570,20 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         # Auto-save restore: same video already processed? Load the
         # saved clips instead of transcribing again (seconds, not minutes).
         saved = load_project(video_path)
+        # Auto-restore only when the Find Hooks settings match the
+        # saved project. Changing clip duration, platform, language
+        # or model must re-score, not silently restore old clips.
+        # Old projects without the stored fields do not match.
+        if saved is not None and not (
+                saved.get("platform") == platform
+                and saved.get("clip_duration") == clip_duration
+                and saved.get("language") == language
+                and saved.get("transcribe_model") == transcribe_model
+                and str(saved.get("custom_duration") or "")
+                == str(custom_duration or "")
+                and bool(saved.get("skip_transcription"))
+                == bool(skip_transcription)):
+            saved = None
         if saved is not None:
             _progress(progress, 1.0, "Complete - saved project restored.")
             words = saved.get("words", [])
@@ -1356,15 +1591,20 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
             transcript_text = saved.get("transcript", "")
             state.update({"video": str(video_path), "words": words,
                           "candidates": candidates,
-                          "transcript": transcript_text})
+                          "transcript": transcript_text,
+                          "settings": {
+                              "platform": platform,
+                              "clip_duration": clip_duration,
+                              "language": language,
+                              "transcribe_model": transcribe_model,
+                              "custom_duration": custom_duration,
+                              "skip_transcription": skip_transcription}})
             # Saved before the reason fix? Recompute the reasons
             # from the stored audio + words (no re-transcription).
             # A filled-in audio value is saved back, so the next
             # load of this project is instant.
             if _refresh_reasons(state):
-                save_project(state, saved.get("platform",
-                                              "YouTube Shorts"),
-                             saved.get("clip_duration", "30 seconds"))
+                save_project(state, platform, clip_duration)
             rows = [[i + 1, _fmt_time(c["start"]), _fmt_time(c["end"]),
                      c["score"], c["reason"]]
                     for i, c in enumerate(candidates)]
@@ -1415,7 +1655,15 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                     [], "", None, "No clips found.")
         transcript_text = " ".join(w["text"] for w in words) if words else ""
         state.update({"video": str(video_path), "words": words,
-                      "candidates": candidates, "transcript": transcript_text})
+                      "candidates": candidates,
+                      "transcript": transcript_text,
+                      "settings": {
+                          "platform": platform,
+                          "clip_duration": clip_duration,
+                          "language": language,
+                          "transcribe_model": transcribe_model,
+                          "custom_duration": custom_duration,
+                          "skip_transcription": skip_transcription}})
         save_project(state, platform, clip_duration)
         rows = [[i + 1, _fmt_time(c["start"]), _fmt_time(c["end"]),
                  c["score"], c["reason"]] for i, c in enumerate(candidates)]
@@ -1425,13 +1673,18 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                   for i, c in enumerate(candidates)]
         status = ("Found %d clips of %s seconds for %s from a %s video "
                   "(%dx%d). Completed in %d seconds. Project auto-saved. "
-                  "%s Captions are %s, so captions will %sbe burned in."
+                  "%s %s"
                   % (len(candidates), int(clip_len), platform,
                      _fmt_time(info["duration"]),
                      info["width"], info["height"],
                      int(time.time() - started), note,
-                     "ON" if captions_on else "OFF (default)",
-                     "" if captions_on else "NOT "))
+                     ("Captions are ON, so captions will be burned in."
+                      if words else
+                      "Captions cannot be burned in: no transcript "
+                      "words. SRT will be empty.")
+                     if captions_on else
+                     "Captions are OFF (default), so captions will "
+                     "NOT be burned in."))
         _progress(progress, 1.0, "Complete - %d clips found."
                   % len(candidates))
         return (state, status, rows, transcript_text, video_path,
@@ -1446,15 +1699,35 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
 
 
 def handle_save_transcript(state, edited_text):
-    """Save the edited transcript text. Word timestamps stay the same;
-    the edited text is what the SRT file will use. Also auto-saves
-    the project, so the edit survives closing the software."""
-    if not state or not state.get("words"):
+    """Save the edited transcript text. The edited words are
+    remapped onto the word timestamps (see remap_edited_words),
+    so SRT, titles and burned captions all use the edited text.
+    Also auto-saves the project, so the edit survives closing
+    the software."""
+    if not state or not state.get("video"):
         return state, "No transcript to save yet. Run Find Hooks first."
+    if not state.get("words"):
+        # Skip-transcription (or no speech found): there are no
+        # timestamps to put edited words on, so say so plainly
+        # instead of claiming the SRT will use the edit.
+        return state, ("No transcript words to edit. Transcription "
+                       "was skipped or no speech was found, so "
+                       "captions and SRT stay empty. Run Find "
+                       "Hooks without Skip transcription first.")
     state = dict(state)
-    state["transcript"] = edited_text or ""
-    save_project(state)
-    return state, "Transcript saved and project auto-saved. It will be used for the SRT file."
+    edited = str(edited_text or "")
+    state["transcript"] = edited
+    state["words"] = remap_edited_words(state.get("words"), edited)
+    settings = state.get("settings") or {}
+    save_project(state,
+                 settings.get("platform", "YouTube Shorts"),
+                 settings.get("clip_duration", "30 seconds"))
+    if not edited.strip():
+        return state, ("Transcript cleared and project auto-saved. "
+                       "Captions and SRT will be empty.")
+    return state, ("Transcript saved and project auto-saved. The "
+                   "edited text will be used for captions, SRT "
+                   "and titles.")
 
 
 def handle_load_project(project_name):
@@ -1471,7 +1744,16 @@ def handle_load_project(project_name):
         return empty[0], "Could not load that project.", [], "", None, "Load failed."
     state = {"video": data.get("video"), "words": data.get("words", []),
              "candidates": data.get("candidates", []),
-             "transcript": data.get("transcript", "")}
+             "transcript": data.get("transcript", ""),
+             "settings": {
+                 "platform": data.get("platform", "YouTube Shorts"),
+                 "clip_duration": data.get("clip_duration",
+                                           "30 seconds"),
+                 "language": data.get("language"),
+                 "transcribe_model": data.get("transcribe_model"),
+                 "custom_duration": data.get("custom_duration"),
+                 "skip_transcription":
+                     data.get("skip_transcription")}}
     # Saved before the reason fix? Recompute the reasons from the
     # stored audio + words (no re-transcription). A filled-in audio
     # value is saved back, so the next load is instant.
@@ -1613,7 +1895,7 @@ def _burn_preview_captions(path, clip, words, caption_style,
         font=caption_font or None)
     ass_path = str(Path(str(path)).with_suffix(".ass"))
     tmp_path = str(Path(str(path)).with_name(
-        Path(str(path)).stem + "_cap.mp4"))
+        Path(str(path)).stem + "_cap_%s.mp4" % uuid.uuid4().hex[:8]))
     try:
         Path(ass_path).write_text(ass_text, encoding="utf-8")
         core_captions.burn_captions(str(path), ass_path, tmp_path)
@@ -1666,10 +1948,12 @@ def handle_preview_clip(state, selected, start_adj=None, end_adj=None,
     try:
         idx = int(selected[0].split()[1]) - 1
         clip = dict(state["candidates"][idx])
-        if start_adj is not None and str(start_adj).strip() != "":
-            clip["start"] = max(0.0, float(start_adj))
-        if end_adj is not None and str(end_adj).strip() != "":
-            clip["end"] = min(float(end_adj), clip["end"] + 90)
+        start_val = parse_adjust_time(start_adj, "Adjust start")
+        if start_val is not None:
+            clip["start"] = max(0.0, start_val)
+        end_val = parse_adjust_time(end_adj, "Adjust end")
+        if end_val is not None:
+            clip["end"] = min(end_val, clip["end"] + 90)
         if clip["end"] - clip["start"] < 1:
             return None, "Clip is too short to preview."
         if _ffmpeg() is None:
@@ -1704,7 +1988,8 @@ def handle_preview_clip(state, selected, start_adj=None, end_adj=None,
                             end_card_preset, end_card_duration)
         if music_path and core_music is not None:
             mixed_path = preview_path.with_name(
-                preview_path.stem + "_music.mp4")
+                preview_path.stem + "_music_%s.mp4"
+                % uuid.uuid4().hex[:8])
             core_music.mix_music(str(preview_path), music_path,
                                  str(mixed_path),
                                  music_volume=music_volume)
@@ -1719,6 +2004,8 @@ def handle_preview_clip(state, selected, start_adj=None, end_adj=None,
                        "this clip in the player above."
                        % (idx + 1, _fmt_time(clip["start"]),
                           _fmt_time(clip["end"])))
+    except ValueError as exc:
+        return None, str(exc)
     except Exception:
         return None, "Could not read the selected clip."
 
@@ -1740,7 +2027,13 @@ def export_thumbnail(video_path, clip, out_path,
         position = 0.5
     position = max(0.0, min(1.0, position))
     start = float(clip["start"])
-    frame_time = start + position * (float(clip["end"]) - start)
+    end = float(clip["end"])
+    frame_time = start + position * (end - start)
+    # Position 1.0 is exactly the clip end, where there may be no
+    # frame left to grab: stay 0.1s inside the clip.
+    if end - start > 0.1:
+        frame_time = min(frame_time, end - 0.1)
+    frame_time = max(start, frame_time)
     rc, _, err = _run([_ffmpeg(), "-y", "-v", "error", "-ss",
                        str(frame_time),
                        "-i", str(video_path), "-vframes", "1",
@@ -1764,9 +2057,15 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                   music_volume=0.15,
                   end_card=False, end_card_text="",
                   end_card_preset="pop", end_card_duration=2.0,
-                  progress=_DEFAULT_PROGRESS):
+                  progress=_DEFAULT_PROGRESS, exports_out=None):
     """Step 2: cut the selected clips, convert to the chosen size,
-    export MP4 + SRT. Returns (video, srt, status, titles, cover).
+    export MP4 + SRT. Returns (video, srt, status, titles, cover)
+    for the FIRST clip (Gradio shows one). When exports_out is a
+    list, one {"clip_index", "video", "srt", "cover"} dict per
+    exported clip is appended, so multi-clip export can offer
+    every file, not just the first video + last SRT. Adjust
+    start/end is absolute, so it applies only to a single clip;
+    with several clips it is ignored and the status says so.
     Background music (optional, default OFF): when music_tick is
     True, the user's own music file is mixed UNDER the original
     voice at low volume (0.15). The original voice is never replaced
@@ -1816,6 +2115,8 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
         exported = []
         srt_path = None
         cover_path = None
+        any_srt = False
+        captions_burned_any = False
         titles_text = ""
         meme_applied_any = False
         meme_failed = ""
@@ -1828,22 +2129,19 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                       "Exporting clip %d of %d..."
                       % (n + 1, len(selected)))
             clip = dict(state["candidates"][idx])
-            # Team D fix: float() accepts nan/inf, which then breaks
-            # FFmpeg with a confusing error. Reject them clearly.
-            if start_adj is not None and str(start_adj).strip() != "":
-                start_val = float(start_adj)
-                if not math.isfinite(start_val):
-                    return (None, None,
-                            "Error: Adjust start must be a number, "
-                            "not nan or inf.", "", None)
-                clip["start"] = max(0.0, start_val)
-            if end_adj is not None and str(end_adj).strip() != "":
-                end_val = float(end_adj)
-                if not math.isfinite(end_val):
-                    return (None, None,
-                            "Error: Adjust end must be a number, "
-                            "not nan or inf.", "", None)
-                clip["end"] = min(end_val, clip["end"] + 90)
+            # Adjust is an absolute time, so single clip only.
+            # Seconds or mm:ss; nan/inf and typos get a plain error.
+            if len(selected) == 1:
+                try:
+                    start_val = parse_adjust_time(
+                        start_adj, "Adjust start")
+                    end_val = parse_adjust_time(end_adj, "Adjust end")
+                except ValueError as exc:
+                    return None, None, "Error: " + str(exc), "", None
+                if start_val is not None:
+                    clip["start"] = max(0.0, start_val)
+                if end_val is not None:
+                    clip["end"] = min(end_val, clip["end"] + 90)
             if clip["end"] - clip["start"] < 5:
                 continue
             size_w, size_h = VIDEO_SIZES.get(video_size, (1080, 1920))
@@ -1866,7 +2164,8 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                 if meme_file.is_file():
                     try:
                         meme_out = out_path.with_name(
-                            out_path.stem + "_meme.mp4")
+                            out_path.stem + "_meme_%s.mp4"
+                            % uuid.uuid4().hex[:8])
                         _, meme_ok = core_meme.insert_meme(
                             str(out_path), str(meme_file), str(meme_out),
                             ticked=True, width=size_w, height=size_h)
@@ -1893,22 +2192,45 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             # ki apni file, voice ke neeche halki si.
             if music_tick and stored_music:
                 mixed_path = out_path.with_name(
-                    out_path.stem + "_music.mp4")
+                    out_path.stem + "_music_%s.mp4"
+                    % uuid.uuid4().hex[:8])
                 core_music.mix_music(str(out_path), stored_music,
                                      str(mixed_path),
                                      music_volume=music_volume)
                 os.replace(str(mixed_path), str(out_path))
             exported.append(str(out_path))
-            if cover_tick and cover_path is None:
+            clip_cover = None
+            if cover_tick:
                 cover_name = "%s_clip%d_cover.jpg" % (stem, idx + 1)
-                cover_path = export_thumbnail(
+                clip_cover = export_thumbnail(
                     video_path, clip, OUTPUT_DIR / cover_name,
                     video_size=video_size, position=cover_position)
-            # SRT file for CapCut, from the cached (edited) transcript.
+                if cover_path is None:
+                    cover_path = clip_cover
+            # SRT file for CapCut, from the edited transcript words.
+            clip_srt = None
             if words:
                 srt_name = "%s_clip%d.srt" % (stem, idx + 1)
-                srt_path = write_srt(words, clip["start"], clip["end"],
+                clip_srt = write_srt(words, clip["start"], clip["end"],
                                      OUTPUT_DIR / srt_name)
+            if clip_srt:
+                any_srt = True
+                if srt_path is None:
+                    srt_path = clip_srt
+            if captions_on and any(
+                    float(w["end"]) > clip["start"]
+                    and float(w["start"]) < clip["end"]
+                    for w in words):
+                captions_burned_any = True
+            if exports_out is not None:
+                exports_out.append({
+                    "clip_index": idx,
+                    "video": str(out_path),
+                    "srt": clip_srt,
+                    "cover": clip_cover,
+                    "start": clip["start"],
+                    "end": clip["end"],
+                })
             th = titles_and_hashtags(words, clip)
             titles_text += ("Clip %d:\nTitles:\n1. %s\n2. %s\n3. %s\n"
                             "Facebook hashtags: %s\nTikTok hashtags: %s\n\n"
@@ -1931,14 +2253,27 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                         "meme-storage, so no meme was added.")
         if platform == "Facebook Reels":
             titles_text += "Facebook safe zone:\n%s\n" % SAFE_ZONE_GUIDE
+        if captions_on and captions_burned_any:
+            caption_note = "burned in (" + caption_style + ")"
+        elif captions_on:
+            caption_note = ("ON but no transcript words, so no "
+                            "captions were burned in")
+        elif any_srt:
+            caption_note = "OFF, SRT file provided for CapCut"
+        else:
+            caption_note = ("OFF, no SRT file (no transcript words)")
+        adjust_note = ""
+        if len(selected) > 1 and (
+                str(start_adj or "").strip()
+                or str(end_adj or "").strip()):
+            adjust_note = (" Adjust start/end ignored: it applies "
+                           "to one clip only.")
         status = ("Exported %d clip(s) for %s, %s, H.264 + AAC, "
                   "CRF 24. Completed in %d seconds. Captions %s. "
                   "Original voice only, no voiceover."
-                  "%s%s%s%s%s%s"
+                  "%s%s%s%s%s%s%s"
                   % (len(exported), platform, video_size,
-                     int(time.time() - started),
-                     "burned in (" + caption_style + ")" if captions_on
-                     else "OFF, SRT file provided for CapCut",
+                     int(time.time() - started), caption_note,
                      note,
                      " Cover thumbnail saved." if cover_path else "",
                      " Background music added (quiet, under the "
@@ -1952,7 +2287,8 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                      " Jump cuts: %s (full duration kept)."
                      % jump_cuts
                      if str(jump_cuts or "off").strip().lower()
-                     not in ("", "off") else ""))
+                     not in ("", "off") else "",
+                     adjust_note))
         _progress(progress, 1.0, "Complete - export done.")
         # Show the result boxes now (they are hidden until an
         # export exists). Without Gradio, return plain values.
@@ -2357,11 +2693,11 @@ def build_demo():
                     # Textbox, not Number: Gradio 6 renders Number with
                     # value=None as 0, which looked wrong and confusing.
                     # Empty means "keep the detected start / end".
-                    start_adj = gr.Textbox(label="Adjust start (seconds)",
+                    start_adj = gr.Textbox(label="Adjust start (seconds or mm:ss)",
                                            placeholder="e.g. 70, empty = keep",
                                            info="Only change this if the "
                                                 "preview looks wrong.")
-                    end_adj = gr.Textbox(label="Adjust end (seconds)",
+                    end_adj = gr.Textbox(label="Adjust end (seconds or mm:ss)",
                                          placeholder="e.g. 100, empty = keep",
                                          info="Only change this if the "
                                               "preview looks wrong.")
