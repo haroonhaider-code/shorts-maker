@@ -274,11 +274,14 @@ def _gemini_script(topic, api_key, length="long", timeout=30):
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
     }).encode("utf-8")
+    # Key in a header, never in the URL: URLs end up in error
+    # messages and logs, headers do not.
     url = ("https://generativelanguage.googleapis.com/v1beta/models/"
-           "gemini-2.0-flash:generateContent?key="
-           + urllib.parse.quote(api_key))
+           "gemini-2.0-flash:generateContent")
     request = _request(
-        url, data=body, headers={"Content-Type": "application/json"},
+        url, data=body,
+        headers={"Content-Type": "application/json",
+                 "x-goog-api-key": api_key},
         method="POST")
     with _open(request, timeout=timeout) as response:
         data = json.loads(response.read().decode("utf-8"))
@@ -314,10 +317,12 @@ def generate_script(topic, llm_provider="", api_key="", length="long"):
             else:
                 script = _gemini_script(topic, key, length=length)
             return script, "Script written by %s (free model)." % provider
-        except Exception as exc:  # noqa: BLE001 - fall back, never fail
+        except Exception:  # noqa: BLE001 - fall back, never fail
+            # Generic note only: str(exc) can contain the request
+            # URL, and with it a key on some providers.
             return (build_template_script(topic, length=length),
-                    "Free LLM call failed (%s), so the built-in template "
-                    "script was used instead." % str(exc)[:120])
+                    "Free LLM call failed, so the built-in template "
+                    "script was used instead.")
     return (build_template_script(topic, length=length),
             "Template script (no free LLM key given).")
 
@@ -347,6 +352,43 @@ def _stock_failure_reason(service, exc):
         return ("Could not reach %s. Check your internet "
                 "connection and try again." % service)
     return ("%s returned something unexpected. Try again." % service)
+
+
+_STOCK_MAX_BYTES = 200 * 1024 * 1024
+
+
+def _safe_stock_id(value):
+    """API id for a filename: alphanumerics, - and _ only."""
+    safe = "".join(c for c in str(value or "clip")
+                   if c.isalnum() or c in ("-", "_"))
+    return safe[:40] or "clip"
+
+
+def _download_stock_file(link, dest):
+    """Download one stock file to dest. HTTPS only, streamed with
+    a size cap; a partial/oversized file is removed. Returns
+    True on success."""
+    if not str(link or "").lower().startswith("https://"):
+        return False
+    request = _request(link)
+    written = 0
+    try:
+        with _open(request, timeout=120) as response, \
+                open(dest, "wb") as out:
+            while True:
+                chunk = response.read(1024 * 256)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > _STOCK_MAX_BYTES:
+                    out.close()
+                    Path(dest).unlink(missing_ok=True)
+                    return False
+                out.write(chunk)
+    except Exception:
+        Path(dest).unlink(missing_ok=True)
+        return False
+    return written > 0
 
 
 def fetch_stock(topic, pexels_key="", count=3):
@@ -395,11 +437,8 @@ def fetch_stock(topic, pexels_key="", count=3):
                 continue
             dest = folder / ("%s_%s.mp4"
                              % (uuid.uuid4().hex[:8],
-                                str(video.get("id") or "clip")))
-            request = _request(link)
-            with _open(request, timeout=120) as response:
-                dest.write_bytes(response.read())
-            if dest.stat().st_size > 0:
+                                _safe_stock_id(video.get("id"))))
+            if _download_stock_file(link, dest):
                 paths.append(str(dest))
         except Exception:
             continue
@@ -427,7 +466,7 @@ def fetch_pixabay(topic, pixabay_key="", count=3):
     try:
         url = ("https://pixabay.com/api/videos/?key="
                + urllib.parse.quote(key)
-               + "&q=" + urllib.parse.quote(topic)
+               + "&q=" + urllib.parse.quote(topic[:100])
                + "&per_page=" + str(max(1, min(10, int(count))))
                + "&safesearch=true")
         request = _request(url)
@@ -456,11 +495,8 @@ def fetch_pixabay(topic, pixabay_key="", count=3):
                 continue
             dest = folder / ("%s_pixabay_%s.mp4"
                              % (uuid.uuid4().hex[:8],
-                                str(hit.get("id") or "clip")))
-            request = _request(link)
-            with _open(request, timeout=120) as response:
-                dest.write_bytes(response.read())
-            if dest.stat().st_size > 0:
+                                _safe_stock_id(hit.get("id"))))
+            if _download_stock_file(link, dest):
                 paths.append(str(dest))
         except Exception:
             continue
