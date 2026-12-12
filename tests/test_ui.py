@@ -677,3 +677,81 @@ def test_download_youtube_error_is_generic(monkeypatch):
     assert str(exc.value) == ("YouTube download failed. Use your own "
                               "or permitted videos only.")
     assert "secret" not in str(exc.value)
+
+
+def test_download_snapchat_spotlight_no_deno_needed(monkeypatch):
+    # Snapchat Spotlight (public, no login) via yt-dlp's built-in
+    # extractor. No JS runtime is needed for it, so a missing Deno
+    # must not block the download (Haroon, 2026-12-12).
+    monkeypatch.setattr(app.shutil, "which", lambda name: None)
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    _mock_youtube_dl(monkeypatch)
+    result = app.download_video_url(
+        "https://www.snapchat.com/spotlight/abc123XYZ")
+    try:
+        assert Path(result).is_file()
+        opts = _FakeYoutubeDL.last_opts
+        assert "js_runtimes" not in opts
+        assert opts["format"] == "b[ext=mp4]/b"
+    finally:
+        Path(result).unlink(missing_ok=True)
+
+
+def test_download_tiktok_full_and_short_links(monkeypatch):
+    # TikTok full links and vm/vt short links, public videos only.
+    # Like Snapchat, no Deno requirement (Haroon, 2026-12-12).
+    monkeypatch.setattr(app.shutil, "which", lambda name: None)
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    _mock_youtube_dl(monkeypatch)
+    for url in ("https://www.tiktok.com/@someuser/video/1234567890",
+                "https://vm.tiktok.com/ZMabc123/",
+                "https://vt.tiktok.com/ZSabc123/"):
+        result = app.download_video_url(url)
+        try:
+            assert Path(result).is_file(), url
+            assert "js_runtimes" not in _FakeYoutubeDL.last_opts
+        finally:
+            Path(result).unlink(missing_ok=True)
+
+
+def test_download_pinterest_pin_country_and_short_links(monkeypatch):
+    # Pinterest public pins: pinterest.com, country domains and
+    # pin.it short links. No Deno requirement (Haroon, 2026-12-12).
+    monkeypatch.setattr(app.shutil, "which", lambda name: None)
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    _mock_youtube_dl(monkeypatch)
+    for url in ("https://www.pinterest.com/pin/1234567890/",
+                "https://www.pinterest.co.uk/pin/1234567890/",
+                "https://pinterest.de/pin/1234567890/",
+                "https://pin.it/abc1234"):
+        result = app.download_video_url(url)
+        try:
+            assert Path(result).is_file(), url
+            assert "js_runtimes" not in _FakeYoutubeDL.last_opts
+        finally:
+            Path(result).unlink(missing_ok=True)
+
+
+def test_download_rejects_unsupported_and_injection():
+    # Strict allowlist stays: random sites, lookalike hosts,
+    # non-Spotlight Snapchat links, non-http schemes and
+    # option-injection attempts are all rejected before yt-dlp.
+    for bad in ("https://example.com/video.mp4",
+                "https://www.snapchat.com/add/someuser",
+                "https://snapchat.com.evil.com/spotlight/abc123",
+                "https://tiktok.com.evil.com/@u/video/1",
+                "https://pinterest.com.evil.com/pin/123/",
+                "https://notpinterest.com/pin/123/",
+                "https://pin.it.evil.com/abc1234",
+                "https://evil.com/@u/video/1",
+                "ftp://www.youtube.com/watch?v=x",
+                "--exec=calc",
+                "-o/tmp/evil.mp4"):
+        with pytest.raises(ValueError) as exc:
+            app.download_video_url(bad)
+        assert "Snapchat Spotlight" in str(exc.value), (bad, exc.value)
+        assert "TikTok" in str(exc.value), (bad, exc.value)
+        assert "Pinterest" in str(exc.value), (bad, exc.value)
