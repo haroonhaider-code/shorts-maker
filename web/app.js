@@ -347,7 +347,7 @@
     var file = el("videoInput").files[0];
     var youtubeUrl = el("youtubeUrl").value.trim();
     if (!file && !youtubeUrl) {
-      setStatus(el("statusBox"), "Upload a video file or paste a YouTube URL first.", "error");
+      setStatus(el("statusBox"), "Upload a video file or paste a YouTube, Snapchat Spotlight, TikTok or Pinterest link first.", "error");
       return;
     }
     closeEventSource();
