@@ -1050,3 +1050,119 @@ def test_crop_preview_bad_trim_returns_400():
         "start": 20, "end": 10})
     assert response.status_code == 400
     assert "error" in response.json()
+
+
+# Crop page clean frame (2026-12-12): logo corners + branded edges.
+# ---------------------------------------------------------------------------
+
+def test_crop_clean_frame_blur_preview_and_export():
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 0, "y": 0, "w": 478, "h": 850,
+            "clean_mode": "blur", "logo_corners": ["top-left"],
+            "logo_size": "medium", "start": 0, "end": 3}
+    preview = client.post("/api/crop/preview", json=rect)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["width"] == 478
+    assert preview.json()["height"] == 850
+    export = client.post("/api/crop/export", json=rect)
+    assert export.status_code == 200, export.text
+    body = export.json()
+    # Full frame kept: object never cut in blur mode.
+    assert body["width"] == 478 and body["height"] == 850
+    assert 2.5 <= body["duration"] <= 3.5
+
+
+def test_crop_clean_frame_edges_export():
+    video = _crop_upload_test_video()
+    # 478x850, 10% off each side, 1:1 fitted centred inside.
+    rect = {"video_id": video["id"], "x": 0, "y": 0, "w": 0, "h": 0,
+            "clean_mode": "edges", "edge_left": 10, "edge_right": 10,
+            "edge_top": 0, "edge_bottom": 0, "clean_aspect": "1:1",
+            "start": 0, "end": 3}
+    preview = client.post("/api/crop/preview", json=rect)
+    assert preview.status_code == 200, preview.text
+    # Remaining width 478 - 48 - 48 = 382, square 382x382.
+    assert preview.json()["width"] == 382
+    assert preview.json()["height"] == 382
+    export = client.post("/api/crop/export", json=rect)
+    assert export.status_code == 200, export.text
+    body = export.json()
+    assert body["width"] == 382 and body["height"] == 382
+
+
+@pytest.mark.parametrize("clean", [
+    {"clean_mode": "blur", "logo_corners": []},
+    {"clean_mode": "blur", "logo_corners": ["middle"]},
+    {"clean_mode": "blur", "logo_corners": ["top-left"],
+     "logo_size": "huge"},
+    {"clean_mode": "edges", "edge_left": 41},
+    {"clean_mode": "edges", "edge_left": 40, "edge_right": 40},
+    {"clean_mode": "edges", "edge_top": -5},
+    {"clean_mode": "edges", "clean_aspect": "3:7"},
+    {"clean_mode": "magic"},
+])
+def test_crop_clean_frame_bad_values_return_400(clean):
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 0, "y": 0, "w": 478, "h": 850}
+    rect.update(clean)
+    response = client.post("/api/crop/preview", json=rect)
+    assert response.status_code == 400, response.text
+    assert "error" in response.json()
+
+
+def test_crop_clean_frame_off_is_backward_compatible():
+    # No clean fields at all: exactly the old behaviour.
+    video = _crop_upload_test_video()
+    rect = {"video_id": video["id"], "x": 139, "y": 325, "w": 200,
+            "h": 200, "start": 0, "end": 2}
+    response = client.post("/api/crop/export", json=rect)
+    assert response.status_code == 200, response.text
+    assert response.json()["width"] == 200
+
+
+# Voice pitch + jump cuts (2026-12-12): preview sun kar/dekh kar
+# choose ho, export bilkul wahi kare.
+# ---------------------------------------------------------------------------
+
+def test_preview_with_voice_and_jump_cuts():
+    # Apna state seedha register karo: find_hooks_result wala
+    # project test_projects_list_load_delete pehle hi delete kar
+    # chuka hota hai (video copy bhi), is liye woh token yahan
+    # istemal ho to preview cut fail ho jata hai. Test order par
+    # depend nahi karna.
+    token = "voice-jump-preview-test"
+    server.STATES[token] = {
+        "video": str(TEST_VIDEO),
+        "candidates": [{"start": 0.0, "end": 30.0, "score": 90.0,
+                        "reason": "test"}],
+        "words": [],
+    }
+    response = client.post("/api/preview", json={
+        "token": token, "clip_index": 0, "start_adj": "", "end_adj": "",
+        "voice_preset": "thin", "jump_cuts": "fast"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "error" not in body, body
+    assert body["preview_url"].startswith("/media/cache/preview_")
+
+
+def test_preview_bad_voice_or_jump_cuts(find_hooks_result):
+    token = find_hooks_result["token"]
+    for bad in ({"voice_preset": "chipmunk"},
+                {"jump_cuts": "turbo"}):
+        payload = {"token": token, "clip_index": 0}
+        payload.update(bad)
+        response = client.post("/api/preview", json=payload)
+        assert response.status_code == 200, response.text
+        assert "error" in response.json()
+
+
+def test_export_bad_voice_or_jump_cuts(find_hooks_result):
+    token = find_hooks_result["token"]
+    for bad in ({"voice_preset": "chipmunk"},
+                {"jump_cuts": "turbo"}):
+        payload = {"token": token, "clip_indexes": [0]}
+        payload.update(bad)
+        response = client.post("/api/export", json=payload)
+        assert response.status_code == 200, response.text
+        assert "error" in response.json()
