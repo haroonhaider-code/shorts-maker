@@ -21,10 +21,12 @@ Style presets:
   across each word as it is spoken, instead of flipping the whole
   word at once like the other highlight presets.
 
-Urdu font note: Urdu script needs a Nastaliq font, for example
-"Noto Nastaliq Urdu". If that font is not installed, FFmpeg will
-fall back to the default font and Urdu may render badly. Roman Urdu
-uses the normal Latin font.
+Urdu font note: Urdu script needs a Nastaliq font. Noto Nastaliq
+Urdu (SIL OFL 1.1, licence in assets/fonts/OFL.txt) is bundled in
+assets/fonts/ and handed to libass with fontsdir, so Urdu captions
+render properly on Windows without installing anything. Urdu
+script in the caption text auto-selects it, whatever Latin font
+was chosen. Roman Urdu uses the chosen Latin font.
 
 Windows note: the FFmpeg ass= filter fails with absolute paths
 containing C:\\ (for example C:\\Users\\...\\captions.ass). Use a
@@ -32,6 +34,7 @@ relative path, or escape it with escape_ass_path() below.
 """
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -171,6 +174,88 @@ POSITIONS = {"bottom": 2, "top": 8, "middle": 5}
 
 URDU_FONT = "Noto Nastaliq Urdu"
 
+# Caption colour choice (Haroon 2026-12-12): preset swatches plus a
+# custom #RRGGBB. The chosen colour is the HIGHLIGHT colour (the
+# word being spoken); the other words stay white. White means all
+# words white. For an "all words" preset the chosen colour becomes
+# the colour of every word. UI hint says the same in plain words.
+CAPTION_COLOURS = {
+    "white": "#FFFFFF",
+    "yellow": "#FFFF00",
+    "green": "#00FF00",
+    "pink": "#EC4899",
+    "orange": "#FF7A00",
+}
+
+# Fonts that exist on Windows, for Latin / Roman text. Urdu script
+# always uses URDU_FONT above instead (see style_for).
+CAPTION_FONTS = ["Arial", "Verdana", "Georgia", "Impact"]
+
+_HEX_RE = re.compile(r"^#?[0-9A-Fa-f]{6}$")
+# Arabic script block (Urdu, Arabic, Persian letters).
+_URDU_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+
+def parse_colour(value):
+    """Preset naam ya #RRGGBB ko ASS colour (&H00BBGGRR) banao.
+
+    Empty/None = None (koi colour choice nahi, preset jaisa hai
+    waisa). Ghalat value par plain ValueError, crash nahi.
+    """
+    if value is None or str(value).strip() == "":
+        return None
+    text = str(value).strip().lower()
+    if text in CAPTION_COLOURS:
+        text = CAPTION_COLOURS[text].lower()
+    if not _HEX_RE.match(text):
+        raise ValueError(
+            "Caption colour must be White, Yellow, Green, Pink, "
+            "Orange or a custom colour like #FF7A00.")
+    hexpart = text.lstrip("#")
+    r, g, b = hexpart[0:2], hexpart[2:4], hexpart[4:6]
+    return ("&H00%s%s%s" % (b, g, r)).upper()
+
+
+def validate_font(value):
+    """Chosen Latin font check karo. Empty = None (preset font)."""
+    if value is None or str(value).strip() == "":
+        return None
+    for font in CAPTION_FONTS:
+        if str(value).strip().lower() == font.lower():
+            return font
+    raise ValueError(
+        "Caption font must be Arial, Verdana, Georgia or Impact.")
+
+
+def contains_urdu_script(text):
+    """True when the text has Urdu/Arabic script letters."""
+    return bool(_URDU_RE.search(str(text or "")))
+
+
+def fonts_dir():
+    """Bundled fonts folder (assets/fonts) or None when missing.
+
+    Frozen bundle mein yeh _internal/assets/fonts hota hai, source
+    mein code/assets/fonts. Dono jagah parents[1] se milta hai.
+    """
+    folder = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+    return folder if folder.is_dir() else None
+
+
+def ass_filter(ass_path):
+    """FFmpeg ass filter string, bundled fonts ke saath.
+
+    fontsdir dene se libass ko Noto Nastaliq Urdu mil jata hai,
+    warna Windows par Urdu fallback font mein bigad jata hai.
+    Path single quotes mein hai taake comma wale naam filter na
+    todein (escape_ass_path backslash/colon/quote sambhalta hai).
+    """
+    safe = escape_ass_path(ass_path)
+    folder = fonts_dir()
+    if folder is None:
+        return "ass='%s'" % safe
+    return "ass='%s':fontsdir='%s'" % (safe, escape_ass_path(str(folder)))
+
 
 def _ass_time(seconds):
     """Seconds (float) to ASS time H:MM:SS.cc ."""
@@ -198,20 +283,41 @@ def _clean_word(word):
     return text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
 
 
-def style_for(language=None, preset="yellow_highlight", font_size=None):
-    """Return a style dict, with Urdu font when language is Urdu."""
+def style_for(language=None, preset="yellow_highlight", font_size=None,
+              colour=None, font=None, text=None):
+    """Return a style dict for a preset plus colour/font choices.
+
+    Colour choice = highlight colour, baaki words white (White
+    choice = sab white; "yellow_all" jaisay all-words preset par
+    chosen colour har word ka colour ban jata hai). Font choice
+    Latin text ke liye hai; caption text mein Urdu script ho ya
+    language Urdu ho to Noto Nastaliq Urdu auto lag jata hai,
+    warna Urdu Windows par fallback mein bigad jata hai.
+    """
     if preset not in STYLE_PRESETS:
         raise ValueError("Unknown caption preset: " + str(preset))
     style = dict(STYLE_PRESETS[preset])
     if font_size:
         style["font_size"] = int(font_size)
-    if language and str(language).lower() in ("ur", "urdu"):
+    chosen = parse_colour(colour)
+    if chosen is not None:
+        style["secondary_colour"] = chosen
+        if preset.endswith("_all") or chosen == "&H00FFFFFF":
+            style["primary_colour"] = chosen
+        else:
+            style["primary_colour"] = "&H00FFFFFF"
+    chosen_font = validate_font(font)
+    if chosen_font:
+        style["font_name"] = chosen_font
+    if (language and str(language).lower() in ("ur", "urdu")) \
+            or contains_urdu_script(text):
         style["font_name"] = URDU_FONT
     return style
 
 
 def generate_ass(words, preset="yellow_highlight", font_size=48,
-                 position="bottom", language=None):
+                 position="bottom", language=None, colour=None,
+                 font=None):
     """Build an ASS string with word-by-word highlight.
 
     words: list of dicts {"text": str, "start": float, "end": float}.
@@ -222,7 +328,10 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
     use \\k: the whole word flips colour at once.
     Returns the full ASS file content as a string.
     """
-    style = style_for(language=language, preset=preset, font_size=font_size)
+    all_text = " ".join(str(w.get("text", "")) for w in words or [])
+    style = style_for(language=language, preset=preset,
+                      font_size=font_size, colour=colour, font=font,
+                      text=all_text)
     alignment = POSITIONS.get(position, 2)
     header = (
         "[Script Info]\n"
@@ -357,15 +466,12 @@ def burn_captions(input_path, ass_path, output_path):
     Raises RuntimeError with a generic message if burning fails
     (FFmpeg stderr is never surfaced: it contains local paths).
     """
-    safe = escape_ass_path(ass_path)
     cmd = [
         "ffmpeg", "-y", "-i", str(input_path),
-        # Single-quoted inside the filtergraph: a path containing a
-        # comma, semicolon or bracket would otherwise split the
-        # filter (escape_ass_path handles backslash, colon and
-        # quote, but NOT commas). The old unquoted ass={safe} broke
-        # on video names like "my,video.mp4".
-        "-vf", f"ass='{safe}'",
+        # ass_filter quotes the path (a comma in the name would
+        # otherwise split the filter) and adds fontsdir so the
+        # bundled Nastaliq font is found for Urdu captions.
+        "-vf", ass_filter(ass_path),
         "-c:v", "libx264", "-pix_fmt", "yuv420p",
         "-c:a", "copy", str(output_path),
     ]
