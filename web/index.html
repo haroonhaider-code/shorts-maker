@@ -186,13 +186,13 @@
 
     <div class="field-row">
       <div class="field">
-        <label for="adjustStart">Adjust start (seconds)</label>
-        <input type="text" id="adjustStart" inputmode="numeric" placeholder="e.g. 70, empty = keep" autocomplete="off">
+        <label for="adjustStart">Adjust start (seconds or mm:ss)</label>
+        <input type="text" id="adjustStart" inputmode="numeric" placeholder="e.g. 1:10, empty = keep" autocomplete="off">
         <p class="hint">Only change this if the preview looks wrong.</p>
       </div>
       <div class="field">
-        <label for="adjustEnd">Adjust end (seconds)</label>
-        <input type="text" id="adjustEnd" inputmode="numeric" placeholder="e.g. 100, empty = keep" autocomplete="off">
+        <label for="adjustEnd">Adjust end (seconds or mm:ss)</label>
+        <input type="text" id="adjustEnd" inputmode="numeric" placeholder="e.g. 1:40, empty = keep" autocomplete="off">
         <p class="hint">Only change this if the preview looks wrong.</p>
       </div>
     </div>
@@ -419,6 +419,7 @@
         <li><a id="srtLink" href="#" download hidden>Download SRT</a></li>
         <li><a id="coverLink" href="#" download hidden>Download cover JPG</a></li>
       </ul>
+      <ul class="download-links" id="exportList"></ul>
       <div class="field">
         <label for="titlesBox">Titles and SEO hashtags for upload time</label>
         <textarea id="titlesBox" rows="8" readonly></textarea>
