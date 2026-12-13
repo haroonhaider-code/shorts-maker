@@ -677,7 +677,12 @@ def test_footer_card_look_on_both_pages():
         assert 'class="card footer-card"' in response.text
         assert "Shorts Maker" in response.text
         assert "Developed by Haroon Haider" in response.text
-        assert "Free, local, no paid API, v1.0 M1" in response.text
+        # Main page stays free-only; second page also offers
+        # optional paid AI image keys, so its footer differs.
+        if page == "/":
+            assert "Free, local, no paid API, v1.0 M1" in response.text
+        else:
+            assert "Free, local, v1.0 M1" in response.text
 
 
 # ---------------------------------------------------------------------------
