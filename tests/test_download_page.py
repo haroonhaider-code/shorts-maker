@@ -159,7 +159,7 @@ def test_download_success_with_mocked_engine(monkeypatch):
     assert TEST_VIDEO.is_file()
     fake_name = "downloaded_%s.mp4" % uuid.uuid4().hex[:8]
 
-    def fake_download(url):
+    def fake_download(url, progress=None):
         dest = STORAGE_DIR / fake_name
         shutil.copyfile(TEST_VIDEO, dest)
         return str(dest)
@@ -191,7 +191,7 @@ def test_download_success_with_mocked_engine(monkeypatch):
 
 
 def test_download_engine_error_passes_through(monkeypatch):
-    def failing_download(url):
+    def failing_download(url, progress=None):
         raise ValueError("TikTok download failed. Use your own "
                          "or permitted videos only.")
 
