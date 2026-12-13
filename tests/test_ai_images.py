@@ -242,7 +242,7 @@ def test_settings_strip_cloudflare_token():
 
 def test_ai_images_ui_and_server_wiring():
     base = Path(__file__).resolve().parents[1]
-    html = (base / "web" / "batch.html").read_text(encoding="utf-8")
+    html = (base / "web" / "create.html").read_text(encoding="utf-8")
     js = (base / "web" / "batch.js").read_text(encoding="utf-8")
     server_src = (base / "server.py").read_text(encoding="utf-8")
     for marker in ("materialMode", "AI images (copy prompts",
@@ -377,7 +377,7 @@ def test_retention_defaults_and_filter_graph():
 
 def test_paid_ui_wiring_and_flow_manual_only():
     base = Path(__file__).resolve().parents[1]
-    html = (base / "web" / "batch.html").read_text(encoding="utf-8")
+    html = (base / "web" / "create.html").read_text(encoding="utf-8")
     js = (base / "web" / "batch.js").read_text(encoding="utf-8")
     assert "Cloudflare (free)" in html
     assert "ChatGPT / OpenAI (paid, your key)" in html
