@@ -1,0 +1,158 @@
+/* Shorts Maker — Download page.
+   Paste a public video link, download it, then save the MP4 or
+   send it to the main page ("Use in Shorts Maker"). The download
+   itself is the same engine as the main-page link box; this page
+   only gives it its own place in the header. Plain fetch /
+   EventSource, no frameworks. All API text goes in with
+   textContent, never innerHTML. */
+
+(function () {
+  "use strict";
+
+  function el(id) { return document.getElementById(id); }
+
+  var result = null;      // last download result from the job
+  var eventSource = null;
+
+  function setStatus(message, kind) {
+    var box = el("statusBox");
+    box.textContent = message || "";
+    box.classList.remove("error", "success");
+    if (kind) box.classList.add(kind);
+  }
+
+  function showProgress(progress, stage) {
+    var pct = Math.round(Math.max(0, Math.min(1, progress || 0)) * 100);
+    el("progressWrap").hidden = false;
+    el("progressFill").style.width = pct + "%";
+    el("progressBar").setAttribute("aria-valuenow", String(pct));
+    if (stage) el("progressStage").textContent = stage;
+  }
+
+  function hideProgress() { el("progressWrap").hidden = true; }
+
+  function closeEventSource() {
+    if (eventSource) { eventSource.close(); eventSource = null; }
+  }
+
+  function fmtSize(bytes) {
+    if (!bytes && bytes !== 0) return "";
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function fmtTime(seconds) {
+    seconds = Math.max(0, Math.round(seconds || 0));
+    var m = Math.floor(seconds / 60);
+    var s = seconds % 60;
+    return m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  function showResult(data) {
+    result = data;
+    el("resultCard").hidden = false;
+    var player = el("resultPlayer");
+    if (data.url) player.src = data.url;
+    var parts = [];
+    if (data.filename) parts.push(data.filename);
+    if (data.size_bytes) parts.push(fmtSize(data.size_bytes));
+    if (data.duration) parts.push(fmtTime(data.duration) + " long");
+    if (data.width && data.height) {
+      parts.push(data.width + "x" + data.height);
+    }
+    el("resultInfo").textContent = parts.join(" · ");
+    var save = el("saveLink");
+    save.href = data.download_url || data.url || "#";
+    if (data.filename) save.setAttribute("download", data.filename);
+    el("resultCard").scrollIntoView({ behavior: "smooth" });
+  }
+
+  function listenForJobEvents(jobId) {
+    eventSource = new EventSource(
+      "/api/jobs/" + encodeURIComponent(jobId) + "/events");
+    eventSource.onmessage = function (event) {
+      var data;
+      try { data = JSON.parse(event.data); } catch (e) { return; }
+      if (data.done) {
+        closeEventSource();
+        el("downloadBtn").disabled = false;
+        hideProgress();
+        if (data.error) {
+          setStatus(data.error, "error");
+          return;
+        }
+        if (data.result) {
+          setStatus("Download complete.", "success");
+          showResult(data.result);
+        }
+        return;
+      }
+      if (typeof data.progress === "number") {
+        showProgress(data.progress, data.stage || "");
+      } else if (data.stage) {
+        el("progressStage").textContent = data.stage;
+      }
+    };
+    eventSource.onerror = function () {
+      closeEventSource();
+      el("downloadBtn").disabled = false;
+      hideProgress();
+      setStatus("Download failed. Try again.", "error");
+    };
+  }
+
+  function runDownload() {
+    var url = el("videoUrl").value.trim();
+    if (!url) {
+      setStatus("Paste a YouTube, Snapchat Spotlight, TikTok or " +
+                "Pinterest link first.", "error");
+      return;
+    }
+    closeEventSource();
+    el("resultCard").hidden = true;
+    result = null;
+    setStatus("Downloading. This can take a while for a long video.");
+    el("downloadBtn").disabled = true;
+    showProgress(0.02, "Starting...");
+
+    fetch("/api/download", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: url })
+    })
+      .then(function (res) {
+        return res.json().then(function (data) {
+          if (!res.ok || data.error) {
+            throw new Error(data.error ||
+              ("Download failed (HTTP " + res.status + ")."));
+          }
+          return data;
+        });
+      })
+      .then(function (data) {
+        if (!data.job_id) throw new Error("Download failed. Try again.");
+        listenForJobEvents(data.job_id);
+      })
+      .catch(function (err) {
+        el("downloadBtn").disabled = false;
+        hideProgress();
+        setStatus(err.message || "Download failed. Try again.", "error");
+      });
+  }
+
+  function useInShortsMaker() {
+    if (!result || !result.video_id) return;
+    // Main page reads ?saved_video= and keeps this video ready
+    // for Find Hooks (no re-upload, no second download).
+    window.location.href = "/?saved_video=" +
+      encodeURIComponent(result.video_id) +
+      "&name=" + encodeURIComponent(result.filename || result.video_id);
+  }
+
+  el("downloadBtn").addEventListener("click", runDownload);
+  el("videoUrl").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") runDownload();
+  });
+  el("useBtn").addEventListener("click", useInShortsMaker);
+})();
