@@ -139,6 +139,9 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="ShortsMaker",
+    # HM logo (navy tile, white HM, pink play): Desktop / Start
+    # Menu / taskbar icon for the exe.
+    icon=os.path.join("assets", "shorts-maker.ico"),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
