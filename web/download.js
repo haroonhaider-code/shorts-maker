@@ -74,6 +74,37 @@
     eventSource.onmessage = function (event) {
       var data;
       try { data = JSON.parse(event.data); } catch (e) { return; }
+      handleJobData(data);
+    };
+    eventSource.onerror = function () {
+      // Stream dropped: job may still be running. Poll instead
+      // of declaring failure (Haroon 2026-12-13).
+      closeEventSource();
+      pollJob(jobId, 0);
+    };
+  }
+
+  function pollJob(jobId, tries) {
+    fetch("/api/jobs/" + encodeURIComponent(jobId))
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        handleJobData(data);
+        if (!data.done) {
+          setTimeout(function () { pollJob(jobId, 0); }, 2000);
+        }
+      })
+      .catch(function () {
+        if (tries < 15) {
+          setTimeout(function () { pollJob(jobId, tries + 1); }, 2000);
+          return;
+        }
+        el("downloadBtn").disabled = false;
+        hideProgress();
+        setStatus("Download failed. Try again.", "error");
+      });
+  }
+
+  function handleJobData(data) {
       if (data.done) {
         closeEventSource();
         el("downloadBtn").disabled = false;
@@ -88,18 +119,18 @@
         }
         return;
       }
-      if (typeof data.progress === "number") {
-        showProgress(data.progress, data.stage || "");
-      } else if (data.stage) {
-        el("progressStage").textContent = data.stage;
+      var stage = data.stage || "";
+      if (typeof data.elapsed === "number" && data.elapsed >= 5) {
+        var m = Math.floor(data.elapsed / 60);
+        var s = data.elapsed % 60;
+        stage += " (" + m + ":" + (s < 10 ? "0" : "") + s
+          + " elapsed)";
       }
-    };
-    eventSource.onerror = function () {
-      closeEventSource();
-      el("downloadBtn").disabled = false;
-      hideProgress();
-      setStatus("Download failed. Try again.", "error");
-    };
+      if (typeof data.progress === "number") {
+        showProgress(data.progress, stage);
+      } else if (stage) {
+        el("progressStage").textContent = stage;
+      }
   }
 
   function runDownload() {
