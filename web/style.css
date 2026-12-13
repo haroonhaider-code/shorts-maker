@@ -101,16 +101,18 @@ p { margin: 0 0 0.75rem 0; }
 
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 
+/* HM logo (2026-12-13): navy tile, white HM, pink play - the
+   app colour scheme. The tile is part of logo.svg itself. */
 .logo {
   flex: 0 0 auto;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
-  background: var(--pink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
+
+.logo img { width: 40px; height: 40px; display: block; }
 
 .brand-text { display: flex; flex-direction: column; line-height: 1.25; }
 .brand-name { font-family: var(--font-head); font-size: 1.5rem; font-weight: 800; color: #ffffff; white-space: nowrap; }
