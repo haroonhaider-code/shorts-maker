@@ -2489,13 +2489,35 @@ def index():
 
 @app.get("/batch")
 def batch_page():
-    """Second page: batch generation, task history, background music.
+    """Batch page: batch generation, background music, settings.
     Defined before the StaticFiles mount below, so /batch is a page
     route and not a static-file lookup."""
     batch_file = WEB_DIR / "batch.html"
     if batch_file.is_file():
         return FileResponse(str(batch_file), media_type="text/html")
     return PlainTextResponse("Batch page not built yet.", status_code=200)
+
+
+@app.get("/create")
+def create_page():
+    """Create page: topic video, AI images, voiceover."""
+    create_file = WEB_DIR / "create.html"
+    if create_file.is_file():
+        return FileResponse(str(create_file),
+                            media_type="text/html")
+    return PlainTextResponse("Create page not built yet.",
+                             status_code=200)
+
+
+@app.get("/history")
+def history_page():
+    """History page: saved projects."""
+    history_file = WEB_DIR / "history.html"
+    if history_file.is_file():
+        return FileResponse(str(history_file),
+                            media_type="text/html")
+    return PlainTextResponse("History page not built yet.",
+                             status_code=200)
 
 
 @app.get("/crop")
