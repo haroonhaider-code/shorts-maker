@@ -233,7 +233,7 @@ def _save_cache(transcript, cache_path):
 
 
 def transcribe_video(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
-                     cache_dir=None, force=False):
+                     cache_dir=None, force=False, progress=None):
     """Transcribe a video once and cache the result.
 
     Returns a dict with:
@@ -304,13 +304,25 @@ def transcribe_video(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
         # Silero VAD skips silent stretches instead of decoding them.
         # Guarded: without onnxruntime it would raise, so older
         # installs without it just transcribe without VAD.
+        # condition_on_previous_text=False (Haroon 2026-12-13,
+        # speed): conditioning on earlier text can make Whisper
+        # loop/repeat on music or noise and decode far slower
+        # than realtime; off is the standard fast setting and
+        # does not change the model or Urdu quality choice.
         segments_iter, info = model.transcribe(
             audio, language=lang_code, word_timestamps=True,
-            vad_filter=vad_available()
+            vad_filter=vad_available(),
+            condition_on_previous_text=False
         )
         segments = []
         words = []
+        total_sec = max(1.0, len(audio) / 16000.0)
         for seg in segments_iter:
+            if progress is not None:
+                try:
+                    progress(min(1.0, _to_float(seg.end) / total_sec))
+                except Exception:
+                    pass
             segments.append({
                 "start": _to_float(seg.start),
                 "end": _to_float(seg.end),
@@ -452,7 +464,7 @@ def transcript_to_srt(transcript):
 
 
 def transcribe(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
-               cache_dir=None):
+               cache_dir=None, progress=None):
     """Adapter for app.py (integration fix, Team 5, 2026-12-09).
 
     app.py looks for core.transcribe.transcribe() returning a plain list
@@ -463,7 +475,8 @@ def transcribe(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
     Raises on failure so app.py can fall back to its own Whisper call.
     """
     result = transcribe_video(video_path, language=language,
-                              model_size=model_size, cache_dir=cache_dir)
+                              model_size=model_size, cache_dir=cache_dir,
+                              progress=progress)
     if not result.get("ok"):
         raise RuntimeError(result.get("error") or "transcription failed")
     return [{"start": float(w["start"]), "end": float(w["end"]),
