@@ -762,3 +762,11 @@ def test_download_rejects_unsupported_and_injection():
         assert "Snapchat Spotlight" in str(exc.value), (bad, exc.value)
         assert "TikTok" in str(exc.value), (bad, exc.value)
         assert "Pinterest" in str(exc.value), (bad, exc.value)
+
+
+def test_header_logo_has_white_tile_for_dark_header():
+    # Haroon 2026-12-13: gradient HM logo invisible on dark header.
+    # The .logo wrapper must keep a white background tile.
+    css = (Path(__file__).resolve().parents[1] / "web" / "style.css").read_text(encoding="utf-8")
+    logo_rule = css.split(".logo {", 1)[1].split("}", 1)[0]
+    assert "background: #ffffff" in logo_rule
