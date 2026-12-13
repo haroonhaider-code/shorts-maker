@@ -213,11 +213,59 @@
       });
   }
 
+  // Polling fallback: if the event stream drops during a long
+  // job, keep checking the job status instead of declaring
+  // failure while it is still running (Haroon 2026-12-13).
+  function pollJob(jobId, handler, onGiveUp, tries) {
+    fetch("/api/jobs/" + encodeURIComponent(jobId))
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        handler(data);
+        if (!data.done) {
+          setTimeout(function () {
+            pollJob(jobId, handler, onGiveUp, 0);
+          }, 2000);
+        }
+      })
+      .catch(function () {
+        if (tries < 15) {
+          setTimeout(function () {
+            pollJob(jobId, handler, onGiveUp, tries + 1);
+          }, 2000);
+        } else {
+          onGiveUp();
+        }
+      });
+  }
+
+  function stageWithElapsed(data) {
+    var stage = data.stage || "";
+    if (typeof data.elapsed === "number" && data.elapsed >= 5) {
+      var m = Math.floor(data.elapsed / 60);
+      var s = data.elapsed % 60;
+      stage += " (" + m + ":" + (s < 10 ? "0" : "") + s + " elapsed)";
+    }
+    return stage;
+  }
+
   function listenForJobEvents(jobId) {
     eventSource = new EventSource("/api/jobs/" + encodeURIComponent(jobId) + "/events");
     eventSource.onmessage = function (event) {
       var data;
       try { data = JSON.parse(event.data); } catch (e) { return; }
+      handleBatchJobData(data);
+    };
+    eventSource.onerror = function () {
+      closeEventSource();
+      pollJob(jobId, handleBatchJobData, function () {
+        el("runBatchBtn").disabled = false;
+        hideProgress();
+        setStatus(el("statusBox"), "Lost connection to the server. Try again.", "error");
+      }, 0);
+    };
+  }
+
+  function handleBatchJobData(data) {
       if (data.done) {
         closeEventSource();
         el("runBatchBtn").disabled = false;
@@ -233,17 +281,10 @@
         return;
       }
       if (typeof data.progress === "number") {
-        showProgress(data.progress, data.stage || "");
+        showProgress(data.progress, stageWithElapsed(data));
       } else if (data.stage) {
-        el("progressStage").textContent = data.stage;
+        el("progressStage").textContent = stageWithElapsed(data);
       }
-    };
-    eventSource.onerror = function () {
-      closeEventSource();
-      el("runBatchBtn").disabled = false;
-      hideProgress();
-      setStatus(el("statusBox"), "Lost connection to the server. Try again.", "error");
-    };
   }
 
   /* ---------- Batch results ---------- */
@@ -952,6 +993,19 @@
     topicEventSource.onmessage = function (event) {
       var data;
       try { data = JSON.parse(event.data); } catch (e) { return; }
+      handleTopicJobData(data);
+    };
+    topicEventSource.onerror = function () {
+      closeTopicEventSource();
+      pollJob(jobId, handleTopicJobData, function () {
+        el("generateTopicBtn").disabled = false;
+        el("topicProgressWrap").hidden = true;
+        setStatus(el("topicStatus"), "Lost connection to the server. Try again.", "error");
+      }, 0);
+    };
+  }
+
+  function handleTopicJobData(data) {
       if (data.done) {
         closeTopicEventSource();
         el("generateTopicBtn").disabled = false;
@@ -991,17 +1045,10 @@
         return;
       }
       if (typeof data.progress === "number") {
-        showTopicProgress(data.progress, data.stage || "");
+        showTopicProgress(data.progress, stageWithElapsed(data));
       } else if (data.stage) {
-        el("topicProgressStage").textContent = data.stage;
+        el("topicProgressStage").textContent = stageWithElapsed(data);
       }
-    };
-    topicEventSource.onerror = function () {
-      closeTopicEventSource();
-      el("generateTopicBtn").disabled = false;
-      el("topicProgressWrap").hidden = true;
-      setStatus(el("topicStatus"), "Lost connection to the server. Try again.", "error");
-    };
   }
 
   /* ---------- Topic draft review + approve ---------- */
