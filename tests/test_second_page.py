@@ -587,7 +587,8 @@ def test_run_topic_video_returns_draft(monkeypatch, tmp_path):
     def _fake_make_topic_video(topic, script, voice, material_paths,
                                out_path, captions_on=True,
                                voiceover_path=None,
-                               caption_style="yellow highlight"):
+                               caption_style="yellow highlight",
+                               scene_weights=None):
         Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(str(TEST_VIDEO), str(out_path))
         srt_path = str(Path(out_path).with_suffix(".srt"))
@@ -604,7 +605,8 @@ def test_run_topic_video_returns_draft(monkeypatch, tmp_path):
     try:
         server._run_topic_video(
             job_id, "morning routine", "", "en-US-AriaNeural", "", "",
-            "", "", "auto", "short", [str(TEST_VIDEO)], True,
+            "", "", "", "auto", "stock", "", "", "cloudflare", "",
+            "", "short", [str(TEST_VIDEO)], True,
             caption_style="Word by word", clip_speed=1.5,
             fade_in_out=True)
         job = server.JOBS[job_id]
@@ -725,7 +727,8 @@ def test_batch_page_has_new_controls():
 def test_config_has_new_fields():
     config = client.get("/api/config").json()
     assert config["topic_lengths"] == ["short", "medium", "long"]
-    assert config["stock_sources"] == ["auto", "pexels", "pixabay"]
+    assert config["stock_sources"] == ["auto", "pixabay", "coverr",
+                                       "pexels"]
     assert config["music_volume"] == {"min": 0.05, "max": 0.3,
                                       "default": 0.15}
     assert config["word_by_word_captions"] is True
