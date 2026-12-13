@@ -4,7 +4,7 @@ Shorts Maker - FastAPI backend for the custom frontend (plain HTML/CSS/JS).
 Free, local only. No paid API. The main page is original voice
 only; the SECOND page (Batch & History) adds free voiceover
 (Edge TTS, no key) and free topic-to-video (Groq / Gemini free
-key or template script, Pexels free key or own clips).
+key or template script, free stock key or own clips).
 Serves the static frontend in web/, plus a JSON + SSE API that reuses
 all business logic from app.py (Gradio handlers). Nothing here
 re-implements hook scoring, transcription or export: it only adapts
@@ -641,6 +641,19 @@ _SAFE_TOPIC_PREFIXES = (
     "Edge TTS is not installed",
     "Voiceover timed out",
     "Could not list Edge TTS voices",
+    "Only JPG, PNG or WebP",
+    "One image",
+    "One file is not a real",
+    "Upload at least one image",
+    "Upload the generated images",
+    "Upload your own clips",
+    "Cloudflare",
+    "Could not reach Cloudflare",
+    "Add your free Cloudflare",
+    "OpenAI",
+    "Gemini",
+    "Add your own OpenAI",
+    "Add your own Gemini",
 )
 
 
@@ -656,13 +669,17 @@ def _safe_topic_error(exc):
 
 
 def _run_topic_video(job_id, topic, script, voice, llm_provider,
-                     llm_key, pexels_key, pixabay_key, stock_source,
+                     llm_key, pexels_key, pixabay_key, coverr_key,
+                     stock_source, material_mode,
+                     cloudflare_account_id, cloudflare_token,
+                     image_provider, openai_key, gemini_key,
                      length, material_paths, captions_on,
                      caption_style="yellow highlight", clip_speed=1.0,
                      fade_in_out=False):
     """Background thread for POST /api/topic-video. Same job record
     shape as the batch job, so the existing SSE endpoint streams it
-    unchanged. Keys (llm_key, pexels_key, pixabay_key) live only in
+    unchanged. Keys (llm_key, pexels_key, pixabay_key, coverr_key,
+    cloudflare_token, openai_key, gemini_key) live only in
     this call's arguments: they are never stored in JOBS or DRAFTS,
     never logged, and never written to any file. Never raises out
     of the thread.
@@ -695,12 +712,76 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             used_script, script_note = topic_module.generate_script(
                 topic, llm_provider, llm_key, length=length)
         _set(0.15, "Finding material...")
-        paths, material_note = topic_module.choose_material(
-            topic, stock_source=stock_source, pexels_key=pexels_key,
-            pixabay_key=pixabay_key, own_paths=material_paths)
-        if not paths:
-            _fail(material_note)
-            return
+        # Image prompts for this script (shown in the review
+        # draft, and used by the AI image modes). A free LLM key
+        # already given may improve them; templates otherwise.
+        scenes, image_prompts, _prompt_note = (
+            topic_module.build_image_prompts(
+                topic, used_script,
+                llm_provider if material_mode in
+                ("ai_images", "ai_generate") else "",
+                llm_key if material_mode in
+                ("ai_images", "ai_generate") else ""))
+        weights = topic_module.scene_weights(scenes)
+        if material_mode == "ai_images":
+            paths = [str(path) for path in (material_paths or [])]
+            if not paths:
+                _fail("Upload the generated images first, then "
+                      "press Generate Topic Video.")
+                return
+            for path in paths:
+                error = topic_module.validate_image_file(path)
+                if error:
+                    _fail(error)
+                    return
+            if len(paths) < len(scenes):
+                material_note = (
+                    "Your %d image%s used for %d scenes; images "
+                    "repeat in order where needed."
+                    % (len(paths), "s" if len(paths) != 1 else "",
+                       len(scenes)))
+            elif len(paths) > len(scenes):
+                material_note = (
+                    "All %d images used, sharing the video time."
+                    % len(paths))
+            else:
+                material_note = ("Your images used, one per scene "
+                                 "(%d scenes)." % len(scenes))
+        elif material_mode == "ai_generate":
+            _set(0.18, "Generating AI images...")
+            # Free Cloudflare by default; ChatGPT/Gemini only
+            # with the user's own paid key. A Gemini script key
+            # already given doubles as the Gemini image key.
+            effective_gemini_key = gemini_key or (
+                llm_key if llm_provider == "gemini" else "")
+            paths, reason, label = topic_module.generate_ai_images(
+                image_provider, image_prompts,
+                cloudflare_account_id=cloudflare_account_id,
+                cloudflare_token=cloudflare_token,
+                openai_key=openai_key,
+                gemini_key=effective_gemini_key)
+            if not paths:
+                _fail(reason or "AI images could not be made. "
+                                "Try again.")
+                return
+            material_note = ("AI images from %s (%d image%s)."
+                             % (label, len(paths),
+                                "s" if len(paths) != 1 else ""))
+        elif material_mode == "own":
+            paths = [str(path) for path in (material_paths or [])
+                     if Path(str(path)).is_file()]
+            if not paths:
+                _fail("Upload your own clips first.")
+                return
+            material_note = "Using your own clips."
+        else:
+            paths, material_note = topic_module.choose_material(
+                topic, stock_source=stock_source,
+                pexels_key=pexels_key, pixabay_key=pixabay_key,
+                coverr_key=coverr_key, own_paths=material_paths)
+            if not paths:
+                _fail(material_note)
+                return
         _set(0.30, "Generating voiceover (free Edge TTS)...")
         draft_id = uuid.uuid4().hex[:12]
         out_name = "%s_topic.mp4" % draft_id
@@ -709,7 +790,8 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
         draft_path = str(drafts_dir / out_name)
         video_path, srt_path = topic_module.make_topic_video(
             topic, used_script, voice, paths, draft_path,
-            captions_on=captions_on, caption_style=caption_style)
+            captions_on=captions_on, caption_style=caption_style,
+            scene_weights=weights)
         # Clip speed + fade (second page controls): same post-process
         # as the batch export, on the draft, so the preview shows
         # exactly what approval will export. Video + audio speed up
@@ -723,6 +805,53 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
         fade_seconds = 0.5 if fade_in_out else 0.0
         if speed != 1.0 or fade_seconds > 0:
             _apply_speed_and_fade(video_path, speed, fade_seconds)
+        # Retention editing by default in the AI-images path,
+        # no extra steps: hook line over the first seconds,
+        # end card when the user has set a logo, built-in music
+        # low under the voiceover. Each step is best-effort: a
+        # failure never loses the finished video. Ken Burns,
+        # fade transitions and zoom pulse are in the image
+        # render; captions default to word-by-word in the page.
+        if material_mode in ("ai_images", "ai_generate"):
+            retention = []
+            try:
+                hook_text = scenes[0] if scenes else topic
+                if topic_module.apply_hook_overlay(
+                        video_path, hook_text,
+                        seconds=topic_module.AI_IMAGE_DEFAULTS[
+                            "hook_seconds"]):
+                    retention.append("hook text")
+            except Exception:
+                pass
+            try:
+                logo = endcard_module.current_logo()
+                if logo:
+                    endcard_module.append_end_card(
+                        video_path, text="", preset="pop",
+                        duration=2.0, logo_path=logo)
+                    retention.append("end card")
+            except Exception:
+                pass
+            try:
+                builtin = music_module.list_builtin()
+                if builtin:
+                    track = music_module.resolve_builtin(
+                        builtin[0]["id"])
+                    music_out = str(Path(video_path).with_name(
+                        "%s_music_%s.mp4"
+                        % (Path(video_path).stem,
+                           uuid.uuid4().hex[:8])))
+                    music_module.mix_music(
+                        video_path, track, music_out,
+                        music_volume=topic_module
+                        .AI_IMAGE_DEFAULTS["music_volume"])
+                    shutil.move(music_out, video_path)
+                    retention.append("background music")
+            except Exception:
+                pass
+            if retention:
+                material_note += (" Retention editing added: "
+                                  + ", ".join(retention) + ".")
         if speed != 1.0 and srt_path:
             # SRT times are scaled to the clip speed (see
             # _scale_srt_file) BEFORE the captions text is read, so
@@ -767,6 +896,8 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
                 "script": used_script,
                 "script_note": script_note,
                 "material_note": material_note,
+                "image_prompts": image_prompts,
+                "scenes": scenes,
                 "captions": captions_text,
                 "caption_style": caption_style,
                 "clip_speed": speed,
@@ -1122,6 +1253,47 @@ def voiceover(body: VoiceoverRequest):
     return {"audio_url": _media_url(out_path), "duration": duration}
 
 
+
+@app.post("/api/topic-prompts")
+def topic_prompts(
+    topic: str = Form(""),
+    script: str = Form(""),
+    length: str = Form("long"),
+    llm_provider: str = Form(""),
+    llm_key: str = Form(""),
+):
+    """Image prompts for a topic video, before any video is made.
+
+    The user copies one prompt per scene to any AI platform,
+    uploads the images back, and presses Generate: the app then
+    makes voiceover + video by itself. The returned script is
+    put in the script box by the page, so the prompts and the
+    final video use the same script. Template prompts are free
+    with no key; a free Groq/Gemini key already given may
+    improve them. The key is used only inside this request,
+    never stored, never logged.
+    """
+    topic = (topic or "").strip()
+    if not topic and not (script or "").strip():
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Write a topic first."})
+    length = (length or "long").strip().lower()
+    if length not in topic_module.TOPIC_LENGTHS:
+        length = "long"
+    if (script or "").strip():
+        used_script = script.strip()
+        script_note = "Your script was used as written."
+    else:
+        used_script, script_note = topic_module.generate_script(
+            topic, llm_provider, llm_key, length=length)
+    scenes, prompts, prompt_note = topic_module.build_image_prompts(
+        topic, used_script, llm_provider, llm_key)
+    return {"script": used_script, "script_note": script_note,
+            "scenes": scenes, "image_prompts": prompts,
+            "prompt_note": prompt_note}
+
+
 @app.post("/api/topic-video", status_code=202)
 def topic_video(
     files: list[UploadFile] | None = File(None),
@@ -1132,7 +1304,14 @@ def topic_video(
     llm_key: str = Form(""),
     pexels_key: str = Form(""),
     pixabay_key: str = Form(""),
+    coverr_key: str = Form(""),
     stock_source: str = Form("auto"),
+    material_mode: str = Form("stock"),
+    cloudflare_account_id: str = Form(""),
+    cloudflare_token: str = Form(""),
+    image_provider: str = Form("cloudflare"),
+    openai_key: str = Form(""),
+    gemini_key: str = Form(""),
     length: str = Form("long"),
     captions_on: bool = Form(True),
     caption_style: str = Form("yellow highlight"),
@@ -1148,11 +1327,16 @@ def topic_video(
     "status": "Awaiting approval..."}. The final export file is
     produced ONLY by POST /api/topic-video/approve. length is
     "short" (~15s) / "medium" (~30s) / "long" (~60s); stock_source
-    is "auto" (Pexels, then Pixabay, then own clips) / "pexels" /
-    "pixabay". caption_style is the UI label ("Word by word" burns
+    is "auto" (Pixabay, then Coverr, then Pexels, then own
+    clips) / "pixabay" / "coverr" / "pexels". caption_style is
+    the UI label ("Word by word" burns
     the word_by_word karaoke preset); clip_speed is 0.5 / 1 / 1.5 /
-    2; fade_in_out adds a 0.5 second fade at both ends. Keys
-    (llm_key, pexels_key, pixabay_key) are used ONLY inside this
+    2; fade_in_out adds a 0.5 second fade at both ends.
+    material_mode is "stock" (default) / "own" / "ai_images"
+    (uploaded generated images) / "ai_generate" (free Cloudflare
+    images). Keys (llm_key, pexels_key, pixabay_key, coverr_key,
+    cloudflare_token, openai_key, gemini_key) are used ONLY
+    inside this
     one request's worker thread, never stored, never logged."""
     topic = (topic or "").strip()
     if not topic:
@@ -1169,13 +1353,25 @@ def topic_video(
             status_code=400,
             content={"error": "Unknown length: " + str(length)
                      + ". Use short, medium or long."})
+    image_provider = (image_provider or "cloudflare").strip().lower()
+    if image_provider not in topic_module.IMAGE_PROVIDERS:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Unknown AI image provider: "
+                     + str(image_provider) + "."})
+    material_mode = (material_mode or "stock").strip().lower()
+    if material_mode not in topic_module.MATERIAL_MODES:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Unknown material option: "
+                     + str(material_mode) + "."})
     stock_source = (stock_source or "auto").strip().lower()
     if stock_source not in topic_module.STOCK_SOURCES:
         return JSONResponse(
             status_code=400,
             content={"error": "Unknown stock source: "
                      + str(stock_source)
-                     + ". Use auto, pexels or pixabay."})
+                     + ". Use auto, pixabay, coverr or pexels."})
     if script:
         error = voiceover_module.validate_script(script)
         if error is not None:
@@ -1201,7 +1397,10 @@ def topic_video(
     thread = threading.Thread(
         target=_run_topic_video,
         args=(job_id, topic, script or "", voice, llm_provider,
-              llm_key, pexels_key, pixabay_key, stock_source,
+              llm_key, pexels_key, pixabay_key, coverr_key,
+              stock_source, material_mode, cloudflare_account_id,
+              cloudflare_token, image_provider, openai_key,
+              gemini_key,
               length, saved_paths, captions_on,
               caption_style, speed, fade_in_out),
         daemon=True)
