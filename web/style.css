@@ -112,7 +112,8 @@ p { margin: 0 0 0.75rem 0; }
   justify-content: center;
 }
 
-.logo img { width: 40px; height: 40px; display: block; }
+.logo img { width: 41px; height: 40px; display: block; }
+.footer-logo { vertical-align: middle; margin-right: 4px; }
 
 .brand-text { display: flex; flex-direction: column; line-height: 1.25; }
 .brand-name { font-family: var(--font-head); font-size: 1.5rem; font-weight: 800; color: #ffffff; white-space: nowrap; }
@@ -736,3 +737,79 @@ audio { width: 100%; max-width: 540px; margin-top: 12px; }
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+
+/* ---------- UI polish round (2026-12-13, UI/UX Pro Max) ----------
+   Same colour scheme: navy #0B2A5B, pink #EC4899, existing
+   bg/text. Only states, spacing, hierarchy and touch targets. */
+
+/* Header: soft shadow so it lifts off the page while scrolling */
+.site-header { box-shadow: 0 2px 12px rgba(11, 42, 91, 0.25); }
+.logo img { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35)); }
+
+/* Nav: clear active pill (white on gradient), visible keyboard
+   focus, comfortable touch height, smooth state change */
+.page-nav a {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.page-nav a:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+.page-nav a.current {
+  background: #ffffff;
+  color: var(--navy);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.20);
+}
+.page-nav a.current:hover { background: #ffffff; }
+
+/* Page intro: one clear title + one short line per page */
+.page-intro h1 { margin-bottom: 4px; }
+.page-intro .hero-sub { margin-bottom: 0; }
+
+/* Section headings get a small pink accent bar for scanning */
+.card > h2 {
+  padding-left: 12px;
+  border-left: 4px solid var(--pink);
+  line-height: 1.25;
+}
+
+/* Buttons: hover lift, pressed state, clear disabled, loading */
+.btn:hover:not(:disabled) { transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { opacity: 0.5; }
+.btn[aria-busy="true"] { cursor: progress; opacity: 0.75; }
+
+/* Inputs: hover border, readable placeholder */
+select:hover, input:hover, textarea:hover { border-color: #cbd5e1; }
+::placeholder { color: #94a3b8; opacity: 1; }
+
+/* Status messages: coloured left edge so kind reads at a glance */
+.status-box { border-left: 4px solid var(--border); }
+.status-box.error { border-left-color: #dc2626; }
+.status-box.success { border-left-color: #16a34a; }
+
+/* Empty states: centred, calm */
+.empty-state { text-align: center; padding: var(--space-5) var(--space-4); }
+
+/* Tables: sticky header, gentle zebra, action buttons spaced */
+.clips-table thead th { position: sticky; top: 0; z-index: 1; }
+.clips-table tbody tr:nth-child(even) { background: #fbfdff; }
+.clips-table td .btn { margin: 0 6px 6px 0; min-height: 40px; padding: 8px 14px; }
+
+/* Footer: logo + text aligned on one line, wraps cleanly */
+.footer-middle { display: inline-flex; align-items: center; gap: 6px; }
+.footer-only { padding-top: 0; }
+
+/* Phone: nav wraps full width, buttons easy to tap, no sideways
+   scroll anywhere */
+@media (max-width: 768px) {
+  .page-nav { width: 100%; }
+  .page-nav a { padding: 8px 10px; }
+  .btn-row .btn { flex: 1 1 auto; }
+  .footer-card { justify-content: center; text-align: center; }
+}
+html, body { overflow-x: hidden; }
+img, video { max-width: 100%; }
