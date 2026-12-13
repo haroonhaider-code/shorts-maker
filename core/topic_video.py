@@ -4,8 +4,8 @@ What this is for: turn a TOPIC into a 9:16 vertical video with a
 free voiceover and burned-in captions. The script comes from a
 free LLM (Groq or Gemini, user's own free key) or from a
 rule-based template when there is no key. The pictures come from
-free Pexels stock video (user's own free key) or free Pixabay
-stock video (user's own free key) or from the user's own
+free Pixabay, Coverr or Pexels stock video (user's own free
+key) or from the user's own
 uploaded clips. The voice is free Edge TTS.
 What this is NOT for: the main page or Gradio app.py (original
 voice only), paid LLMs, paid TTS, or AI video generation
@@ -31,11 +31,13 @@ Pipeline (make_topic_video):
      SRT file for CapCut.
 
 Storage: video + SRT in storage/outputs/, voiceover MP3 in
-storage/voiceovers/, Pexels downloads in storage/material/.
+storage/voiceovers/, stock downloads in storage/material/.
 """
 
+import base64
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -71,10 +73,13 @@ _LLM_WORD_TARGETS = {
 _LLM_MAX_TOKENS = {"short": 150, "medium": 250, "long": 400}
 
 # Stock sources for the topic video (server.py exposes them in
-# /api/config). "auto" tries Pexels first, then Pixabay, then the
-# user's own clips. A named source tries only that stock, then
-# falls back to the user's own clips.
-STOCK_SOURCES = ("auto", "pexels", "pixabay")
+# /api/config). Auto order: Pixabay first, then Coverr, then
+# Pexels, then the user's own clips. Pixabay and Coverr come
+# first because Pexels has paused new API keys, so a new user
+# can still get a free Pixabay or Coverr key; an existing
+# Pexels key still works as the last stock try. A named source
+# tries only that stock, then falls back to the user's own clips.
+STOCK_SOURCES = ("auto", "pixabay", "coverr", "pexels")
 
 _DEFAULT_MATERIAL = Path(__file__).resolve().parents[1] / "storage" / "material"
 
@@ -344,6 +349,10 @@ def _stock_failure_reason(service, exc):
                 return ("Pixabay key looks wrong. Copy the full key "
                         "from pixabay.com/api/docs and paste it "
                         "again.")
+            if service == "Coverr":
+                return ("Coverr key looks wrong. Copy the full key "
+                        "from coverr.co/developers and paste it "
+                        "again.")
             return ("Pexels key looks wrong. Copy the full key "
                     "from pexels.com/api and paste it again.")
         return ("%s is busy right now (error %d). Wait a minute "
@@ -506,36 +515,172 @@ def fetch_pixabay(topic, pixabay_key="", count=3):
     return paths, None
 
 
+def _coverr_hits(data):
+    """Video hits from a Coverr response, defensively.
+
+    The list may sit under "hits", "videos", "data" or "results"
+    (or the response may be the list itself, or one of those keys
+    may hold a dict wrapping the list). Anything unexpected
+    returns [] instead of crashing.
+    """
+    if isinstance(data, list):
+        return data
+    if not isinstance(data, dict):
+        return []
+    for key in ("hits", "videos", "data", "results"):
+        value = data.get(key)
+        if isinstance(value, list):
+            return value
+        if isinstance(value, dict):
+            nested = _coverr_hits(value)
+            if nested:
+                return nested
+    return []
+
+
+def _coverr_mp4_url(value):
+    """One https mp4 URL from a Coverr field value, or None.
+
+    The value may be a plain URL string, a dict holding the URL
+    under url/src/link/mp4-style keys, or a list of those.
+    Thumbnail / poster / image URLs are never picked.
+    """
+    if isinstance(value, str):
+        link = value.strip()
+        lowered = link.lower()
+        if not lowered.startswith("https://"):
+            return None
+        if any(ext in lowered for ext in
+               (".jpg", ".jpeg", ".png", ".webp", ".gif")):
+            return None
+        return link
+    if isinstance(value, dict):
+        for key in ("mp4", "mp4_url", "mp4_download", "url",
+                    "download_url", "video_url", "src", "link"):
+            link = _coverr_mp4_url(value.get(key))
+            if link:
+                return link
+        for key, item in value.items():
+            if "mp4" in str(key).lower():
+                link = _coverr_mp4_url(item)
+                if link:
+                    return link
+        return None
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            link = _coverr_mp4_url(item)
+            if link:
+                return link
+    return None
+
+
+def _coverr_hit_url(hit):
+    """The mp4 URL for one Coverr hit, or None. Field names vary
+    (mp4, mp4_url, urls.mp4, video_url, download_url, src), so
+    each plausible shape is checked; hits without an https mp4
+    URL are skipped by the caller."""
+    if not isinstance(hit, dict):
+        return None
+    for key in ("mp4", "mp4_url", "urls", "video_url",
+                "download_url", "src", "video", "file"):
+        link = _coverr_mp4_url(hit.get(key))
+        if link:
+            return link
+    return None
+
+
+def fetch_coverr(topic, coverr_key="", count=3):
+    """Download up to `count` free Coverr stock videos for a topic.
+
+    Same contract as fetch_stock / fetch_pixabay: returns
+    (paths, reason), the user's own FREE Coverr key is used only
+    inside this one call, never stored or logged, and never
+    appears in the reason. The key travels in the x-api-key
+    header, never in the URL, so it cannot leak through a URL in
+    an error message or log.
+    """
+    key = (coverr_key or "").strip()
+    if not key:
+        return [], None
+    topic = " ".join(str(topic or "").split()).strip()
+    if not topic:
+        return [], None
+    try:
+        url = ("https://api.coverr.co/videos?query="
+               + urllib.parse.quote(topic[:100])
+               + "&urls=true&sort=popular")
+        request = _request(url, headers={"x-api-key": key})
+        with _open(request, timeout=30) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        return [], _stock_failure_reason("Coverr", exc)
+    hits = [hit for hit in _coverr_hits(data)
+            if _coverr_hit_url(hit)][:count]
+    if not hits:
+        return [], ("Coverr has no videos for this topic. Try a "
+                    "shorter English topic, like nature.")
+    paths = []
+    folder = material_storage_dir()
+    for hit in hits:
+        try:
+            link = _coverr_hit_url(hit)
+            if not link:
+                continue
+            hit_id = (hit.get("id") or hit.get("_id")
+                      or hit.get("slug") or "clip")
+            dest = folder / ("%s_coverr_%s.mp4"
+                             % (uuid.uuid4().hex[:8],
+                                _safe_stock_id(hit_id)))
+            if _download_stock_file(link, dest):
+                paths.append(str(dest))
+        except Exception:
+            continue
+    if not paths:
+        return [], ("Coverr videos could not be downloaded. Check "
+                    "your internet connection and try again.")
+    return paths, None
+
+
 def choose_material(topic, stock_source="auto", pexels_key="",
-                    pixabay_key="", own_paths=None, count=3):
+                    pixabay_key="", coverr_key="", own_paths=None,
+                    count=3):
     """Pick the material for a topic video. Returns (paths, note).
 
-    Order: "auto" tries Pexels first (when a key is given), then
-    Pixabay (when a key is given), then the user's own clips.
-    "pexels" / "pixabay" try only that stock source, then the
-    user's own clips. paths is [] only when there is no stock AND
-    no own clips. The note says plainly what was used, so the UI
-    can show it. Keys are used only inside this one call, never
-    stored or logged.
+    Auto order: Pixabay first, then Coverr, then Pexels (each
+    only when the user gave that key), then the user's own
+    clips. Pixabay and Coverr come first because Pexels has
+    paused new API keys; an existing Pexels key still works as
+    the last stock try. If one source fails in Auto, the next
+    source the user gave a key for is tried before giving up,
+    and the final note names every source tried with its plain
+    reason. "pixabay" / "coverr" / "pexels" try only that stock
+    source, then the user's own clips. paths is [] only when
+    there is no stock AND no own clips. Keys are used only
+    inside this one call, never stored or logged.
     """
     own = [str(p) for p in (own_paths or [])
            if Path(str(p)).is_file()]
     source = (stock_source or "auto").strip().lower()
     if source not in STOCK_SOURCES:
         source = "auto"
+    # (source name, display name, key, fetch function), in Auto
+    # order: Pixabay, Coverr, Pexels (see docstring).
+    stock_plan = (
+        ("pixabay", "Pixabay", pixabay_key, fetch_pixabay),
+        ("coverr", "Coverr", coverr_key, fetch_coverr),
+        ("pexels", "Pexels", pexels_key, fetch_stock),
+    )
     reasons = []
-    if source in ("auto", "pexels") and (pexels_key or "").strip():
-        paths, reason = fetch_stock(topic, pexels_key, count=count)
+    for name, label, key, fetch in stock_plan:
+        if source not in ("auto", name):
+            continue
+        if not (key or "").strip():
+            continue
+        paths, reason = fetch(topic, key, count=count)
         if paths:
-            return paths, ("Stock video from Pexels (%d clip%s)."
-                           % (len(paths), "s" if len(paths) != 1 else ""))
-        if reason:
-            reasons.append(reason)
-    if source in ("auto", "pixabay") and (pixabay_key or "").strip():
-        paths, reason = fetch_pixabay(topic, pixabay_key, count=count)
-        if paths:
-            return paths, ("Stock video from Pixabay (%d clip%s)."
-                           % (len(paths), "s" if len(paths) != 1 else ""))
+            return paths, ("Stock video from %s (%d clip%s)."
+                           % (label, len(paths),
+                              "s" if len(paths) != 1 else ""))
         if reason:
             reasons.append(reason)
     if own:
@@ -544,22 +689,606 @@ def choose_material(topic, stock_source="auto", pexels_key="",
                          + " Using your own clips instead.")
         if source == "auto":
             return own, "No stock key given, using your own clips."
+        label = dict((name, label)
+                     for name, label, _key, _fetch in stock_plan)
         return own, ("No %s key given, using your own clips."
-                     % ("Pexels" if source == "pexels" else "Pixabay"))
+                     % label[source])
     if reasons:
         return [], (" ".join(reasons)
                     + " Upload your own clips, or fix this and "
                       "try again.")
     return [], ("No material video. Upload your own clips, or add a "
-                "free Pexels or Pixabay key so stock video can be "
-                "fetched.")
+                "free Pixabay, Coverr or Pexels key so stock video "
+                "can be fetched.")
+
+
+
+# ---------------------------------------------------------------------------
+# AI images: per-scene prompts, uploaded images, free Cloudflare images.
+# Second page only. The user copies a prompt to any AI platform,
+# uploads the images back, and the app makes voiceover + video by
+# itself; or Cloudflare Workers AI (free tier) makes the images.
+# ---------------------------------------------------------------------------
+
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
+IMAGE_MAX_BYTES = 20 * 1024 * 1024
+IMAGE_PROMPT_SUFFIX = ("Vertical 9:16 portrait composition, natural "
+                       "and realistic, soft natural light, cinematic "
+                       "but not over-stylised, clear main subject, "
+                       "no text, no watermark, no logo.")
+MATERIAL_MODES = ("stock", "own", "ai_images", "ai_generate")
+
+
+def split_script_scenes(script, max_scenes=6):
+    """Split a script into scenes (one image prompt per scene).
+
+    Sentences are the scenes; a long script merges neighbouring
+    sentences down to max_scenes so the user never has to make
+    too many images. Returns a list of scene texts.
+    """
+    text = " ".join(str(script or "").split()).strip()
+    if not text:
+        return []
+    sentences = [part.strip() for part in
+                 re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+    if not sentences:
+        sentences = [text]
+    max_scenes = max(1, int(max_scenes))
+    while len(sentences) > max_scenes:
+        # Merge the shortest neighbouring pair.
+        index = min(range(len(sentences) - 1),
+                    key=lambda i: len(sentences[i]) + len(sentences[i + 1]))
+        sentences[index:index + 2] = [
+            sentences[index] + " " + sentences[index + 1]]
+    return sentences
+
+
+def scene_weights(scenes):
+    """Scene durations follow scene word counts."""
+    return [max(1, len(str(scene).split())) for scene in scenes]
+
+
+def _template_image_prompts(topic, scenes):
+    prompts = []
+    for scene in scenes:
+        clean = scene.rstrip(".!?").strip()
+        prompts.append(
+            "A clear visual scene for a short video about %s, "
+            "showing: %s. %s"
+            % (topic or "this topic", clean, IMAGE_PROMPT_SUFFIX))
+    return prompts
+
+
+def _llm_image_prompts(topic, scenes, provider, api_key, timeout=30):
+    """Ask the user's free Groq/Gemini key for better prompts.
+    Raises on any failure; the caller falls back to templates.
+    The key is used only inside this one call."""
+    numbered = "\n".join("%d. %s" % (i + 1, scene)
+                          for i, scene in enumerate(scenes))
+    instruction = (
+        "Write one image prompt per numbered scene below, for a "
+        "vertical short video about %s. Reply with exactly %d "
+        "numbered lines, one prompt per line, nothing else. Each "
+        "prompt describes only what is seen. End every prompt "
+        "with: %s\nScenes:\n%s"
+        % (topic, len(scenes), IMAGE_PROMPT_SUFFIX, numbered))
+    if provider == "groq":
+        body = json.dumps({
+            "model": "llama-3.1-8b-instant",
+            "messages": [{"role": "user", "content": instruction}],
+            "temperature": 0.7,
+            "max_tokens": 120 * len(scenes) + 100,
+        }).encode("utf-8")
+        request = _request(
+            "https://api.groq.com/openai/v1/chat/completions",
+            data=body,
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + api_key},
+            method="POST")
+        with _open(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        text = data["choices"][0]["message"]["content"] or ""
+    else:
+        body = json.dumps({
+            "contents": [{"parts": [{"text": instruction}]}],
+        }).encode("utf-8")
+        request = _request(
+            "https://generativelanguage.googleapis.com/v1beta/"
+            "models/gemini-2.0-flash:generateContent",
+            data=body,
+            headers={"Content-Type": "application/json",
+                     "x-goog-api-key": api_key},
+            method="POST")
+        with _open(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        parts = data["candidates"][0]["content"]["parts"]
+        text = " ".join(part.get("text", "") for part in parts)
+    lines = []
+    for line in str(text).splitlines():
+        cleaned = re.sub(r"^\s*\d+[.)]\s*", "", line).strip()
+        if cleaned:
+            lines.append(cleaned)
+    if len(lines) != len(scenes):
+        raise ValueError("LLM returned the wrong number of prompts.")
+    prompts = []
+    for line in lines:
+        if "no text" not in line.lower():
+            line = line.rstrip(".") + ". " + IMAGE_PROMPT_SUFFIX
+        prompts.append(line)
+    return prompts
+
+
+def build_image_prompts(topic, script, llm_provider="", api_key=""):
+    """One copyable English image prompt per scene.
+
+    Returns (scenes, prompts, note). Template-based and free by
+    default; when the user already gave a free Groq/Gemini key
+    it may improve the prompts, with template fallback on any
+    failure. The key is never stored or logged.
+    """
+    topic = " ".join(str(topic or "").split()).strip()
+    scenes = split_script_scenes(script)
+    if not scenes:
+        return [], [], "Write a topic or script first."
+    provider = (llm_provider or "").strip().lower()
+    key = (api_key or "").strip()
+    if provider in ("groq", "gemini") and key:
+        try:
+            prompts = _llm_image_prompts(topic, scenes, provider, key)
+            return scenes, prompts, ("Image prompts written by %s "
+                                     "(free model)." % provider)
+        except Exception:
+            pass  # generic fallback; str(exc) can contain a URL/key
+    return (scenes, _template_image_prompts(topic, scenes),
+            "Image prompts ready. Copy one prompt per image.")
+
+
+def validate_image_file(path):
+    """Plain-English error for a bad uploaded image, else None.
+
+    Type by extension AND magic bytes, size capped. The
+    original file is only read, never modified.
+    """
+    candidate = Path(str(path))
+    if not candidate.is_file():
+        return "One image file was not found. Upload the images again."
+    if candidate.suffix.lower() not in IMAGE_EXTENSIONS:
+        return ("Only JPG, PNG or WebP images are allowed. "
+                "Upload the generated images, not a video.")
+    try:
+        size = candidate.stat().st_size
+        with open(candidate, "rb") as handle:
+            head = handle.read(16)
+    except OSError:
+        return "One image could not be read. Upload the images again."
+    if size <= 0:
+        return "One image is empty. Upload the images again."
+    if size > IMAGE_MAX_BYTES:
+        return "One image is too big (max 20 MB each)."
+    suffix = candidate.suffix.lower()
+    if suffix in (".jpg", ".jpeg") and not head.startswith(b"\xff\xd8"):
+        return "One file is not a real JPG image."
+    if suffix == ".png" and not head.startswith(b"\x89PNG"):
+        return "One file is not a real PNG image."
+    if suffix == ".webp" and not (
+            head.startswith(b"RIFF") and head[8:12] == b"WEBP"):
+        return "One file is not a real WebP image."
+    return None
+
+
+def plan_image_segments(image_paths, weights, total_duration):
+    """Map images to scenes in order. Returns [(path, seconds)].
+
+    Same count: each image fills its scene. Fewer images than
+    scenes: images repeat in order. More images than scenes:
+    every image is used, sharing the total time equally.
+    """
+    images = [str(path) for path in (image_paths or [])]
+    total = float(total_duration)
+    if not images or total <= 0:
+        return []
+    weights = [max(1.0, float(w)) for w in (weights or [])]
+    if len(images) > len(weights):
+        each = total / len(images)
+        return [(image, each) for image in images]
+    if not weights:
+        weights = [1.0] * len(images)
+    scale = total / sum(weights)
+    return [(images[i % len(images)], weight * scale)
+            for i, weight in enumerate(weights)]
+
+
+def _image_segment_cmd(src, dest, seconds, index):
+    """FFmpeg command: one still image, slow Ken Burns zoom/pan,
+    1080x1920, 30 fps. Direction alternates so scenes differ."""
+    frames = max(1, int(round(float(seconds) * 30)))
+    # Subtle zoom pulse at every scene change (retention): a
+    # small extra zoom that settles within about half a second.
+    pulse = "+0.04*exp(-on/7)"
+    if index % 3 == 0:      # slow zoom in
+        zoom = "1+0.16*on/%d%s" % (frames, pulse)
+        x = "iw/2-(iw/zoom/2)"
+        y = "ih/2-(ih/zoom/2)"
+    elif index % 3 == 1:    # slow zoom out
+        zoom = "1.16-0.16*on/%d%s" % (frames, pulse)
+        x = "iw/2-(iw/zoom/2)"
+        y = "ih/2-(ih/zoom/2)"
+    else:                   # slow pan with a gentle zoom
+        zoom = "1.06+0.08*on/%d%s" % (frames, pulse)
+        x = "(iw-iw/zoom)*on/%d" % frames
+        y = "ih/2-(ih/zoom/2)"
+    # Smooth fade transition into and out of every scene, so
+    # scenes melt into each other instead of hard-cutting.
+    fade_seconds = min(0.25, float(seconds) / 3.0)
+    fade_out_start = max(0.0, float(seconds) - fade_seconds)
+    filter_chain = (
+        "scale=1620:2880:force_original_aspect_ratio=increase,"
+        "crop=1620:2880,"
+        "zoompan=z='%s':x='%s':y='%s':d=%d:s=1080x1920:fps=30,"
+        "fade=t=in:st=0:d=%.3f,fade=t=out:st=%.3f:d=%.3f,"
+        "format=yuv420p"
+        % (zoom, x, y, frames, fade_seconds, fade_out_start,
+           fade_seconds))
+    return ["ffmpeg", "-y", "-v", "error", "-loop", "1",
+            "-i", str(src), "-vf", filter_chain,
+            "-frames:v", str(frames), "-c:v", "libx264",
+            "-preset", "veryfast", "-an", str(dest)]
+
+
+def assemble_image_material(image_paths, duration, out_path,
+                            weights=None):
+    """Render uploaded/generated images into 1080x1920 material
+    with a slow zoom/pan per scene, exactly `duration` long.
+    Originals are never modified."""
+    paths = [str(p) for p in (image_paths or []) if Path(str(p)).is_file()]
+    if not paths:
+        raise RuntimeError("Upload at least one image first.")
+    for path in paths:
+        error = validate_image_file(path)
+        if error:
+            raise RuntimeError(error)
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("FFmpeg is not installed or not on PATH.")
+    segments = plan_image_segments(paths, weights, duration)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        rendered = []
+        for i, (src, seconds) in enumerate(segments):
+            dest = tmp / ("image%d.mp4" % i)
+            _run(_image_segment_cmd(src, dest, seconds, i))
+            rendered.append(dest)
+        concat_list = tmp / "concat.txt"
+        concat_list.write_text(
+            "".join("file '%s'\n" % p for p in rendered),
+            encoding="utf-8")
+        _run([
+            "ffmpeg", "-y", "-v", "error", "-f", "concat",
+            "-safe", "0", "-i", str(concat_list),
+            "-t", str(float(duration)),
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-preset", "veryfast", "-an", str(out_path),
+        ])
+    return str(out_path)
+
+
+def _cloudflare_failure_reason(exc):
+    """Plain-English Cloudflare failure. Token never included."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in (400, 401, 403, 404):
+            return ("Cloudflare account ID or API token looks "
+                    "wrong. Copy both again from your free "
+                    "Cloudflare account and paste them again.")
+        if exc.code == 429:
+            return ("Today's free Cloudflare image limit is "
+                    "finished. Try again tomorrow, or use the "
+                    "AI images option with your own uploaded "
+                    "images.")
+        return ("Cloudflare is busy right now (error %d). Wait "
+                "a minute and try again." % exc.code)
+    if isinstance(exc, (urllib.error.URLError, OSError)):
+        return ("Could not reach Cloudflare. Check your internet "
+                "connection and try again.")
+    return "Cloudflare returned something unexpected. Try again."
+
+
+def _image_extension(data):
+    if data.startswith(b"\xff\xd8"):
+        return ".jpg"
+    if data.startswith(b"\x89PNG"):
+        return ".png"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def generate_cloudflare_images(prompts, account_id, api_token):
+    """Generate one free image per prompt with Cloudflare
+    Workers AI (FLUX.1 schnell, free daily allowance).
+
+    Returns (paths, reason) like the stock fetchers. The token
+    travels in the Authorization header only, never in a URL,
+    error, or log, and is used only inside this one call. The
+    account ID is validated before it enters the URL path.
+    """
+    account = (account_id or "").strip()
+    token = (api_token or "").strip()
+    if not account or not token:
+        return [], ("Add your free Cloudflare account ID and API "
+                    "token, or use the AI images option with "
+                    "your own uploaded images.")
+    if not re.fullmatch(r"[A-Za-z0-9]{16,64}", account):
+        return [], ("Cloudflare account ID looks wrong. Copy the "
+                    "full account ID from your free Cloudflare "
+                    "account and paste it again.")
+    prompts = [str(p) for p in (prompts or []) if str(p).strip()]
+    if not prompts:
+        return [], "Write a topic first."
+    url = ("https://api.cloudflare.com/client/v4/accounts/"
+           + account
+           + "/ai/run/@cf/black-forest-labs/flux-1-schnell")
+    folder = material_storage_dir()
+    paths = []
+    for prompt in prompts:
+        body = json.dumps({"prompt": prompt}).encode("utf-8")
+        request = _request(
+            url, data=body,
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + token},
+            method="POST")
+        try:
+            with _open(request, timeout=120) as response:
+                raw = response.read(IMAGE_MAX_BYTES + 1)
+        except Exception as exc:
+            return [], _cloudflare_failure_reason(exc)
+        if len(raw) > IMAGE_MAX_BYTES:
+            return [], "Cloudflare image was too big. Try again."
+        data = raw
+        if _image_extension(data) is None:
+            # JSON shape: {"result": {"image": "<base64>"}}.
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+                encoded = payload["result"]["image"]
+                data = base64.b64decode(encoded, validate=True)
+            except Exception:
+                return [], ("Cloudflare returned something "
+                            "unexpected. Try again.")
+        extension = _image_extension(data)
+        if extension is None or not data:
+            return [], ("Cloudflare returned something "
+                        "unexpected. Try again.")
+        dest = folder / ("%s_cloudflare%s"
+                         % (uuid.uuid4().hex[:8], extension))
+        dest.write_bytes(data)
+        paths.append(str(dest))
+    return paths, None
+
+
+
+
+# Retention defaults for the AI-images path: applied by the
+# server with no extra steps for the user, all changeable in
+# the existing controls (captions style, fade, music, end card).
+AI_IMAGE_DEFAULTS = {
+    "ken_burns": True,
+    "scene_transitions": "fade",
+    "zoom_pulse": True,
+    "captions_on": True,
+    "caption_style": "Word by word",
+    "music_volume": 0.12,
+    "hook_seconds": 2.5,
+    "end_card_if_set": True,
+}
+
+IMAGE_PROVIDERS = ("cloudflare", "openai", "gemini")
+
+
+def build_hook_ass(text, seconds=2.5):
+    """ASS for the hook line shown big at the top for the first
+    seconds. Plain text only; ASS braces are stripped."""
+    clean = " ".join(str(text or "").split()).strip()
+    clean = clean.replace("{", "").replace("}", "")[:90]
+    end = float(seconds)
+    stamp = "0:00:%05.2f" % end
+    return (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\n"
+        "PlayResY: 1920\nScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, "
+        "SecondaryColour, OutlineColour, BackColour, Bold, "
+        "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, "
+        "Angle, BorderStyle, Outline, Shadow, Alignment, "
+        "MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Hook,Arial,68,&H00FFFFFF,&H00FFFFFF,&H00000000,"
+        "&H64000000,-1,0,0,0,100,100,0,0,1,4,2,8,60,60,140,1\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, "
+        "MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:00.00,%s,Hook,,0,0,0,,%s\n"
+        % (stamp, clean))
+
+
+def apply_hook_overlay(video_path, text, seconds=2.5):
+    """Burn the hook line over the first seconds, in place.
+    Returns True on success, False when there is no hook text.
+    Reuses the existing captions burn-in (core/captions)."""
+    clean = " ".join(str(text or "").split()).strip()
+    if not clean:
+        return False
+    path = Path(str(video_path))
+    with tempfile.TemporaryDirectory() as tmp:
+        ass_path = Path(tmp) / "hook.ass"
+        ass_path.write_text(build_hook_ass(clean, seconds),
+                            encoding="utf-8")
+        out = Path(tmp) / "hooked.mp4"
+        captions_module.burn_captions(str(path), str(ass_path),
+                                      str(out))
+        shutil.copy(str(out), str(path))
+    return True
+
+
+def _save_generated_image(data, prefix):
+    """Save one generated image; returns path or None."""
+    if not data or len(data) > IMAGE_MAX_BYTES:
+        return None
+    extension = _image_extension(data)
+    if extension is None:
+        return None
+    dest = material_storage_dir() / (
+        "%s_%s%s" % (uuid.uuid4().hex[:8], prefix, extension))
+    dest.write_bytes(data)
+    return str(dest)
+
+
+def _paid_image_failure_reason(service, exc):
+    """Plain-English paid-provider failure. Key never included."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in (400, 401, 403):
+            return ("%s key looks wrong. Copy the full key from "
+                    "your %s account and paste it again."
+                    % (service, service))
+        if exc.code == 429:
+            return ("%s says the quota or balance is finished. "
+                    "Check your %s account balance, or use the "
+                    "free Cloudflare option." % (service, service))
+        return ("%s is busy right now (error %d). Wait a minute "
+                "and try again." % (service, exc.code))
+    if isinstance(exc, (urllib.error.URLError, OSError)):
+        return ("Could not reach %s. Check your internet "
+                "connection and try again." % service)
+    return "%s returned something unexpected. Try again." % service
+
+
+def generate_openai_images(prompts, api_key):
+    """Paid option: one ChatGPT/OpenAI image per prompt with
+    the user's OWN key (paid per image from their account).
+    Returns (paths, reason). Key in the Authorization header
+    only, used inside this one call, never stored or logged."""
+    key = (api_key or "").strip()
+    if not key:
+        return [], ("Add your own OpenAI API key, or use the "
+                    "free Cloudflare option.")
+    prompts = [str(p) for p in (prompts or []) if str(p).strip()]
+    if not prompts:
+        return [], "Write a topic first."
+    paths = []
+    for prompt in prompts:
+        body = json.dumps({
+            "model": "gpt-image-1",
+            "prompt": prompt,
+            "size": "1024x1536",
+        }).encode("utf-8")
+        request = _request(
+            "https://api.openai.com/v1/images/generations",
+            data=body,
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + key},
+            method="POST")
+        try:
+            with _open(request, timeout=180) as response:
+                payload = json.loads(
+                    response.read().decode("utf-8"))
+            encoded = payload["data"][0]["b64_json"]
+            data = base64.b64decode(encoded, validate=True)
+        except Exception as exc:
+            if isinstance(exc, (urllib.error.HTTPError,
+                                urllib.error.URLError, OSError)):
+                return [], _paid_image_failure_reason(
+                    "OpenAI", exc)
+            return [], ("OpenAI returned something unexpected. "
+                        "Try again.")
+        saved = _save_generated_image(data, "openai")
+        if not saved:
+            return [], ("OpenAI returned something unexpected. "
+                        "Try again.")
+        paths.append(saved)
+    return paths, None
+
+
+def _gemini_image_bytes(payload):
+    """Base64 image bytes from a Gemini response, defensively
+    (inlineData or inline_data, any part). None when absent."""
+    try:
+        parts = payload["candidates"][0]["content"]["parts"]
+    except Exception:
+        return None
+    for part in parts or []:
+        if not isinstance(part, dict):
+            continue
+        inline = part.get("inlineData") or part.get("inline_data")
+        if isinstance(inline, dict) and inline.get("data"):
+            try:
+                return base64.b64decode(inline["data"],
+                                        validate=True)
+            except Exception:
+                return None
+    return None
+
+
+def generate_gemini_images(prompts, api_key):
+    """Paid option: one Gemini image per prompt with the
+    user's OWN key (paid per image from their account; the
+    same key as Gemini script writing). Returns (paths,
+    reason). Key in the x-goog-api-key header only, never in
+    a URL, used inside this one call, never stored or logged."""
+    key = (api_key or "").strip()
+    if not key:
+        return [], ("Add your own Gemini API key, or use the "
+                    "free Cloudflare option.")
+    prompts = [str(p) for p in (prompts or []) if str(p).strip()]
+    if not prompts:
+        return [], "Write a topic first."
+    url = ("https://generativelanguage.googleapis.com/v1beta/"
+           "models/gemini-2.5-flash-image:generateContent")
+    paths = []
+    for prompt in prompts:
+        body = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+        }).encode("utf-8")
+        request = _request(
+            url, data=body,
+            headers={"Content-Type": "application/json",
+                     "x-goog-api-key": key},
+            method="POST")
+        try:
+            with _open(request, timeout=180) as response:
+                payload = json.loads(
+                    response.read().decode("utf-8"))
+        except Exception as exc:
+            return [], _paid_image_failure_reason("Gemini", exc)
+        data = _gemini_image_bytes(payload)
+        saved = _save_generated_image(data, "gemini") if data else None
+        if not saved:
+            return [], ("Gemini returned no image. It may have "
+                        "refused this prompt; try a simpler topic.")
+        paths.append(saved)
+    return paths, None
+
+
+def generate_ai_images(provider, prompts, cloudflare_account_id="",
+                       cloudflare_token="", openai_key="",
+                       gemini_key=""):
+    """One image per prompt from the chosen provider.
+    Cloudflare is the free default; OpenAI/Gemini are paid
+    options that work only with the user's own key. Returns
+    (paths, reason, label)."""
+    provider = (provider or "cloudflare").strip().lower()
+    if provider == "openai":
+        paths, reason = generate_openai_images(prompts, openai_key)
+        return paths, reason, "ChatGPT (OpenAI)"
+    if provider == "gemini":
+        paths, reason = generate_gemini_images(prompts, gemini_key)
+        return paths, reason, "Gemini"
+    paths, reason = generate_cloudflare_images(
+        prompts, cloudflare_account_id, cloudflare_token)
+    return paths, reason, "Cloudflare (free)"
 
 
 # ---------------------------------------------------------------------------
 # Material assembly + full pipeline.
 # ---------------------------------------------------------------------------
 
-def assemble_material(material_paths, duration, out_path):
+def assemble_material(material_paths, duration, out_path,
+                      scene_weights=None):
     """Reframe each material clip to 1080x1920, concat them, and
     trim / loop to `duration` seconds. Returns str(out_path).
 
@@ -571,12 +1300,16 @@ def assemble_material(material_paths, duration, out_path):
     if not paths:
         raise RuntimeError(
             "No material video. Upload your own clips, or add a "
-            "free Pexels or Pixabay key so stock video can be fetched.")
+            "free Pixabay, Coverr or Pexels key so stock video "
+            "can be fetched.")
     duration = float(duration)
     if duration <= 0:
         raise RuntimeError("Voiceover duration is 0, cannot build video.")
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("FFmpeg is not installed or not on PATH.")
+    if all(Path(p).suffix.lower() in IMAGE_EXTENSIONS for p in paths):
+        return assemble_image_material(paths, duration, out_path,
+                                       weights=scene_weights)
     from core.reframe import reframe_video  # local import, avoids cycles
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -643,12 +1376,13 @@ def _preset_for_caption_style(label):
 
 def make_topic_video(topic, script, voice, material_paths, out_path,
                      captions_on=True, voiceover_path=None,
-                     caption_style="yellow highlight"):
+                     caption_style="yellow highlight",
+                     scene_weights=None):
     """Build a 9:16 topic video with voiceover + captions.
 
     topic: the topic string. script: the spoken script (validated).
     voice: an edge-tts ShortName. material_paths: local video files
-    (user uploads or Pexels downloads); must not be empty.
+    (user uploads or stock downloads); must not be empty.
     out_path: the final MP4. captions_on: burn captions + write SRT.
     voiceover_path: optional pre-made voiceover MP3 (tests use a
     generated tone file as a stand-in, so the pipeline can be
@@ -670,7 +1404,8 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
     if not material_paths:
         raise RuntimeError(
             "No material video. Upload your own clips, or add a "
-            "free Pexels or Pixabay key so stock video can be fetched.")
+            "free Pixabay, Coverr or Pexels key so stock video "
+            "can be fetched.")
     out_path = str(out_path)
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     srt_path = str(Path(out_path).with_suffix(".srt"))
@@ -703,7 +1438,8 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
         tmp = Path(tmp)
         # 3. Material cut to the voiceover length.
         assembled = tmp / "material.mp4"
-        assemble_material(material_paths, duration, assembled)
+        assemble_material(material_paths, duration, assembled,
+                          scene_weights=scene_weights)
         # 4. Mux: voiceover replaces the material audio.
         muxed = tmp / "muxed.mp4"
         _run([
