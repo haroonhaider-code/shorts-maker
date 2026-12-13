@@ -113,8 +113,8 @@ def _find_hooks_env(monkeypatch, tmp_path, saved):
     monkeypatch.setattr(app_module, "extract_wav", lambda a, b: None)
     monkeypatch.setattr(app_module, "rms_per_second", lambda p: [0.1])
     monkeypatch.setattr(app_module, "transcribe_cached",
-                        lambda *a: ([{"start": 0.0, "end": 1.0,
-                                      "text": "hi"}], ""))
+                        lambda *a, **k: ([{"start": 0.0, "end": 1.0,
+                                           "text": "hi"}], ""))
     monkeypatch.setattr(app_module, "score_clips", lambda *a, **k: [
         {"start": 0.0, "end": 30.0, "score": 9.0, "reason": "fresh"}])
     saved_calls = []
