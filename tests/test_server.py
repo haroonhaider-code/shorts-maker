@@ -515,8 +515,9 @@ def test_batch_page_returns_200():
     assert response.status_code == 200
     assert "Batch" in response.text
     assert "Batch generation" in response.text
-    assert "Task history" in response.text
     assert "Background music" in response.text
+    # History has its own page now (no mixture).
+    assert "Task history" in client.get("/history").text
 
 
 def test_batch_two_videos():
@@ -837,11 +838,11 @@ def test_voiceover_endpoint_rejects_empty_script():
 
 
 def test_batch_page_has_voiceover_and_topic_sections():
-    response = client.get("/batch")
+    # Voiceover + topic video live on the Create page now.
+    response = client.get("/create")
     assert response.status_code == 200
     assert "Voiceover" in response.text
     assert "Topic video" in response.text
-    assert "Second page only" in response.text
     assert "Free Edge TTS, needs internet" in response.text
     assert "never stored" in response.text
     assert "Original-voice mode on the main page is unchanged" in response.text
