@@ -293,7 +293,7 @@ def test_settings_export_and_import_strip_coverr_key():
 
 def test_coverr_ui_and_server_wiring():
     base = Path(__file__).resolve().parents[1]
-    html = (base / "web" / "batch.html").read_text(encoding="utf-8")
+    html = (base / "web" / "create.html").read_text(encoding="utf-8")
     js = (base / "web" / "batch.js").read_text(encoding="utf-8")
     server_src = (base / "server.py").read_text(encoding="utf-8")
     assert "Your free Coverr key (optional)" in html
