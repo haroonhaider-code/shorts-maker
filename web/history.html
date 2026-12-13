@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Maker — History</title>
+<meta name="description" content="Your saved Shorts Maker projects. Free and local.">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Same typography as the main page: Outfit for headings/logo,
+     Plus Jakarta Sans for body/UI. Google Fonts is progressive
+     enhancement only — system-ui fallback keeps the page working
+     offline. Only these two font families, nothing else. -->
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <img src="logo.png" alt="" width="41" height="40">
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Shorts Maker</span>
+        <span class="brand-tagline">Free, local, no paid API</span>
+      </span>
+      <span class="free-badge">FREE</span>
+    </div>
+    <nav class="page-nav" aria-label="Pages">
+      <a href="/">Main</a>
+      <a href="/download">Download</a>
+      <a href="/create">Create</a>
+      <a href="/batch">Batch</a>
+      <a href="/crop">Crop</a>
+      <a href="/history" class="current" aria-current="page">History</a>
+      <a href="/user-guide.pdf" target="_blank" rel="noopener">User Guide</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+
+  <div class="page-intro">
+    <h1>History</h1>
+    <p class="hero-sub">Every saved project in one place. Load one to export again, or delete it.</p>
+  </div>
+
+  <!-- Task history -->
+  <section class="card" aria-labelledby="history-title">
+    <h2 id="history-title">Task history</h2>
+    <p class="guide">Projects auto-save when Find Hooks finishes. Load one to open it on the Batch page and export its best clip, or delete it when you no longer need it.</p>
+
+    <p class="empty-state" id="historyEmpty"><strong>No saved projects yet.</strong> Run Find Hooks on the main page or a batch here — the project will appear in this list.</p>
+    <div class="table-wrap" id="historyTableWrap" hidden>
+      <table class="clips-table" id="historyTable">
+        <thead>
+          <tr>
+            <th scope="col">Video</th>
+            <th scope="col">Saved</th>
+            <th scope="col">Clips</th>
+            <th scope="col">Platform</th>
+            <th scope="col"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+    </div>
+    <div class="status-box" id="historyStatus" role="status" aria-live="polite"></div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="card footer-card">
+    <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png" alt="" width="31" height="30"> Developed by Haroon Haider</span>
+    <span class="footer-right">Free, local, v1.0 M1</span>
+  </footer>
+
+</main>
+
+<script src="batch.js"></script>
+</body>
+</html>
