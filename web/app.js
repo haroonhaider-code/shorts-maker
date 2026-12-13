@@ -403,6 +403,53 @@
       });
   }
 
+  function showJobProgress(data) {
+    var stage = data.stage || "";
+    if (typeof data.elapsed === "number" && data.elapsed >= 5) {
+      var m = Math.floor(data.elapsed / 60);
+      var s = data.elapsed % 60;
+      stage += " (" + m + ":" + (s < 10 ? "0" : "") + s + " elapsed)";
+    }
+    if (typeof data.progress === "number") {
+      showProgress(data.progress, stage);
+    } else if (stage) {
+      el("progressStage").textContent = stage;
+    }
+  }
+
+  function pollJob(jobId, tries) {
+    fetch("/api/jobs/" + encodeURIComponent(jobId))
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (data.done) {
+          el("findHooksBtn").disabled = false;
+          hideProgress();
+          if (data.error) {
+            setCompletion("Not completed - see status.");
+            setStatus(el("statusBox"), data.error, "error");
+            return;
+          }
+          if (data.result) {
+            handleFindHooksResult(data.result);
+            refreshProjects();
+          }
+          return;
+        }
+        showJobProgress(data);
+        setTimeout(function () { pollJob(jobId, 0); }, 2000);
+      })
+      .catch(function () {
+        if (tries < 15) {
+          setTimeout(function () { pollJob(jobId, tries + 1); }, 2000);
+          return;
+        }
+        el("findHooksBtn").disabled = false;
+        hideProgress();
+        setCompletion("Not completed - see status.");
+        setStatus(el("statusBox"), "Connection to the job was lost. Try Find Hooks again.", "error");
+      });
+  }
+
   function listenForJobEvents(jobId) {
     eventSource = new EventSource("/api/jobs/" + encodeURIComponent(jobId) + "/events");
     eventSource.onmessage = function (event) {
@@ -423,18 +470,15 @@
         }
         return;
       }
-      if (typeof data.progress === "number") {
-        showProgress(data.progress, data.stage || "");
-      } else if (data.stage) {
-        el("progressStage").textContent = data.stage;
-      }
+      showJobProgress(data);
     };
     eventSource.onerror = function () {
+      // Stream dropped (long download/transcription): the job
+      // is probably still running on the server. Poll its
+      // status instead of declaring failure (Haroon
+      // 2026-12-13: URL Find Hooks "video nhi bnti").
       closeEventSource();
-      el("findHooksBtn").disabled = false;
-      hideProgress();
-      setCompletion("Not completed - see status.");
-      setStatus(el("statusBox"), "Connection to the job was lost. Try Find Hooks again.", "error");
+      pollJob(jobId, 0);
     };
   }
 
