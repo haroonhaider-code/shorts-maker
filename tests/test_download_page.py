@@ -56,29 +56,41 @@ def test_download_page_served_with_nav_and_logo():
 
 
 def test_nav_and_logo_on_all_pages():
-    for page in ("/", "/download", "/batch", "/crop"):
+    for page in ("/", "/download", "/create", "/batch",
+                 "/crop", "/history"):
         response = client.get(page)
         assert response.status_code == 200, page
         html = response.text
         for href in ('href="/"', 'href="/download"',
-                     'href="/batch"', 'href="/crop"',
+                     'href="/create"', 'href="/batch"',
+                     'href="/crop"', 'href="/history"',
                      'href="/user-guide.pdf"'):
             assert href in html, (page, href)
         # HM logo + favicon on every page.
-        assert 'src="logo.svg"' in html, page
+        assert html.count('src="logo.png"') >= 2, page  # header + footer
         assert 'rel="icon"' in html, page
         assert "favicon.ico" in html, page
     # Active state follows the page.
     assert 'href="/download" class="current"' in \
         client.get("/download").text
     assert 'href="/" class="current"' in client.get("/").text
+    assert 'href="/create" class="current"' in \
+        client.get("/create").text
+    assert 'href="/history" class="current"' in \
+        client.get("/history").text
+    # Each page has one clear job (no mixture).
+    create = client.get("/create").text
+    assert "Topic video" in create and "Voiceover" in create
+    assert "Batch generation" not in create
+    history = client.get("/history").text
+    assert "Task history" in history
+    assert "Topic video" not in history
 
 
 def test_logo_and_favicon_files_served():
-    logo = client.get("/logo.svg")
+    logo = client.get("/logo.png")
     assert logo.status_code == 200
-    assert "#0B2A5B" in logo.text  # app navy
-    assert "#EC4899" in logo.text  # app pink
+    assert logo.content.startswith(b"\x89PNG")
     favicon = client.get("/favicon.ico")
     assert favicon.status_code == 200
     assert favicon.content[:4] == b"\x00\x00\x01\x00"  # ICO magic
