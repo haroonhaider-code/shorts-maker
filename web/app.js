@@ -34,6 +34,8 @@
   var coverPosition = coverPositions[0];
   var videoDuration = null;  // seconds, from the chosen video file
   var videoFileName = "";
+  var savedVideoId = null;  // downloaded video from /download
+                            // (?saved_video=), ready for Find Hooks
   var config = null;
   var eventSource = null;
 
@@ -195,6 +197,7 @@
 
   function onVideoChosen(file) {
     if (!file) return;
+    savedVideoId = null;
     videoFileName = file.name;
     el("fileNameLine").textContent = "Selected: " + file.name;
     el("dropText").textContent = file.name;
@@ -346,7 +349,7 @@
   function runFindHooks() {
     var file = el("videoInput").files[0];
     var youtubeUrl = el("youtubeUrl").value.trim();
-    if (!file && !youtubeUrl) {
+    if (!file && !youtubeUrl && !savedVideoId) {
       setStatus(el("statusBox"), "Upload a video file or paste a YouTube, Snapchat Spotlight, TikTok or Pinterest link first.", "error");
       return;
     }
@@ -359,6 +362,9 @@
     var form = new FormData();
     if (file) form.append("file", file);
     if (youtubeUrl) form.append("youtube_url", youtubeUrl);
+    if (!file && !youtubeUrl && savedVideoId) {
+      form.append("saved_video", savedVideoId);
+    }
     form.append("language", el("language").value);
     form.append("captions_on", el("captionsOn").checked ? "true" : "false");
     // Backend expects the full label ("15 seconds", "30 seconds", ...),
@@ -1088,6 +1094,29 @@
       });
   }
 
+
+  // Download-page handoff: /?saved_video=<file>&name=<file> opens
+  // the main page with the downloaded video ready for Find Hooks.
+  // The file already sits in storage/videos/ on the server, so
+  // nothing is uploaded or downloaded again.
+  function restoreDownloadedVideo() {
+    var params;
+    try {
+      params = new URLSearchParams(window.location.search);
+    } catch (e) { return false; }
+    var id = params.get("saved_video");
+    if (!id) return false;
+    savedVideoId = id;
+    videoFileName = params.get("name") || id;
+    el("fileNameLine").textContent = "Selected: " + videoFileName;
+    el("dropText").textContent = videoFileName;
+    el("youtubeUrl").value = "";
+    setStatus(el("statusBox"),
+      "Downloaded video ready: " + videoFileName +
+      ". Press Find Hooks.", "success");
+    return true;
+  }
+
   /* ---------- Wire up ---------- */
 
   function init() {
@@ -1097,7 +1126,7 @@
     refreshProjects();
     refreshEndCardLogo();
     restoreEndCard();
-    restoreCurrentProject();
+    if (!restoreDownloadedVideo()) restoreCurrentProject();
     updateCaptionControls();
     updateCaptionLanguageHint();
 
