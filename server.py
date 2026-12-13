@@ -993,6 +993,13 @@ class ExportRequest(BaseModel):
     end_card_duration: float = 2.0
 
 
+class DownloadRequest(BaseModel):
+    # Download page: one public video link (YouTube / Snapchat
+    # Spotlight / TikTok / Pinterest). Validated against the same
+    # strict allowlist as the main-page link box.
+    url: str = ""
+
+
 class CropRequest(BaseModel):
     video_id: str = ""
     x: int = 0
@@ -1135,6 +1142,7 @@ def media(path: str):
 def find_hooks(
     file: UploadFile | None = File(None),
     youtube_url: str = Form(""),
+    saved_video: str = Form(""),
     language: str = Form("auto"),
     captions_on: bool = Form(False),
     clip_duration: str = Form("30 seconds"),
@@ -1156,6 +1164,19 @@ def find_hooks(
     saved_path = None
     if file is not None and file.filename:
         saved_path = _save_upload(file, UPLOADS_DIR)
+    elif saved_video.strip() and not youtube_url.strip():
+        # "Use in Shorts Maker" from the Download page: the video
+        # is already saved in storage/videos/ (same folder the
+        # Crop page lists). Only a plain filename inside that
+        # folder is accepted, never a path from the client.
+        saved = _crop_video_path(saved_video)
+        if saved is None:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "That downloaded video was not "
+                                  "found. Download it again on "
+                                  "the Download page."})
+        saved_path = str(saved)
     with _JOBS_LOCK:
         JOBS[token] = {"progress": 0.0, "stage": "Starting...",
                        "done": False, "result": None, "error": None}
@@ -1212,6 +1233,106 @@ def batch(
                               daemon=True)
     thread.start()
     return {"job_id": job_id}
+
+
+# ---------------------------------------------------------------------------
+# Download page (separate page: /download). Paste a public video
+# link, download it, save the MP4 or send it to the main page.
+# This reuses app.py's download engine exactly (strict allowlist,
+# public videos only, no login/cookies, size cap, timeouts) - the
+# same code behind the main-page Step 1 link box, which keeps
+# working as before. The downloaded file is moved into
+# storage/videos/, the same saved-videos folder the Crop page
+# lists, so "Use in Shorts Maker" and Crop can both pick it up.
+# ---------------------------------------------------------------------------
+def _run_download(job_id, url, service):
+    """Background thread for POST /api/download. Never raises out
+    of the thread; plain ValueError messages from the download
+    engine pass through, anything else stays generic."""
+    def _set(progress, stage):
+        with _JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is not None:
+                job["progress"] = progress
+                job["stage"] = stage
+
+    def _fail(message):
+        with _JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is not None:
+                job["done"] = True
+                job["progress"] = 1.0
+                job["error"] = message
+
+    try:
+        _set(0.1, "Downloading from %s..." % service)
+        downloaded = Path(app_module.download_video_url(url))
+        videos_dir = app_module.VIDEOS_DIR
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        dest = videos_dir / downloaded.name
+        if downloaded.resolve() != dest.resolve():
+            # Same name already saved: keep both, never overwrite
+            # a video an earlier project may still point at.
+            if dest.exists():
+                dest = videos_dir / ("%s_%s%s" % (
+                    downloaded.stem, uuid.uuid4().hex[:6],
+                    downloaded.suffix))
+            shutil.move(str(downloaded), str(dest))
+        info = {}
+        try:
+            info = crop_module.probe_video(str(dest))
+        except (RuntimeError, ValueError, OSError):
+            info = {}
+        result = {
+            "service": service,
+            "video_id": dest.name,
+            "filename": dest.name,
+            "size_bytes": dest.stat().st_size,
+            "duration": info.get("duration"),
+            "width": info.get("width"),
+            "height": info.get("height"),
+            "url": _media_url(str(dest)),
+            "download_url": _media_url(str(dest)),
+        }
+    except ValueError as exc:
+        _fail(str(exc))
+        return
+    except Exception:  # noqa: BLE001 - job must end, not hang
+        _fail("Download failed. Try again, or upload a video "
+              "file instead.")
+        return
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job is not None:
+            job["done"] = True
+            job["progress"] = 1.0
+            job["stage"] = "Download complete."
+            job["result"] = result
+
+
+@app.post("/api/download", status_code=202)
+def download_video(body: DownloadRequest):
+    """Start a Download-page download in a background thread.
+    The link is checked against app.py's strict allowlist first,
+    so a playlist/channel/profile/board link or an unsupported
+    site is refused at once with the same plain message as the
+    main page. Progress and the result come from
+    GET /api/jobs/{job_id}/events, like Find Hooks."""
+    url = (body.url or "").strip()
+    service = app_module._download_service(url)
+    if service is None:
+        return JSONResponse(
+            status_code=400,
+            content={"error": app_module.DOWNLOAD_LINK_ERROR})
+    job_id = _new_token()
+    with _JOBS_LOCK:
+        JOBS[job_id] = {"progress": 0.0, "stage": "Starting...",
+                        "done": False, "result": None, "error": None}
+    thread = threading.Thread(target=_run_download,
+                              args=(job_id, url, service),
+                              daemon=True)
+    thread.start()
+    return {"job_id": job_id, "service": service}
 
 
 # ---------------------------------------------------------------------------
@@ -2386,6 +2507,19 @@ def crop_page():
     if crop_file.is_file():
         return FileResponse(str(crop_file), media_type="text/html")
     return PlainTextResponse("Crop page not built yet.", status_code=200)
+
+
+@app.get("/download")
+def download_page():
+    """Separate download page: paste a public video link and
+    download it. Defined before the StaticFiles mount below, so
+    /download is a page route and not a static-file lookup."""
+    download_file = WEB_DIR / "download.html"
+    if download_file.is_file():
+        return FileResponse(str(download_file),
+                            media_type="text/html")
+    return PlainTextResponse("Download page not built yet.",
+                             status_code=200)
 
 
 if WEB_DIR.is_dir():
