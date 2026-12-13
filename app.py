@@ -1322,6 +1322,16 @@ def _download_service(url):
     return None
 
 
+# One plain message for a link that is not a supported public
+# video. Shared by download_video_url below and the Download
+# page endpoint in server.py, so both pages say the same thing.
+DOWNLOAD_LINK_ERROR = (
+    "Please paste a YouTube URL (youtube.com or youtu.be), a "
+    "Snapchat Spotlight link (snapchat.com/spotlight/...), a "
+    "TikTok link (tiktok.com) or a Pinterest link "
+    "(pinterest.com), or upload a video file.")
+
+
 def download_video_url(url):
     """Download a YouTube / Snapchat Spotlight / TikTok / Pinterest
     URL with yt-dlp, only for own / permitted videos. Returns the
@@ -1335,12 +1345,7 @@ def download_video_url(url):
                          "upload a video file.")
     service = _download_service(url)
     if service is None:
-        raise ValueError("Please paste a YouTube URL "
-                         "(youtube.com or youtu.be), a Snapchat "
-                         "Spotlight link (snapchat.com/spotlight/...), "
-                         "a TikTok link (tiktok.com) or a Pinterest "
-                         "link (pinterest.com), or upload a video "
-                         "file.")
+        raise ValueError(DOWNLOAD_LINK_ERROR)
     # Use the yt_dlp Python package as a library, never the yt-dlp
     # executable: the PyInstaller bundle ships the package (spec
     # hiddenimports) but no yt-dlp.exe, so looking for the executable
