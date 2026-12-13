@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Maker — Create</title>
+<meta name="description" content="Topic video, AI images and free voiceover. Free and local.">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Same typography as the main page: Outfit for headings/logo,
+     Plus Jakarta Sans for body/UI. Google Fonts is progressive
+     enhancement only — system-ui fallback keeps the page working
+     offline. Only these two font families, nothing else. -->
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <img src="logo.png" alt="" width="41" height="40">
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Shorts Maker</span>
+        <span class="brand-tagline">Free, local, no paid API</span>
+      </span>
+      <span class="free-badge">FREE</span>
+    </div>
+    <nav class="page-nav" aria-label="Pages">
+      <a href="/">Main</a>
+      <a href="/download">Download</a>
+      <a href="/create" class="current" aria-current="page">Create</a>
+      <a href="/batch">Batch</a>
+      <a href="/crop">Crop</a>
+      <a href="/history">History</a>
+      <a href="/user-guide.pdf" target="_blank" rel="noopener">User Guide</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+
+  <div class="page-intro">
+    <h1>Create</h1>
+    <p class="hero-sub">Type a topic and get a ready video with voiceover and captions, or turn a script into voice.</p>
+  </div>
+
+  <!-- Topic video (second page only) -->
+  <section class="card" aria-labelledby="topic-title">
+    <h2 id="topic-title">Topic video</h2>
+    <p class="guide">Type a topic and get a 9:16 video with a free voiceover and captions. The script is written for you, or paste your own below. Review the draft and approve it before it is exported.</p>
+
+    <div class="field">
+      <label for="topicInput">Topic</label>
+      <input type="text" id="topicInput" placeholder="e.g. Morning routine for students" maxlength="200" autocomplete="off">
+    </div>
+
+    <div class="field">
+      <label for="topicScript">Your script (optional - overrides the generated script)</label>
+      <textarea id="topicScript" rows="4" maxlength="2000" placeholder="Leave empty to use the generated script" autocomplete="off"></textarea>
+    </div>
+
+    <div class="field">
+      <label for="topicVoice">Voice</label>
+      <select id="topicVoice" name="voice"></select>
+    </div>
+
+    <div class="field">
+      <label for="materialMode">Video material</label>
+      <select id="materialMode" name="material_mode">
+        <option value="stock" selected>Stock video (free key, Auto)</option>
+        <option value="own">My own clips</option>
+        <option value="ai_images">AI images (copy prompts, upload images)</option>
+        <option value="ai_generate">Generate images with AI (free, or paid key)</option>
+      </select>
+      <p class="hint">Stock video is the default. AI images: copy the prompts, make images anywhere, upload them back. The app makes the voiceover and video itself.</p>
+    </div>
+
+    <div id="aiImagesBox" hidden>
+      <div class="field">
+        <button type="button" class="btn btn-secondary" id="getPromptsBtn">Get image prompts</button>
+        <p class="hint">One prompt per scene. Copy each prompt to any AI image platform (for example ChatGPT, Gemini or Google Flow on its website), then upload the images below in scene order. Google Flow has no API key, so it works this manual way only.</p>
+      </div>
+      <div id="imagePromptsBox"></div>
+      <div class="field">
+        <label for="topicImages">Your generated images</label>
+        <input type="file" id="topicImages" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple>
+        <p class="hint">JPG, PNG or WebP, in scene order. Fewer images than scenes is fine (they repeat). Extra images are all used. Then press Generate Topic Video: nothing else to do.</p>
+      </div>
+    </div>
+
+    <div id="cloudflareBox" hidden>
+      <div class="field">
+        <label for="imageProvider">AI image provider</label>
+        <select id="imageProvider" name="image_provider">
+          <option value="cloudflare" selected>Cloudflare (free)</option>
+          <option value="openai">ChatGPT / OpenAI (paid, your key)</option>
+          <option value="gemini">Gemini (paid, your key)</option>
+        </select>
+        <p class="hint">Cloudflare is free. ChatGPT and Gemini cost money per image from your own account and work only if you add your key. Keys are used only for this one video, never stored.</p>
+      </div>
+      <div id="cloudflareFields">
+        <div class="field">
+          <label for="cloudflareAccountId">Cloudflare account ID (free)</label>
+          <input type="text" id="cloudflareAccountId" autocomplete="off" placeholder="From your free Cloudflare account">
+        </div>
+        <div class="field">
+          <label for="cloudflareToken">Cloudflare API token (free)</label>
+          <input type="password" id="cloudflareToken" autocomplete="new-password" placeholder="Your own FREE token, never stored">
+          <p class="hint">Free daily images. Then press Generate Topic Video: the app makes the images, voiceover and video itself.</p>
+        </div>
+      </div>
+      <div id="openaiFields" hidden>
+        <div class="field">
+          <label for="openaiKey">Your OpenAI API key (paid)</label>
+          <input type="password" id="openaiKey" autocomplete="new-password" placeholder="Your own key, never stored">
+          <p class="hint">Paid per image from your OpenAI account. Without a key this option will not work; Cloudflare above is free.</p>
+        </div>
+      </div>
+      <div id="geminiFields" hidden>
+        <div class="field">
+          <label for="geminiKey">Your Gemini API key (paid for images)</label>
+          <input type="password" id="geminiKey" autocomplete="new-password" placeholder="Your own key, never stored">
+          <p class="hint">Paid per image from your Google account. This is the same key as Gemini script writing; if you already added it there, you can leave this empty.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="llmProvider">Script writer (optional)</label>
+      <select id="llmProvider" name="llm_provider">
+        <option value="">Template script (no key needed)</option>
+        <option value="groq">Groq free model</option>
+        <option value="gemini">Gemini free model</option>
+      </select>
+      <p class="hint">Without a key, the built-in template script is used.</p>
+    </div>
+
+    <div class="field">
+      <label for="llmKey">Your free LLM key (optional)</label>
+      <input type="password" id="llmKey" autocomplete="new-password" placeholder="Optional - your own FREE key only, never stored">
+      <p class="hint">Used only for this one video. Never stored, never logged.</p>
+    </div>
+
+    <div class="field">
+      <label for="pixabayKey">Your free Pixabay key (optional)</label>
+      <input type="password" id="pixabayKey" autocomplete="new-password" placeholder="Optional - your own FREE Pixabay key">
+      <p class="hint">Free stock video. Get a key at pixabay.com/api/docs. Used only for this one video, never stored.</p>
+    </div>
+
+    <div class="field">
+      <label for="coverrKey">Your free Coverr key (optional)</label>
+      <input type="password" id="coverrKey" autocomplete="new-password" placeholder="Optional - your own FREE Coverr key">
+      <p class="hint">Free stock video. Get a key at coverr.co/developers. Used only for this one video, never stored.</p>
+    </div>
+
+    <div class="field">
+      <label for="pexelsKey">Your free Pexels key (optional)</label>
+      <input type="password" id="pexelsKey" autocomplete="new-password" placeholder="Optional - your own FREE Pexels key">
+      <p class="hint">Pexels has paused new keys. An old key still works. Used only for this one video, never stored.</p>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="stockSource">Stock source</label>
+        <select id="stockSource" name="stock_source">
+          <option value="auto" selected>Auto (Pixabay, then Coverr, then Pexels)</option>
+          <option value="pixabay">Pixabay only</option>
+          <option value="coverr">Coverr only</option>
+          <option value="pexels">Pexels only</option>
+        </select>
+        <p class="hint">Without any key, your own clips below are used.</p>
+      </div>
+      <div class="field">
+        <label for="topicLength">Video length</label>
+        <select id="topicLength" name="length">
+          <option value="short">Short - about 15 seconds</option>
+          <option value="medium">Medium - about 30 seconds</option>
+          <option value="long" selected>Long - about 60 seconds</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="topicMaterial">Your own clips (material)</label>
+      <input type="file" id="topicMaterial" accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm" multiple>
+      <p class="hint">Used as the video behind the voiceover. Skip this only if you gave a Pixabay, Coverr or Pexels key above.</p>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="topicCaptionStyle">Caption style</label>
+        <select id="topicCaptionStyle" name="caption_style"></select>
+      </div>
+      <div class="field">
+        <label for="topicClipSpeed">Clip speed</label>
+        <select id="topicClipSpeed" name="clip_speed">
+          <option value="0.5">0.5x (slow)</option>
+          <option value="1" selected>1x (normal)</option>
+          <option value="1.5">1.5x (fast)</option>
+          <option value="2">2x (fastest)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field check-field">
+      <label class="check-label">
+        <input type="checkbox" id="topicFadeToggle" checked>
+        <span>Fade in and out (0.5 seconds)</span>
+      </label>
+    </div>
+
+    <div class="field check-field">
+      <label class="check-label">
+        <input type="checkbox" id="topicCaptions" checked>
+        <span>Burn captions into the video (plus a separate SRT file)</span>
+      </label>
+    </div>
+
+    <button type="button" class="btn btn-primary" id="generateTopicBtn">Generate Topic Video</button>
+
+    <div class="progress-wrap" id="topicProgressWrap" hidden>
+      <div class="progress-track" id="topicProgressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Topic video progress">
+        <div class="progress-fill" id="topicProgressFill"></div>
+      </div>
+      <p class="progress-stage" id="topicProgressStage"></p>
+    </div>
+
+    <div class="status-box" id="topicStatus" role="status" aria-live="polite"></div>
+
+    <div id="topicResult" hidden>
+      <p class="results-label">Review draft</p>
+      <p class="hint">Nothing is exported until you approve. Check the video, script and captions below.</p>
+      <video id="topicVideo" controls playsinline></video>
+      <p class="hint" id="topicDraftSettings"></p>
+      <p class="download-links"><a id="topicSrtLink" href="#" download>Download captions (SRT)</a></p>
+      <p class="results-label">Script used</p>
+      <p class="hint" id="topicScriptNote"></p>
+      <pre class="script-box" id="topicScriptBox"></pre>
+      <p class="results-label">Image prompts for this script</p>
+      <div id="topicPromptsBox"></div>
+      <p class="results-label">Captions</p>
+      <pre class="script-box" id="topicCaptionsBox"></pre>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" id="approveTopicBtn">Approve &amp; Export</button>
+        <button type="button" class="btn btn-secondary" id="regenerateTopicBtn">Regenerate</button>
+      </div>
+      <p class="download-links" id="topicDownloadRow" hidden><a id="topicDownloadLink" href="#" download>Download exported video</a></p>
+    </div>
+  </section>
+
+  <!-- Voiceover (second page only) -->
+  <section class="card" aria-labelledby="voiceover-title">
+    <h2 id="voiceover-title">Voiceover</h2>
+    <p class="guide">Turn a script into spoken audio with free Edge TTS. No key, no account. Original-voice mode on the main page is unchanged.</p>
+
+    <div class="field">
+      <label for="voScript">Script (max 2000 characters)</label>
+      <textarea id="voScript" rows="5" maxlength="2000" placeholder="Write the script to speak..." autocomplete="off"></textarea>
+    </div>
+
+    <div class="field">
+      <label for="voVoice">Voice</label>
+      <select id="voVoice" name="voice"></select>
+    </div>
+
+    <button type="button" class="btn btn-primary" id="generateVoBtn">Generate Voiceover</button>
+    <div class="status-box" id="voStatus" role="status" aria-live="polite"></div>
+    <p class="hint">Free Edge TTS, needs internet. The audio is saved as an MP3 you can listen to below.</p>
+    <audio id="voAudio" controls hidden></audio>
+  </section>
+
+  <!-- Footer -->
+  <footer class="card footer-card">
+    <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png" alt="" width="31" height="30"> Developed by Haroon Haider</span>
+    <span class="footer-right">Free, local, v1.0 M1</span>
+  </footer>
+
+</main>
+
+<script src="batch.js"></script>
+</body>
+</html>
