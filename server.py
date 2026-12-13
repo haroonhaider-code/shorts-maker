@@ -1179,7 +1179,8 @@ def find_hooks(
         saved_path = str(saved)
     with _JOBS_LOCK:
         JOBS[token] = {"progress": 0.0, "stage": "Starting...",
-                       "done": False, "result": None, "error": None}
+                       "done": False, "result": None, "error": None,
+                       "started_at": time.time()}
     thread = threading.Thread(
         target=_run_find_hooks,
         args=(token, token, saved_path, youtube_url, language,
@@ -1218,7 +1219,8 @@ def batch(
     job_id = _new_token()
     with _JOBS_LOCK:
         JOBS[job_id] = {"progress": 0.0, "stage": "Starting...",
-                        "done": False, "result": None, "error": None}
+                        "done": False, "result": None, "error": None,
+                        "started_at": time.time()}
     options = {
         "language": language,
         "captions_on": captions_on,
@@ -1266,7 +1268,10 @@ def _run_download(job_id, url, service):
 
     try:
         _set(0.1, "Downloading from %s..." % service)
-        downloaded = Path(app_module.download_video_url(url))
+        downloaded = Path(app_module.download_video_url(
+            url,
+            progress=lambda frac, stage: _set(
+                0.1 + 0.8 * frac, stage)))
         videos_dir = app_module.VIDEOS_DIR
         videos_dir.mkdir(parents=True, exist_ok=True)
         dest = videos_dir / downloaded.name
@@ -1327,7 +1332,8 @@ def download_video(body: DownloadRequest):
     job_id = _new_token()
     with _JOBS_LOCK:
         JOBS[job_id] = {"progress": 0.0, "stage": "Starting...",
-                        "done": False, "result": None, "error": None}
+                        "done": False, "result": None, "error": None,
+                        "started_at": time.time()}
     thread = threading.Thread(target=_run_download,
                               args=(job_id, url, service),
                               daemon=True)
@@ -1514,7 +1520,8 @@ def topic_video(
     job_id = _new_token()
     with _JOBS_LOCK:
         JOBS[job_id] = {"progress": 0.0, "stage": "Starting...",
-                        "done": False, "result": None, "error": None}
+                        "done": False, "result": None, "error": None,
+                        "started_at": time.time()}
     thread = threading.Thread(
         target=_run_topic_video,
         args=(job_id, topic, script or "", voice, llm_provider,
@@ -1865,6 +1872,7 @@ async def job_events(job_id: str):
 
         deadline = time.time() + 30 * 60
         last_sent = (None, None)
+        last_beat = time.time()
         while time.time() < deadline:
             with _JOBS_LOCK:
                 job = JOBS.get(job_id)
@@ -1882,11 +1890,23 @@ async def job_events(job_id: str):
                 yield 'data: %s\n\n' % json.dumps(payload)
                 return
             current = (snapshot.get("progress"), snapshot.get("stage"))
-            if current != last_sent:
+            # Heartbeat + elapsed (Haroon 2026-12-13: URL Find
+            # Hooks "video nhi bnti", upload "bhuut time"): during
+            # a long download/transcription the progress value can
+            # sit unchanged for minutes. Sending nothing let the
+            # browser drop the stream and the page declared
+            # failure while the job was still running. Send an
+            # update at least every 5 seconds with elapsed time,
+            # so the page always shows it is alive and working.
+            if current != last_sent or time.time() - last_beat >= 5:
                 last_sent = current
+                last_beat = time.time()
+                started = snapshot.get("started_at") or time.time()
                 yield ('data: %s\n\n'
-                       % json.dumps({"progress": current[0],
-                                     "stage": current[1]}))
+                       % json.dumps({
+                           "progress": current[0],
+                           "stage": current[1],
+                           "elapsed": int(time.time() - started)}))
             await asyncio.sleep(0.25)
         yield ('data: %s\n\n'
                % json.dumps({"done": True,
@@ -1894,6 +1914,27 @@ async def job_events(job_id: str):
 
     return StreamingResponse(_generate(), media_type="text/event-stream",
                              headers=headers)
+
+
+@app.get("/api/jobs/{job_id}")
+def job_status(job_id: str):
+    """Polling fallback for one job (same payload as the SSE
+    stream). The pages switch to polling if the event stream
+    drops, instead of declaring failure while the job is still
+    running (Haroon 2026-12-13)."""
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        snapshot = dict(job) if job is not None else None
+    if snapshot is None:
+        return {"done": True, "error": "Unknown job."}
+    if snapshot["done"]:
+        if snapshot.get("error"):
+            return {"done": True, "error": snapshot["error"]}
+        return {"done": True, "result": snapshot["result"]}
+    started = snapshot.get("started_at") or time.time()
+    return {"progress": snapshot.get("progress"),
+            "stage": snapshot.get("stage"),
+            "elapsed": int(time.time() - started)}
 
 
 @app.post("/api/preview")
