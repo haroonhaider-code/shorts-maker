@@ -54,7 +54,8 @@ def _stub_transcribe_factory(calls):
     and returns one marker word."""
 
     class _Stub:
-        def transcribe(self, video_path, language, model_size="small"):
+        def transcribe(self, video_path, language, model_size="small",
+                       progress=None):
             calls.append((str(video_path), language, model_size))
             return [{"start": 0.0, "end": 1.0, "text": "hello"}]
 
