@@ -101,18 +101,23 @@ p { margin: 0 0 0.75rem 0; }
 
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 
-/* HM logo (2026-12-13): navy tile, white HM, pink play - the
-   app colour scheme. The tile is part of logo.svg itself. */
+/* HM logo (2026-12-13): final gradient HM (navy to pink, white
+   play). The header is a dark navy-to-pink gradient, so the navy
+   half of the logo disappeared into it (Haroon's screenshot
+   2026-12-13: "logo nzr hi nhi arha"). White rounded tile behind
+   the mark keeps the approved logo unchanged and fully visible. */
 .logo {
   flex: 0 0 auto;
-  width: 40px;
-  height: 40px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 5px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
 }
 
-.logo img { width: 41px; height: 40px; display: block; }
+.logo img { width: 38px; height: 37px; display: block; }
 .footer-logo { vertical-align: middle; margin-right: 4px; }
 
 .brand-text { display: flex; flex-direction: column; line-height: 1.25; }
@@ -744,7 +749,8 @@ audio { width: 100%; max-width: 540px; margin-top: 12px; }
 
 /* Header: soft shadow so it lifts off the page while scrolling */
 .site-header { box-shadow: 0 2px 12px rgba(11, 42, 91, 0.25); }
-.logo img { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35)); }
+/* (logo drop-shadow removed: white tile behind the mark now
+   provides the contrast on the dark header) */
 
 /* Nav: clear active pill (white on gradient), visible keyboard
    focus, comfortable touch height, smooth state change */
