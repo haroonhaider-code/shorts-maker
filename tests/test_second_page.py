@@ -699,21 +699,24 @@ def test_export_word_by_word_captions(export_token):
 # ---------------------------------------------------------------------------
 
 def test_batch_page_has_new_controls():
-    response = client.get("/batch")
-    assert response.status_code == 200
-    html = response.text
+    # Controls now live on their own category pages:
+    # Batch (batch/music/settings), Create (topic/voiceover).
+    batch = client.get("/batch").text
+    create = client.get("/create").text
     for marker in ("musicVolume", "musicPreview", "Music volume",
-                   "pixabayKey", "stockSource", "Stock source",
-                   "topicLength", "Video length",
                    "captionStyle", "Caption style",
                    "clipSpeed", "Clip speed",
                    "fadeToggle", "Fade in and out",
+                   "Settings backup",
+                   "Export settings", "Import settings"):
+        assert marker in batch, "missing from /batch: %s" % marker
+    for marker in ("pixabayKey", "stockSource", "Stock source",
+                   "topicLength", "Video length",
                    "topicCaptionStyle", "topicClipSpeed",
                    "topicFadeToggle", "approveTopicBtn",
                    "regenerateTopicBtn", "topicCaptionsBox",
-                   "Review draft", "Settings backup",
-                   "Export settings", "Import settings"):
-        assert marker in html, "missing from /batch: %s" % marker
+                   "Review draft"):
+        assert marker in create, "missing from /create: %s" % marker
     js = client.get("/batch.js")
     assert js.status_code == 200
     assert "Word by word" in js.text
