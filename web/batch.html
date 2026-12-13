@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shorts Maker — Batch &amp; History</title>
-<meta name="description" content="Batch generation, task history and background music for Shorts Maker. Free, local, no paid API, original voice only.">
+<meta name="description" content="Batch generation, task history and background music for Shorts Maker. Free, local, original voice only.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- Same typography as the main page: Outfit for headings/logo,
      Plus Jakarta Sans for body/UI. Google Fonts is progressive
@@ -254,6 +254,67 @@
     </div>
 
     <div class="field">
+      <label for="materialMode">Video material</label>
+      <select id="materialMode" name="material_mode">
+        <option value="stock" selected>Stock video (free key, Auto)</option>
+        <option value="own">My own clips</option>
+        <option value="ai_images">AI images (copy prompts, upload images)</option>
+        <option value="ai_generate">Generate images with AI (free, or paid key)</option>
+      </select>
+      <p class="hint">Stock video is the default. AI images: copy the prompts, make images anywhere, upload them back. The app makes the voiceover and video itself.</p>
+    </div>
+
+    <div id="aiImagesBox" hidden>
+      <div class="field">
+        <button type="button" class="btn btn-secondary" id="getPromptsBtn">Get image prompts</button>
+        <p class="hint">One prompt per scene. Copy each prompt to any AI image platform (for example ChatGPT, Gemini or Google Flow on its website), then upload the images below in scene order. Google Flow has no API key, so it works this manual way only.</p>
+      </div>
+      <div id="imagePromptsBox"></div>
+      <div class="field">
+        <label for="topicImages">Your generated images</label>
+        <input type="file" id="topicImages" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple>
+        <p class="hint">JPG, PNG or WebP, in scene order. Fewer images than scenes is fine (they repeat). Extra images are all used. Then press Generate Topic Video: nothing else to do.</p>
+      </div>
+    </div>
+
+    <div id="cloudflareBox" hidden>
+      <div class="field">
+        <label for="imageProvider">AI image provider</label>
+        <select id="imageProvider" name="image_provider">
+          <option value="cloudflare" selected>Cloudflare (free)</option>
+          <option value="openai">ChatGPT / OpenAI (paid, your key)</option>
+          <option value="gemini">Gemini (paid, your key)</option>
+        </select>
+        <p class="hint">Cloudflare is free. ChatGPT and Gemini cost money per image from your own account and work only if you add your key. Keys are used only for this one video, never stored.</p>
+      </div>
+      <div id="cloudflareFields">
+        <div class="field">
+          <label for="cloudflareAccountId">Cloudflare account ID (free)</label>
+          <input type="text" id="cloudflareAccountId" autocomplete="off" placeholder="From your free Cloudflare account">
+        </div>
+        <div class="field">
+          <label for="cloudflareToken">Cloudflare API token (free)</label>
+          <input type="password" id="cloudflareToken" autocomplete="new-password" placeholder="Your own FREE token, never stored">
+          <p class="hint">Free daily images. Then press Generate Topic Video: the app makes the images, voiceover and video itself.</p>
+        </div>
+      </div>
+      <div id="openaiFields" hidden>
+        <div class="field">
+          <label for="openaiKey">Your OpenAI API key (paid)</label>
+          <input type="password" id="openaiKey" autocomplete="new-password" placeholder="Your own key, never stored">
+          <p class="hint">Paid per image from your OpenAI account. Without a key this option will not work; Cloudflare above is free.</p>
+        </div>
+      </div>
+      <div id="geminiFields" hidden>
+        <div class="field">
+          <label for="geminiKey">Your Gemini API key (paid for images)</label>
+          <input type="password" id="geminiKey" autocomplete="new-password" placeholder="Your own key, never stored">
+          <p class="hint">Paid per image from your Google account. This is the same key as Gemini script writing; if you already added it there, you can leave this empty.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
       <label for="llmProvider">Script writer (optional)</label>
       <select id="llmProvider" name="llm_provider">
         <option value="">Template script (no key needed)</option>
@@ -270,24 +331,31 @@
     </div>
 
     <div class="field">
-      <label for="pexelsKey">Your free Pexels key (optional)</label>
-      <input type="password" id="pexelsKey" autocomplete="new-password" placeholder="Optional - your own FREE Pexels key">
-      <p class="hint">Without it, upload your own clips below as material. Key is used only for this one video, never stored.</p>
+      <label for="pixabayKey">Your free Pixabay key (optional)</label>
+      <input type="password" id="pixabayKey" autocomplete="new-password" placeholder="Optional - your own FREE Pixabay key">
+      <p class="hint">Free stock video. Get a key at pixabay.com/api/docs. Used only for this one video, never stored.</p>
     </div>
 
     <div class="field">
-      <label for="pixabayKey">Your free Pixabay key (optional)</label>
-      <input type="password" id="pixabayKey" autocomplete="new-password" placeholder="Optional - your own FREE Pixabay key">
-      <p class="hint">Second free stock source. Key is used only for this one video, never stored.</p>
+      <label for="coverrKey">Your free Coverr key (optional)</label>
+      <input type="password" id="coverrKey" autocomplete="new-password" placeholder="Optional - your own FREE Coverr key">
+      <p class="hint">Free stock video. Get a key at coverr.co/developers. Used only for this one video, never stored.</p>
+    </div>
+
+    <div class="field">
+      <label for="pexelsKey">Your free Pexels key (optional)</label>
+      <input type="password" id="pexelsKey" autocomplete="new-password" placeholder="Optional - your own FREE Pexels key">
+      <p class="hint">Pexels has paused new keys. An old key still works. Used only for this one video, never stored.</p>
     </div>
 
     <div class="field-row">
       <div class="field">
         <label for="stockSource">Stock source</label>
         <select id="stockSource" name="stock_source">
-          <option value="auto" selected>Auto (Pexels, then Pixabay)</option>
-          <option value="pexels">Pexels only</option>
+          <option value="auto" selected>Auto (Pixabay, then Coverr, then Pexels)</option>
           <option value="pixabay">Pixabay only</option>
+          <option value="coverr">Coverr only</option>
+          <option value="pexels">Pexels only</option>
         </select>
         <p class="hint">Without any key, your own clips below are used.</p>
       </div>
@@ -304,7 +372,7 @@
     <div class="field">
       <label for="topicMaterial">Your own clips (material)</label>
       <input type="file" id="topicMaterial" accept=".mp4,.mov,.mkv,.webm,video/mp4,video/quicktime,video/x-matroska,video/webm" multiple>
-      <p class="hint">Used as the video behind the voiceover. Skip this only if you gave a Pexels or Pixabay key above.</p>
+      <p class="hint">Used as the video behind the voiceover. Skip this only if you gave a Pixabay, Coverr or Pexels key above.</p>
     </div>
 
     <div class="field-row">
@@ -357,6 +425,8 @@
       <p class="results-label">Script used</p>
       <p class="hint" id="topicScriptNote"></p>
       <pre class="script-box" id="topicScriptBox"></pre>
+      <p class="results-label">Image prompts for this script</p>
+      <div id="topicPromptsBox"></div>
       <p class="results-label">Captions</p>
       <pre class="script-box" id="topicCaptionsBox"></pre>
       <div class="btn-row">
@@ -383,7 +453,7 @@
   <footer class="card footer-card">
     <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
     <span class="footer-middle">Developed by Haroon Haider</span>
-    <span class="footer-right">Free, local, no paid API, v1.0 M1</span>
+    <span class="footer-right">Free, local, v1.0 M1</span>
   </footer>
 
 </main>
