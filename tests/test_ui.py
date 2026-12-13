@@ -587,7 +587,10 @@ def test_download_youtube_uses_library_no_executable(monkeypatch):
     try:
         assert Path(result).is_file()
         opts = _FakeYoutubeDL.last_opts
-        assert opts["format"] == "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]"
+        # Fallback chain (2026-12-13): mp4 preferred, then any
+        # best video+audio, then best single file.
+        assert opts["format"] == \
+            "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
         assert opts["js_runtimes"] == {"deno": {"path": "/usr/bin/deno"}}
         assert opts["outtmpl"].endswith(".%(ext)s")
         assert "downloaded_" in opts["outtmpl"]
@@ -675,8 +678,11 @@ def test_download_youtube_error_is_generic(monkeypatch):
             "ERROR: unable to write /home/someone/secret/file.mp4"))
     with pytest.raises(ValueError) as exc:
         app.download_youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-    assert str(exc.value) == ("YouTube download failed. Use your own "
-                              "or permitted videos only.")
+    # Plain reason (2026-12-13), still no leaked paths.
+    assert str(exc.value) == (
+        "YouTube download failed. Use your own or permitted "
+        "public videos only, check the link, or upload the "
+        "video file instead.")
     assert "secret" not in str(exc.value)
 
 
