@@ -8,7 +8,7 @@ fade in/out.
 What this is NOT for: the main page or Gradio app.py, and NEVER
 for API keys. Any field whose name looks like a key, token,
 secret or password is stripped from the backup, even an unknown
-one: keys (Pexels / Pixabay / Groq / Gemini) are used only inside
+one: keys (Pixabay / Coverr / Pexels / Groq / Gemini) are used only inside
 the one request that supplied them and are never stored, logged,
 or backed up. A backup file therefore never contains a secret.
 
@@ -45,7 +45,7 @@ CAPTION_STYLES = ["yellow highlight", "white", "green",
 # export_clip speed kwarg): 0.5x, 1x, 1.5x, 2x.
 CLIP_SPEEDS = [0.5, 1.0, 1.5, 2.0]
 TOPIC_LENGTHS = ["short", "medium", "long"]
-STOCK_SOURCES = ["auto", "pexels", "pixabay"]
+STOCK_SOURCES = ["auto", "pixabay", "coverr", "pexels"]
 
 MUSIC_VOLUME_MIN = 0.05
 MUSIC_VOLUME_MAX = 0.30
