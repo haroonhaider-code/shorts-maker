@@ -576,7 +576,8 @@ def _wav_to_array(wav_path):
     return samples.astype(np.float32)
 
 
-def transcribe_cached(video_path, language, model_size="small"):
+def transcribe_cached(video_path, language, model_size="small",
+                      progress=None):
     """Transcribe once, cache per video. Returns (words, note).
     words: list of {"start": float, "end": float, "text": str}.
     Never crashes if Whisper is missing - returns ([], note) instead."""
@@ -599,7 +600,8 @@ def transcribe_cached(video_path, language, model_size="small"):
     if core_transcribe is not None and hasattr(core_transcribe, "transcribe"):
         try:
             words = core_transcribe.transcribe(str(video_path), language,
-                                               model_size=model_size)
+                                               model_size=model_size,
+                                               progress=progress)
             words = [{"start": float(w["start"]), "end": float(w["end"]),
                       "text": str(w["text"])} for w in words]
             _write_cache_atomic(cache_file, {"words": words})
@@ -634,11 +636,18 @@ def transcribe_cached(video_path, language, model_size="small"):
         try:
             extract_wav(video_path, wav_path)
             audio = _wav_to_array(wav_path)
-            segments, _ = model.transcribe(audio, language=lang,
-                                           word_timestamps=True,
-                                           vad_filter=_use_vad)
+            segments, _ = model.transcribe(
+                audio, language=lang, word_timestamps=True,
+                vad_filter=_use_vad,
+                condition_on_previous_text=False)
             words = []
+            total_sec = max(1.0, len(audio) / 16000.0)
             for seg in segments:
+                if progress is not None:
+                    try:
+                        progress(min(1.0, float(seg.end) / total_sec))
+                    except Exception:
+                        pass
                 for w in (seg.words or []):
                     words.append({"start": float(w.start), "end": float(w.end),
                                   "text": str(w.word).strip()})
@@ -1332,12 +1341,54 @@ DOWNLOAD_LINK_ERROR = (
     "(pinterest.com), or upload a video file.")
 
 
-def download_video_url(url):
+def _plain_download_reason(service, exc):
+    """Plain-English download failure reason (Haroon 2026-12-13:
+    URL Find Hooks just did not make the video, with no useful
+    reason shown). Maps yt-dlp's error text to a short reason the
+    user can act on. Never includes local paths or the raw text."""
+    text = str(exc).lower()
+    if "private" in text:
+        return ("%s download failed: this video is private. "
+                "Use a public video link." % service)
+    if "age" in text or "sign in" in text or "login" in text \
+            or "not a bot" in text or "confirm you" in text:
+        return ("%s download failed: the site is asking to sign "
+                "in or confirm you are not a bot, so the app "
+                "cannot download it. Download the video yourself "
+                "and upload the file instead." % service)
+    if "unavailable" in text or "removed" in text \
+            or "does not exist" in text or "404" in text:
+        return ("%s download failed: this video is not "
+                "available (removed or wrong link). Check the "
+                "link and try again." % service)
+    if "requested format" in text or "no video formats" in text:
+        return ("%s download failed: no downloadable video "
+                "format was found for this link. Try another "
+                "link, or upload the video file." % service)
+    if "timed out" in text or "timeout" in text \
+            or "network" in text or "connection" in text \
+            or "urlopen" in text or "getaddrinfo" in text:
+        return ("%s download failed: could not reach the site. "
+                "Check your internet connection and try again."
+                % service)
+    if "ffmpeg" in text:
+        return ("%s download failed: FFmpeg is needed to join "
+                "the video and audio. Restart Shorts Maker, or "
+                "upload the video file instead." % service)
+    return ("%s download failed. Use your own or permitted "
+            "public videos only, check the link, or upload the "
+            "video file instead." % service)
+
+
+def download_video_url(url, progress=None):
     """Download a YouTube / Snapchat Spotlight / TikTok / Pinterest
     URL with yt-dlp, only for own / permitted videos. Returns the
     local path, or raises ValueError with a clear message.
     Snapchat, TikTok and Pinterest files are the original CDN
-    file, normally without the app watermark."""
+    file, normally without the app watermark. progress, when
+    given, is called as progress(fraction, stage_text) while
+    downloading, so the page shows movement instead of looking
+    stuck (Haroon 2026-12-13)."""
     url = (url or "").strip()
     if not url:
         raise ValueError("Please paste a YouTube, Snapchat "
@@ -1377,16 +1428,16 @@ def download_video_url(url):
                 "then restart Shorts Maker, or upload a video file "
                 "instead.")
         js_name, js_path = js_runtime
+        # Format fallback chain (Haroon 2026-12-13): the old
+        # mp4-only selector failed outright when YouTube offered
+        # no mp4/m4a pair for a video. Prefer mp4, then any
+        # best video+audio (merged to mp4), then best single.
         opts = {
-            "format": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
+            "format": ("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/"
+                       "bv*+ba/b"),
+            "merge_output_format": "mp4",
             "outtmpl": str(out_path),
             "js_runtimes": {js_name: {"path": js_path}},
-            "noplaylist": True,
-            "max_filesize": 500 * 1024 * 1024,
-            "socket_timeout": 30,
-            "quiet": True,
-            "no_warnings": True,
-            "noprogress": True,
         }
     else:
         # Snapchat Spotlight / TikTok / Pinterest: one combined
@@ -1395,20 +1446,54 @@ def download_video_url(url):
         opts = {
             "format": "b[ext=mp4]/b",
             "outtmpl": str(out_path),
-            "noplaylist": True,
-            "max_filesize": 500 * 1024 * 1024,
-            "socket_timeout": 30,
-            "quiet": True,
-            "no_warnings": True,
-            "noprogress": True,
         }
+    opts.update({
+        "noplaylist": True,
+        "max_filesize": 500 * 1024 * 1024,
+        "socket_timeout": 30,
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        # Retries: one dropped connection should not kill the
+        # whole download.
+        "retries": 3,
+        "fragment_retries": 3,
+    })
+    # yt-dlp merges video+audio with FFmpeg; in the frozen app
+    # FFmpeg may not be on PATH yet (installer just added it), so
+    # point yt-dlp at the same known-folders result the rest of
+    # the app uses.
+    ffmpeg_dir = find_ffmpeg_dir()
+    if ffmpeg_dir:
+        opts["ffmpeg_location"] = ffmpeg_dir
+    if progress is not None:
+        def _hook(status):
+            try:
+                if status.get("status") == "downloading":
+                    total = (status.get("total_bytes")
+                             or status.get("total_bytes_estimate"))
+                    done = status.get("downloaded_bytes") or 0
+                    if total:
+                        frac = min(0.95, done / float(total))
+                        progress(0.02 + 0.20 * frac,
+                                 "Downloading video... %d%%"
+                                 % int(frac * 100))
+                    else:
+                        progress(0.05, "Downloading video...")
+                elif status.get("status") == "finished":
+                    progress(0.22, "Download complete. "
+                                   "Checking video...")
+            except Exception:
+                pass
+        opts["progress_hooks"] = [_hook]
+        progress(0.02, "Downloading video...")
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([url])
-    except Exception:
-        # DownloadError text can contain local paths; keep it generic.
-        raise ValueError("%s download failed. Use your own or "
-                         "permitted videos only." % service)
+    except Exception as exc:
+        # DownloadError text can contain local paths; map it to a
+        # plain reason instead of showing it raw.
+        raise ValueError(_plain_download_reason(service, exc))
     for ext in (".mp4", ".mkv", ".webm", ".mov"):
         cand = STORAGE_DIR / ("downloaded_%s%s" % (token, ext))
         if cand.exists():
@@ -1546,7 +1631,11 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         if video_file is not None:
             video_path = video_file
         elif youtube_url and youtube_url.strip():
-            video_path = download_video_url(youtube_url)
+            _progress(progress, 0.02, "Downloading video...")
+            video_path = download_video_url(
+                youtube_url,
+                progress=lambda frac, stage: _progress(
+                    progress, frac, stage))
         else:
             return (state, "Please upload a video file or paste a "
                     "YouTube, Snapchat Spotlight, TikTok or "
@@ -1649,7 +1738,17 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                                 clip_duration, custom_duration)
             _progress(progress, 0.25,
                       "Transcription chal rahi hai... " + est)
-            words, note = transcribe_cached(video_path, language, model_size)
+            # Live transcription progress (Haroon 2026-12-13): the
+            # bar used to sit at 25% for the whole transcription,
+            # so a long video looked stuck. Map segment progress
+            # onto 25% -> 70% with the position in the video.
+            def _transcribe_progress(frac):
+                _progress(progress, 0.25 + 0.45 * frac,
+                          "Transcription chal rahi hai... %d%%"
+                          % int(frac * 100))
+            words, note = transcribe_cached(
+                video_path, language, model_size,
+                progress=_transcribe_progress)
             _progress(progress, 0.70, "Transcription complete. "
                                        "Hooks score ho rahe hain...")
         candidates = score_clips(info["duration"], rms, words,
