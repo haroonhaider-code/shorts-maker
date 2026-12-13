@@ -1,5 +1,5 @@
-/* Shorts Maker — Batch & History page (second page).
-   Batch generation, task history and background music.
+/* Shorts Maker — Batch / Create / History pages.
+   One shared script; each page wires only its own controls.
    Plain fetch / EventSource, no frameworks, no emojis.
    Same design tokens as the main page (style.css). */
 
@@ -11,6 +11,7 @@
   function el(id) { return document.getElementById(id); }
 
   function setStatus(box, message, kind) {
+    if (!box) return;
     box.textContent = message || "";
     box.classList.remove("error", "success");
     if (kind) box.classList.add(kind);
@@ -62,10 +63,17 @@
   var config = fallbackConfig;
 
   function currentPlatform() {
-    return el("platform").value || "YouTube Shorts";
+    var select = el("platform");
+    return (select && select.value) || "YouTube Shorts";
+  }
+
+  function val(id, fallback) {
+    var node = el(id);
+    return node ? node.value : fallback;
   }
 
   function fillSelect(select, values, selectedValue) {
+    if (!select) return;
     select.textContent = "";
     values.forEach(function (value) {
       var option = document.createElement("option");
@@ -77,6 +85,7 @@
   }
 
   function updatePlatformRules() {
+    if (!el("platformRules")) return;
     var rules = (config.platform_rules || {})[currentPlatform()];
     el("platformRules").textContent = rules && rules.max_seconds
       ? "Clips up to " + rules.max_seconds + " seconds for " + currentPlatform() + "."
@@ -320,6 +329,9 @@
   /* ---------- Export (best clip) ---------- */
 
   function musicSettings() {
+    if (!el("musicTick")) {
+      return { musicTick: false, musicId: null, musicVolume: 0.15 };
+    }
     var ticked = el("musicTick").checked;
     var musicId = el("musicSelect").value || null;
     if (ticked && !musicId) {
@@ -332,12 +344,14 @@
   }
 
   function updateMusicVolumeLabel() {
+    if (!el("musicVolume")) return;
     var volume = parseFloat(el("musicVolume").value);
     if (isNaN(volume)) volume = 0.15;
     el("musicVolumeValue").textContent = volume.toFixed(2);
   }
 
   function updateMusicPreview() {
+    if (!el("musicSelect")) return;
     var name = el("musicSelect").value || "";
     var audio = el("musicPreview");
     if (!name) {
@@ -483,6 +497,7 @@
   /* ---------- Task history ---------- */
 
   function refreshHistory() {
+    if (!el("historyBody")) return;
     fetch("/api/projects")
       .then(function (res) { return res.json(); })
       .then(function (data) { renderHistory(data.projects || []); })
@@ -541,6 +556,11 @@
   }
 
   function loadProject(name, button) {
+    if (!el("batch-title")) {
+      try { sessionStorage.setItem("sm-load-project", name); } catch (e) {}
+      window.location.href = "/batch";
+      return;
+    }
     if (button) button.disabled = true;
     setStatus(el("historyStatus"), "Loading " + name + "...");
     fetch("/api/projects/" + encodeURIComponent(name) + "/load", { method: "POST" })
@@ -559,7 +579,8 @@
           status: data.status || "",
           error: null
         }]);
-        document.getElementById("batch-title").scrollIntoView();
+        var title = document.getElementById("batch-title");
+        if (title) title.scrollIntoView();
       })
       .catch(function (err) {
         if (button) button.disabled = false;
@@ -583,11 +604,14 @@
   /* ---------- Background music ---------- */
 
   function refreshMusic() {
+    if (!el("musicSelect")) return;
     fetch("/api/music")
       .then(function (res) { return res.json(); })
       .then(function (data) { renderMusic(data.music || []); })
       .catch(function () {
-        el("musicEmpty").textContent = "Could not load saved music.";
+        if (el("musicEmpty")) {
+          el("musicEmpty").textContent = "Could not load saved music.";
+        }
       });
   }
 
@@ -763,6 +787,7 @@
   }
 
   function updateImageProvider() {
+    if (!el("imageProvider")) return;
     var provider = el("imageProvider").value;
     el("cloudflareFields").hidden = provider !== "cloudflare";
     el("openaiFields").hidden = provider !== "openai";
@@ -770,6 +795,7 @@
   }
 
   function updateMaterialMode() {
+    if (!el("materialMode")) return;
     var mode = el("materialMode").value;
     el("aiImagesBox").hidden = mode !== "ai_images";
     el("cloudflareBox").hidden = mode !== "ai_generate";
@@ -1017,15 +1043,15 @@
   function currentSettings() {
     return {
       platform: currentPlatform(),
-      clip_duration: el("clipDuration").value,
-      caption_style: el("captionStyle").value || "yellow highlight",
-      clip_speed: parseFloat(el("clipSpeed").value) || 1,
-      music_choice: el("musicSelect").value || "",
-      music_volume: parseFloat(el("musicVolume").value) || 0.15,
-      voice: el("topicVoice").value || el("voVoice").value || "",
-      topic_length: el("topicLength").value,
-      stock_source: el("stockSource").value,
-      fade_in_out: el("fadeToggle").checked
+      clip_duration: val("clipDuration", "30 seconds"),
+      caption_style: val("captionStyle", "yellow highlight"),
+      clip_speed: parseFloat(val("clipSpeed", "1")) || 1,
+      music_choice: val("musicSelect", ""),
+      music_volume: parseFloat(val("musicVolume", "0.15")) || 0.15,
+      voice: val("topicVoice", "") || val("voVoice", ""),
+      topic_length: val("topicLength", "medium"),
+      stock_source: val("stockSource", "auto"),
+      fade_in_out: el("fadeToggle") ? el("fadeToggle").checked : true
     };
   }
 
@@ -1117,7 +1143,7 @@
       setSelectValue(el("musicSelect"), settings.music_choice);
       updateMusicPreview();
     }
-    if (settings.music_volume !== undefined) {
+    if (settings.music_volume !== undefined && el("musicVolume")) {
       el("musicVolume").value = settings.music_volume;
       updateMusicVolumeLabel();
     }
@@ -1128,39 +1154,54 @@
     setSelectValue(el("topicLength"), settings.topic_length);
     setSelectValue(el("stockSource"), settings.stock_source);
     if (settings.fade_in_out !== undefined) {
-      el("fadeToggle").checked = !!settings.fade_in_out;
-      el("topicFadeToggle").checked = !!settings.fade_in_out;
+      if (el("fadeToggle")) el("fadeToggle").checked = !!settings.fade_in_out;
+      if (el("topicFadeToggle")) el("topicFadeToggle").checked = !!settings.fade_in_out;
     }
   }
 
-  /* ---------- Init ---------- */
+  /* ---------- Init (page-safe: Batch / Create / History share
+     this file, each page only wires the controls it has) ---------- */
 
-  el("platform").addEventListener("change", updatePlatformRules);
-  el("runBatchBtn").addEventListener("click", runBatch);
-  el("exportAllBtn").addEventListener("click", exportAllBest);
-  el("uploadMusicBtn").addEventListener("click", uploadMusic);
-  el("musicVolume").addEventListener("input", updateMusicVolumeLabel);
-  el("musicSelect").addEventListener("change", updateMusicPreview);
-  el("batchCaptions").addEventListener("change", function () {
+  function on(id, event, handler) {
+    var node = el(id);
+    if (node) node.addEventListener(event, handler);
+  }
+
+  on("platform", "change", updatePlatformRules);
+  on("runBatchBtn", "click", runBatch);
+  on("exportAllBtn", "click", exportAllBest);
+  on("uploadMusicBtn", "click", uploadMusic);
+  on("musicVolume", "input", updateMusicVolumeLabel);
+  on("musicSelect", "change", updateMusicPreview);
+  on("batchCaptions", "change", function () {
     el("captionStyle").disabled = !el("batchCaptions").checked;
   });
-  el("generateVoBtn").addEventListener("click", generateVoiceover);
-  el("generateTopicBtn").addEventListener("click", generateTopicVideo);
-  el("materialMode").addEventListener("change", updateMaterialMode);
-  el("getPromptsBtn").addEventListener("click", getImagePrompts);
-  el("imageProvider").addEventListener("change", updateImageProvider);
+  on("generateVoBtn", "click", generateVoiceover);
+  on("generateTopicBtn", "click", generateTopicVideo);
+  on("materialMode", "change", updateMaterialMode);
+  on("getPromptsBtn", "click", getImagePrompts);
+  on("imageProvider", "change", updateImageProvider);
   updateMaterialMode();
-  el("approveTopicBtn").addEventListener("click", approveTopicDraft);
-  el("regenerateTopicBtn").addEventListener("click", regenerateTopic);
-  el("exportSettingsBtn").addEventListener("click", exportSettings);
-  el("importSettingsBtn").addEventListener("click", function () { el("importSettingsInput").click(); });
-  el("importSettingsInput").addEventListener("change", function () {
+  on("approveTopicBtn", "click", approveTopicDraft);
+  on("regenerateTopicBtn", "click", regenerateTopic);
+  on("exportSettingsBtn", "click", exportSettings);
+  on("importSettingsBtn", "click", function () { el("importSettingsInput").click(); });
+  on("importSettingsInput", "change", function () {
     importSettingsFile(el("importSettingsInput").files[0]);
     el("importSettingsInput").value = "";
   });
+  if (el("dropArea")) initDropArea();
   updateMusicVolumeLabel();
   loadConfig();
   loadVoices();
   refreshHistory();
   refreshMusic();
+  // Arrived from History > Load: open that project here.
+  try {
+    var pendingProject = sessionStorage.getItem("sm-load-project");
+    if (pendingProject && el("batch-title")) {
+      sessionStorage.removeItem("sm-load-project");
+      loadProject(pendingProject, null);
+    }
+  } catch (e) { /* storage unavailable: nothing to restore */ }
 })();
