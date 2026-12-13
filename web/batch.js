@@ -709,16 +709,161 @@
     if (stage !== undefined && stage !== null) el("topicProgressStage").textContent = stage;
   }
 
+
+  function copyText(text, btn) {
+    function done() { if (btn) btn.textContent = "Copied"; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () {});
+    } else {
+      var area = document.createElement("textarea");
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      area.remove();
+      done();
+    }
+  }
+
+  function renderImagePrompts(box, prompts) {
+    box.innerHTML = "";
+    (prompts || []).forEach(function (prompt, i) {
+      var wrap = document.createElement("div");
+      wrap.className = "field";
+      var label = document.createElement("label");
+      label.textContent = "Scene " + (i + 1) + " image prompt";
+      var area = document.createElement("textarea");
+      area.rows = 3;
+      area.readOnly = true;
+      area.value = prompt;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-secondary";
+      btn.textContent = "Copy prompt " + (i + 1);
+      btn.addEventListener("click", function () {
+        copyText(prompt, btn);
+      });
+      wrap.appendChild(label);
+      wrap.appendChild(area);
+      wrap.appendChild(btn);
+      box.appendChild(wrap);
+    });
+    if ((prompts || []).length > 1) {
+      var all = document.createElement("button");
+      all.type = "button";
+      all.className = "btn btn-secondary";
+      all.textContent = "Copy all prompts";
+      all.addEventListener("click", function () {
+        copyText(prompts.map(function (prompt, i) {
+          return "Scene " + (i + 1) + ": " + prompt;
+        }).join("\n\n"), all);
+      });
+      box.appendChild(all);
+    }
+  }
+
+  function updateImageProvider() {
+    var provider = el("imageProvider").value;
+    el("cloudflareFields").hidden = provider !== "cloudflare";
+    el("openaiFields").hidden = provider !== "openai";
+    el("geminiFields").hidden = provider !== "gemini";
+  }
+
+  function updateMaterialMode() {
+    var mode = el("materialMode").value;
+    el("aiImagesBox").hidden = mode !== "ai_images";
+    el("cloudflareBox").hidden = mode !== "ai_generate";
+    if (mode === "ai_images" || mode === "ai_generate") {
+      /* Retention defaults: captions on, word-by-word highlight.
+         The user can change both afterwards. */
+      el("topicCaptions").checked = true;
+      setSelectValue(el("topicCaptionStyle"), "Word by word");
+    }
+    updateImageProvider();
+  }
+
+  function getImagePrompts() {
+    var topic = el("topicInput").value.trim();
+    if (!topic && !el("topicScript").value.trim()) {
+      setStatus(el("topicStatus"), "Write a topic first.", "error");
+      return;
+    }
+    el("getPromptsBtn").disabled = true;
+    setStatus(el("topicStatus"), "Making image prompts...");
+    var form = new FormData();
+    form.append("topic", topic);
+    form.append("script", el("topicScript").value.trim());
+    form.append("length", el("topicLength").value);
+    form.append("llm_provider", el("llmProvider").value);
+    form.append("llm_key", el("llmKey").value.trim());
+    fetch("/api/topic-prompts", { method: "POST", body: form })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        el("getPromptsBtn").disabled = false;
+        if (data.error) throw new Error(data.error);
+        if (data.script) el("topicScript").value = data.script;
+        renderImagePrompts(el("imagePromptsBox"),
+                           data.image_prompts || []);
+        setStatus(el("topicStatus"),
+          (data.prompt_note || "Image prompts ready.")
+          + " Make one image per prompt, upload them below, "
+          + "then press Generate Topic Video.", "success");
+      })
+      .catch(function (err) {
+        el("getPromptsBtn").disabled = false;
+        setStatus(el("topicStatus"),
+          err.message || "Image prompts failed.", "error");
+      });
+  }
+
   function generateTopicVideo() {
     var topic = el("topicInput").value.trim();
     if (!topic) {
       setStatus(el("topicStatus"), "Write a topic first.", "error");
       return;
     }
-    var material = el("topicMaterial").files;
-    if (!material.length && !el("pexelsKey").value.trim() && !el("pixabayKey").value.trim()) {
+    var mode = el("materialMode").value;
+    var material = mode === "ai_images"
+      ? el("topicImages").files : el("topicMaterial").files;
+    if (mode === "ai_images" && !material.length) {
       setStatus(el("topicStatus"),
-        "Upload your own clips below, or add a free Pexels or Pixabay key so stock video can be fetched.",
+        "Upload the generated images first. Get the image prompts above if you need them.",
+        "error");
+      return;
+    }
+    if (mode === "own" && !material.length) {
+      setStatus(el("topicStatus"),
+        "Upload your own clips below first.", "error");
+      return;
+    }
+    if (mode === "ai_generate") {
+      var provider = el("imageProvider").value;
+      if (provider === "cloudflare"
+          && (!el("cloudflareAccountId").value.trim()
+              || !el("cloudflareToken").value.trim())) {
+        setStatus(el("topicStatus"),
+          "Add your free Cloudflare account ID and API token, or choose AI images and upload your own images.",
+          "error");
+        return;
+      }
+      if (provider === "openai" && !el("openaiKey").value.trim()) {
+        setStatus(el("topicStatus"),
+          "Add your own OpenAI API key, or choose the free Cloudflare provider.",
+          "error");
+        return;
+      }
+      if (provider === "gemini" && !el("geminiKey").value.trim()
+          && !(el("llmProvider").value === "gemini"
+               && el("llmKey").value.trim())) {
+        setStatus(el("topicStatus"),
+          "Add your own Gemini API key, or choose the free Cloudflare provider.",
+          "error");
+        return;
+      }
+    }
+    if (mode === "stock" && !material.length && !el("pixabayKey").value.trim() && !el("coverrKey").value.trim() && !el("pexelsKey").value.trim()) {
+      setStatus(el("topicStatus"),
+        "Upload your own clips below, or add a free Pixabay or Coverr key so stock video can be fetched.",
         "error");
       return;
     }
@@ -738,6 +883,14 @@
     form.append("llm_key", el("llmKey").value.trim());
     form.append("pexels_key", el("pexelsKey").value.trim());
     form.append("pixabay_key", el("pixabayKey").value.trim());
+    form.append("coverr_key", el("coverrKey").value.trim());
+    form.append("material_mode", mode);
+    form.append("cloudflare_account_id",
+                el("cloudflareAccountId").value.trim());
+    form.append("cloudflare_token", el("cloudflareToken").value.trim());
+    form.append("image_provider", el("imageProvider").value);
+    form.append("openai_key", el("openaiKey").value.trim());
+    form.append("gemini_key", el("geminiKey").value.trim());
     form.append("stock_source", el("stockSource").value);
     form.append("length", el("topicLength").value);
     form.append("captions_on", el("topicCaptions").checked ? "true" : "false");
@@ -800,6 +953,8 @@
             + (result.material_note ? " " + result.material_note : "");
           el("topicScriptBox").textContent = result.script || "";
           el("topicCaptionsBox").textContent = result.captions || "No captions for this draft.";
+          renderImagePrompts(el("topicPromptsBox"),
+                             result.image_prompts || []);
           el("topicDraftSettings").textContent =
             "Captions: " + (result.caption_style || "yellow highlight")
             + " - Speed: " + (result.clip_speed || 1) + "x"
@@ -991,6 +1146,10 @@
   });
   el("generateVoBtn").addEventListener("click", generateVoiceover);
   el("generateTopicBtn").addEventListener("click", generateTopicVideo);
+  el("materialMode").addEventListener("change", updateMaterialMode);
+  el("getPromptsBtn").addEventListener("click", getImagePrompts);
+  el("imageProvider").addEventListener("change", updateImageProvider);
+  updateMaterialMode();
   el("approveTopicBtn").addEventListener("click", approveTopicDraft);
   el("regenerateTopicBtn").addEventListener("click", regenerateTopic);
   el("exportSettingsBtn").addEventListener("click", exportSettings);
