@@ -1355,11 +1355,15 @@ def _words_from_script(script, duration):
     words = str(script or "").split()
     if not words:
         return []
-    per_word = float(duration) / len(words)
-    return [{"text": w,
-             "start": round(i * per_word, 3),
-             "end": round((i + 1) * per_word, 3)}
-            for i, w in enumerate(words)]
+    weights = [len(w) + 2 for w in words]
+    total = float(sum(weights))
+    out, cursor = [], 0.0
+    for w, weight in zip(words, weights):
+        span = float(duration) * weight / total
+        out.append({"text": w, "start": round(cursor, 3),
+                    "end": round(cursor + span, 3)})
+        cursor += span
+    return out
 
 
 def _preset_for_caption_style(label):
@@ -1424,7 +1428,8 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
             raise RuntimeError("Voiceover file not found: "
                                + str(voiceover_path))
         vo_path = str(voiceover_path)
-    else:
+    real_timings = []
+    if not voiceover_path:
         vo_path = voiceover_module.new_voiceover_path()
         try:
             # Multi-role scripts ([Child] / [Man] / [Old Man] /
@@ -1432,7 +1437,8 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
             # a plain script keeps the old single-voice path.
             asyncio.run(voiceover_module.generate_role_voiceover(
                 str(script), voice, vo_path,
-                role_voices=role_voices, style=voice_style))
+                role_voices=role_voices, style=voice_style,
+                word_timings=real_timings))
         except (ValueError, RuntimeError):
             raise
         except Exception as exc:  # noqa: BLE001 - clear message, not a crash
@@ -1443,9 +1449,17 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
     if duration <= 0:
         raise RuntimeError("Voiceover has no duration, cannot build video.")
 
-    # 2. Words for captions + SRT, spread evenly across the duration.
-    words = _words_from_script(
-        voiceover_module.strip_role_tags(script), duration)
+    # 2. Words for captions + SRT: REAL WordBoundary timing when
+    # synthesis provided it (captions must match the voice);
+    # proportional-by-character fallback only otherwise.
+    script_words = voiceover_module.strip_role_tags(
+        script).split()
+    if real_timings and len(real_timings) >= max(
+            1, int(len(script_words) * 0.6)):
+        words = real_timings
+    else:
+        words = _words_from_script(
+            voiceover_module.strip_role_tags(script), duration)
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
