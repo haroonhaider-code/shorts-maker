@@ -13,7 +13,7 @@
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261214d">
+<link rel="stylesheet" href="style.css?v=20261214e">
 </head>
 <body>
 
@@ -30,14 +30,16 @@
       <span class="free-badge">FREE</span>
     </div>
     <nav class="page-nav" aria-label="Pages">
-      <a href="/">Main</a>
-      <a href="/download">Download</a>
-      <a href="/create" class="current" aria-current="page">Create</a>
-      <a href="/islamic">Islamic</a>
-      <a href="/batch">Batch</a>
-      <a href="/crop">Crop</a>
-      <a href="/history">History</a>
-      <a href="/user-guide.pdf" target="_blank" rel="noopener">User Guide</a>
+      <a href="/"><span aria-hidden="true">&#8962;</span> Dashboard</a>
+      <a href="/main"><span aria-hidden="true">&#9654;</span> Main</a>
+      <a href="/download"><span aria-hidden="true">&#11015;</span> Download</a>
+      <a href="/create" class="current" aria-current="page"><span aria-hidden="true">&#10022;</span> Create</a>
+      <a href="/islamic"><span aria-hidden="true">&#9789;</span> Islamic</a>
+      <a href="/batch"><span aria-hidden="true">&#9783;</span> Batch</a>
+      <a href="/crop"><span aria-hidden="true">&#9986;</span> Crop</a>
+      <a href="/history"><span aria-hidden="true">&#8635;</span> History</a>
+      <a href="/settings"><span aria-hidden="true">&#9881;</span> Settings</a>
+      <a href="/user-guide.pdf" target="_blank" rel="noopener"><span aria-hidden="true">&#63;</span> User Guide</a>
     </nav>
   </div>
 </header>
@@ -50,19 +52,9 @@
   </div>
 
   <!-- Topic video (second page only) -->
-  <section class="card" aria-labelledby="topic-title">
-    <h2 id="topic-title">Topic video</h2>
-    <p class="guide">Type a topic and get a 9:16 video with a free voiceover and captions. The script is written for you, or paste your own below. Review the draft and approve it before it is exported.</p>
-
-    <div class="field">
-      <label for="topicInput">Topic</label>
-      <input type="text" id="topicInput" placeholder="e.g. Morning routine for students" maxlength="200" autocomplete="off">
-    </div>
-
-    <div class="field">
-      <label for="topicScript">Your script (optional - overrides the generated script)</label>
-      <textarea id="topicScript" rows="4" maxlength="2000" placeholder="Leave empty to use the generated script" autocomplete="off"></textarea>
-      <div class="template-box">
+  <section class="card" aria-labelledby="prompts-title">
+    <h2 id="prompts-title">Prompts — Copy for AI</h2>
+    <div class="template-box">
         <h3>Script Template — Copy for AI</h3>
         <p class="hint">Copy this, paste it into any AI (ChatGPT, Gemini), write your story or topic at the end. The AI gives titles, hashtags and a ready script. Paste the script above.</p>
         <pre class="script-box" id="roleTemplate">Mere liye ek short video ka pack banao. Sirf ye do:
@@ -78,6 +70,21 @@ Rules: ek line mein sirf ek banda bole, role line ke shuru mein. Sirf boli jaane
 Meri story/topic: ___</pre>
         <button type="button" class="btn btn-primary" id="copyRoleTemplateBtn">Copy template</button>
       </div>
+    <p class="hint">Image prompts: neeche Video material mein "AI images" chuno, phir "Get image prompts" dabao — har scene ka prompt copy button ke saath milega (ChatGPT / Gemini / Google Flow ke liye).</p>
+  </section>
+
+  <section class="card" aria-labelledby="topic-title">
+    <h2 id="topic-title">Topic video</h2>
+    <p class="guide">Type a topic and get a 9:16 video with a free voiceover and captions. The script is written for you, or paste your own below. Review the draft and approve it before it is exported.</p>
+
+    <div class="field">
+      <label for="topicInput">Topic</label>
+      <input type="text" id="topicInput" placeholder="e.g. Morning routine for students" maxlength="200" autocomplete="off">
+    </div>
+
+    <div class="field">
+      <label for="topicScript">Your script (optional - overrides the generated script)</label>
+      <textarea id="topicScript" rows="4" maxlength="2000" placeholder="Leave empty to use the generated script" autocomplete="off"></textarea>
     </div>
 
     <div class="field">
@@ -146,30 +153,30 @@ Meri story/topic: ___</pre>
           <option value="openai">ChatGPT / OpenAI (paid, your key)</option>
           <option value="gemini">Gemini (paid, your key)</option>
         </select>
-        <p class="hint">Cloudflare is free. ChatGPT and Gemini cost money per image from your own account and work only if you add your key. Keys are used only for this one video, never stored.</p>
+        <p class="hint">Cloudflare is free. ChatGPT and Gemini cost money per image from your own account and work only if you add your key. Press Save key to keep a key on this laptop only.</p>
       </div>
       <div id="cloudflareFields">
         <div class="field">
-          <label for="cloudflareAccountId">Cloudflare account ID (free)</label>
-          <input type="text" id="cloudflareAccountId" autocomplete="off" placeholder="From your free Cloudflare account">
+          <label for="cloudflareAccountId" hidden>Cloudflare account ID (free)</label>
+          <input type="hidden" id="cloudflareAccountId" autocomplete="off" placeholder="From your free Cloudflare account">
         </div>
         <div class="field">
-          <label for="cloudflareToken">Cloudflare API token (free)</label>
-          <input type="password" id="cloudflareToken" autocomplete="new-password" placeholder="Your own FREE token, never stored">
+          <label for="cloudflareToken" hidden>Cloudflare API token (free)</label>
+          <input type="hidden" id="cloudflareToken" autocomplete="new-password" placeholder="Your own FREE token">
           <p class="hint">Free daily images. Then press Generate Topic Video: the app makes the images, voiceover and video itself.</p>
         </div>
       </div>
       <div id="openaiFields" hidden>
         <div class="field">
-          <label for="openaiKey">Your OpenAI API key (paid)</label>
-          <input type="password" id="openaiKey" autocomplete="new-password" placeholder="Your own key, never stored">
+          <label for="openaiKey" hidden>Your OpenAI API key (paid)</label>
+          <input type="hidden" id="openaiKey" autocomplete="new-password" placeholder="Your own key">
           <p class="hint">Paid per image from your OpenAI account. Without a key this option will not work; Cloudflare above is free.</p>
         </div>
       </div>
       <div id="geminiFields" hidden>
         <div class="field">
-          <label for="geminiKey">Your Gemini API key (paid for images)</label>
-          <input type="password" id="geminiKey" autocomplete="new-password" placeholder="Your own key, never stored">
+          <label for="geminiKey" hidden>Your Gemini API key (paid for images)</label>
+          <input type="hidden" id="geminiKey" autocomplete="new-password" placeholder="Your own key">
           <p class="hint">Paid per image from your Google account. This is the same key as Gemini script writing; if you already added it there, you can leave this empty.</p>
         </div>
       </div>
@@ -185,28 +192,29 @@ Meri story/topic: ___</pre>
       <p class="hint">Without a key, the built-in template script is used.</p>
     </div>
 
+    <p class="hint key-settings-note">API keys <a href="/settings">Settings</a> page par save hoti hain. Wahan ek dafa add karo, yahan khud aa jayengi.</p>
     <div class="field">
-      <label for="llmKey">Your free LLM key (optional)</label>
-      <input type="password" id="llmKey" autocomplete="new-password" placeholder="Optional - your own FREE key only, never stored">
-      <p class="hint">Used only for this one video. Never stored, never logged.</p>
+      <label for="llmKey" hidden>Your free LLM key (optional)</label>
+      <input type="hidden" id="llmKey" autocomplete="new-password" placeholder="Optional - your own FREE key">
+      <p class="hint">Settings page se khud aa jayegi.</p>
     </div>
 
     <div class="field">
-      <label for="pixabayKey">Your free Pixabay key (optional)</label>
-      <input type="password" id="pixabayKey" autocomplete="new-password" placeholder="Optional - your own FREE Pixabay key">
-      <p class="hint">Free stock video. Get a key at pixabay.com/api/docs. Used only for this one video, never stored.</p>
+      <label for="pixabayKey" hidden>Your free Pixabay key (optional)</label>
+      <input type="hidden" id="pixabayKey" autocomplete="new-password" placeholder="Optional - your own FREE Pixabay key">
+      <p class="hint">Free stock video. Get a key at pixabay.com/api/docs. Press Save key to keep it on this laptop only.</p>
     </div>
 
     <div class="field">
-      <label for="coverrKey">Your free Coverr key (optional)</label>
-      <input type="password" id="coverrKey" autocomplete="new-password" placeholder="Optional - your own FREE Coverr key">
-      <p class="hint">Free stock video. Get a key at coverr.co/developers. Used only for this one video, never stored.</p>
+      <label for="coverrKey" hidden>Your free Coverr key (optional)</label>
+      <input type="hidden" id="coverrKey" autocomplete="new-password" placeholder="Optional - your own FREE Coverr key">
+      <p class="hint">Free stock video. Get a key at coverr.co/developers. Press Save key to keep it on this laptop only.</p>
     </div>
 
     <div class="field">
-      <label for="pexelsKey">Your free Pexels key (optional)</label>
-      <input type="password" id="pexelsKey" autocomplete="new-password" placeholder="Optional - your own FREE Pexels key">
-      <p class="hint">Pexels has paused new keys. An old key still works. Used only for this one video, never stored.</p>
+      <label for="pexelsKey" hidden>Your free Pexels key (optional)</label>
+      <input type="hidden" id="pexelsKey" autocomplete="new-password" placeholder="Optional - your own FREE Pexels key">
+      <p class="hint">Pexels has paused new keys. An old key still works. Press Save key to keep it on this laptop only.</p>
     </div>
 
     <div class="field-row">
@@ -329,6 +337,8 @@ Meri story/topic: ___</pre>
 
 </main>
 
-<script src="batch.js?v=20261214d"></script>
+<script src="batch.js?v=20261214e"></script>
+<script src="keys.js?v=20261214e"></script>
+<script src="state.js?v=20261214e"></script>
 </body>
 </html>
