@@ -269,7 +269,7 @@ def test_jump_cuts_off_is_noop(tmp_path):
 
 def test_main_page_voice_and_jump_controls():
     web = Path(__file__).parent.parent / "web"
-    html = (web / "index.html").read_text(encoding="utf-8")
+    html = (web / "main.html").read_text(encoding="utf-8")
     js = (web / "app.js").read_text(encoding="utf-8")
     assert 'id="voicePreset"' in html
     for label in ("Original", "Slightly thin", "Thin",
