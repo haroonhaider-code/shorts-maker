@@ -13,7 +13,7 @@
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261214c">
 </head>
 <body>
 
@@ -62,15 +62,22 @@
     <div class="field">
       <label for="topicScript">Your script (optional - overrides the generated script)</label>
       <textarea id="topicScript" rows="4" maxlength="2000" placeholder="Leave empty to use the generated script" autocomplete="off"></textarea>
-      <p class="hint">Different people talking? One speaker per line, role at the start of the line. Copy this template and give it to any AI to write your script:</p>
-      <pre class="script-box" id="roleTemplate">Write a short voiceover script in this exact format. One speaker per line. Plain spoken sentences only. No stage directions, no emojis, no headings, no numbering, no markdown.
+      <div class="template-box">
+        <h3>Script Template — Copy for AI</h3>
+        <p class="hint">Copy this, paste it into any AI (ChatGPT, Gemini), write your story or topic at the end. The AI gives titles, hashtags and a ready script. Paste the script above.</p>
+        <pre class="script-box" id="roleTemplate">Mere liye ek short video ka pack banao. Sirf ye do:
+1. Teen title options
+2. Hashtags ek line mein
+3. Script, bilkul is format mein, ready to paste:
 [Narrator] Kahani ki shuruaat yahan se hoti hai.
 [Bacha] Papa, ye dekho, kitna mazay ka hai!
 [Aadmi] Beta, idhar aao, main tumhein samjhata hun.
 [Budha] Meri baat ghaur se suno, sabr hi kamyabi hai.
 [Aurat] Khana tayyar hai, sab aa jao.
-Roles: [Narrator] [Bacha] child, [Aadmi] man, [Budha] old man, [Aurat] woman. English tags [Child] [Man] [Old Man] [Woman] also work. Lines without a role are spoken by the Narrator.</pre>
-      <button type="button" class="btn" id="copyRoleTemplateBtn">Copy template</button>
+Rules: ek line mein sirf ek banda bole, role line ke shuru mein. Sirf boli jaane wali baat, koi heading, number, emoji ya scene ki tafseel nahi. Chhoti asaan lines, 45-60 second, Roman Urdu. Agar sirf voiceover ho to pehli line sab se mazboot hook, 120-150 alfaaz, aakhri line mein follow ya comment ki baat.
+Meri story/topic: ___</pre>
+        <button type="button" class="btn btn-primary" id="copyRoleTemplateBtn">Copy template</button>
+      </div>
     </div>
 
     <div class="field">
@@ -322,6 +329,6 @@ Roles: [Narrator] [Bacha] child, [Aadmi] man, [Budha] old man, [Aurat] woman. En
 
 </main>
 
-<script src="batch.js"></script>
+<script src="batch.js?v=20261214c"></script>
 </body>
 </html>
