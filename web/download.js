@@ -237,10 +237,30 @@
         el("videoInfo").scrollIntoView({ behavior: "smooth" });
       })
       .catch(function (err) {
+        // Haroon 2026-12-14: link paste kiya, error aaya, download
+        // hi nahi hua. Reading the info can fail (bot wall on the
+        // info request) while the actual download would still
+        // work through the fallback chain, so never dead-end
+        // here: offer a direct best-quality download button.
         el("downloadBtn").disabled = false;
         hideProgress();
-        setStatus(err.message || "Could not read this link.",
-                  "error");
+        setStatus((err.message || "Could not read this link.") +
+          " You can still try downloading directly below.",
+          "error");
+        el("videoInfo").hidden = false;
+        el("infoThumb").hidden = true;
+        el("infoTitle").textContent = "Video";
+        el("infoMeta").textContent = "";
+        var row = el("qualityRow");
+        row.innerHTML = "";
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-primary quality-btn";
+        btn.textContent = "Download MP4 - Best quality";
+        btn.addEventListener("click", function () {
+          runDownload("best");
+        });
+        row.appendChild(btn);
       });
   }
 
