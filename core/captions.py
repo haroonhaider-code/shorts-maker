@@ -320,6 +320,75 @@ def style_for(language=None, preset="yellow_highlight", font_size=None,
     return style
 
 
+def _urdu_word_width(word, font_size):
+    """Advance width of one Urdu word at the ASS font size."""
+    try:
+        from PIL import ImageFont
+        folder = fonts_dir()
+        font_path = (folder / "NotoNastaliqUrdu.ttf"
+                     if folder else None)
+        if font_path and font_path.is_file():
+            font = ImageFont.truetype(str(font_path),
+                                      int(font_size))
+            return float(font.getlength(word))
+    except Exception:
+        pass
+    return len(word) * font_size * 0.22
+
+
+def _urdu_full_line_events(words, style, position):
+    """Full Urdu line on screen, spoken word yellow (Haroon
+    2026-12-14: "puri line aye, jo word bola wo highlight ho").
+
+    libass bidi scrambles Urdu word order when karaoke/colour
+    tags split the line into runs (verified on rendered frames:
+    plain line correct, tagged line scrambled). So each word is
+    placed at an absolute RTL position measured with the bundled
+    Nastaliq font; one event per word per highlight step keeps
+    order and highlight correct."""
+    # Group into lines: sentence end or 8 words.
+    lines, current = [], []
+    for w in words:
+        current.append(w)
+        if len(current) >= 8 or str(w["text"]).rstrip().endswith(
+                ("۔", ".", "؟", "?", "!")):
+            lines.append(current)
+            current = []
+    if current:
+        lines.append(current)
+    y = {"middle": 960, "bottom": 1680}.get(position, 1680)
+    if position == "top":
+        y = 240
+    size = int(style["font_size"])
+    space = _urdu_word_width(" ", size) or size * 0.08
+    events = []
+    for line in lines:
+        widths = [_urdu_word_width(_clean_word(w["text"]), size) * 1.18
+                  for w in line]
+        total = sum(widths) + space * (len(line) - 1)
+        scale = min(1.0, 1000.0 / total) if total > 1000 else 1.0
+        # Right edge of the centred line; words go right-to-left.
+        cursor = 540 + total * scale / 2
+        centres = []
+        for width in widths:
+            w_scaled = width * scale
+            centres.append(cursor - w_scaled / 2)
+            cursor -= w_scaled + space * scale
+        for spoken_index, spoken in enumerate(line):
+            start = _ass_time(spoken["start"])
+            end = _ass_time(spoken["end"])
+            for j, w in enumerate(line):
+                colour = (style["secondary_colour"]
+                          if j == spoken_index
+                          else style["primary_colour"])
+                events.append(
+                    "Dialogue: 0,%s,%s,Default,,0,0,0,,"
+                    "{\\an5\\pos(%d,%d)\\1c%s}%s"
+                    % (start, end, round(centres[j]), y, colour,
+                       _clean_word(w["text"])))
+    return events
+
+
 def generate_ass(words, preset="yellow_highlight", font_size=48,
                  position="bottom", language=None, colour=None,
                  font=None, words_per_line=8):
@@ -362,6 +431,10 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
     )
     if not words:
         return header
+
+    if contains_urdu_script(all_text):
+        events = _urdu_full_line_events(words, style, position)
+        return header + "\n".join(events) + "\n"
 
     # Group words into lines: break after 2.5 seconds or 8 words,
     # so a line never gets too long to read.
