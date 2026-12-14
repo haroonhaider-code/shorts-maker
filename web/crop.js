@@ -324,6 +324,11 @@
     $("exportResult").hidden = true;
     $("previewStatus").textContent = "";
     $("exportStatus").textContent = "";
+    // Fresh video, fresh split: parts of the previous video must
+    // not stay listed under the new one.
+    $("splitStatus").textContent = "";
+    $("partsList").textContent = "";
+    $("splitProgressWrap").hidden = true;
     // Default rectangle: the full frame, even-sized.
     setInputs({
       x: 0,
@@ -473,6 +478,7 @@
   }
 
   function bind() {
+    $("splitBtn").addEventListener("click", runSplit);
     var dropArea = $("dropArea");
     var input = $("cropInput");
     dropArea.addEventListener("click", function () { input.click(); });
@@ -619,6 +625,161 @@
         $("exportStatus").textContent = err.message;
       }
     });
+  }
+
+
+  // ---- Split a long video into parts (Haroon 2026-12-14) --------
+  // Same job + progress pattern as the Download page: POST starts
+  // a background job, SSE streams progress, polling is the
+  // fallback. Parts are saved server-side in storage/videos/, so
+  // "Use in Shorts Maker" is the same saved_video redirect the
+  // Download page uses. No second upload, no re-download.
+  var splitEventSource = null;
+
+  function fmtHms(seconds) {
+    seconds = Math.max(0, Math.round(seconds || 0));
+    var h = Math.floor(seconds / 3600);
+    var m = Math.floor((seconds % 3600) / 60);
+    var sec = seconds % 60;
+    var mm = h > 0 && m < 10 ? "0" + m : String(m);
+    return (h > 0 ? h + ":" : "") + mm + ":" +
+      (sec < 10 ? "0" : "") + sec;
+  }
+
+  function fmtSize(bytes) {
+    if (!bytes && bytes !== 0) return "";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    if (bytes < 1024 * 1024 * 1024) {
+      return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    }
+    return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  }
+
+  function showSplitProgress(progress, stage) {
+    var pct = Math.round(Math.max(0, Math.min(1, progress || 0)) * 100);
+    $("splitProgressWrap").hidden = false;
+    $("splitProgressFill").style.width = pct + "%";
+    $("splitProgressBar").setAttribute("aria-valuenow", String(pct));
+    if (stage) $("splitProgressStage").textContent = stage;
+  }
+
+  function renderParts(parts) {
+    var list = $("partsList");
+    list.textContent = "";
+    (parts || []).forEach(function (part) {
+      var row = document.createElement("div");
+      row.className = "btn-row";
+      var label = document.createElement("span");
+      label.textContent = "Part " + part.index + " \u2014 " +
+        fmtHms(part.start) + " to " + fmtHms(part.end) + " \u00b7 " +
+        fmtHms(part.duration) + " long" +
+        (part.size_bytes ? " \u00b7 " + fmtSize(part.size_bytes) : "");
+      var download = document.createElement("a");
+      download.className = "btn btn-primary";
+      download.textContent = "Download";
+      download.href = part.download_url || part.url || "#";
+      download.setAttribute("download", part.filename || "");
+      var use = document.createElement("button");
+      use.type = "button";
+      use.className = "btn btn-secondary";
+      use.textContent = "Use in Shorts Maker";
+      use.addEventListener("click", function () {
+        // Same handoff as the Download page: main page reads
+        // ?saved_video= and keeps this part ready for Find Hooks.
+        window.location.href = "/?saved_video=" +
+          encodeURIComponent(part.video_id) + "&name=" +
+          encodeURIComponent(part.filename || part.video_id);
+      });
+      row.appendChild(label);
+      row.appendChild(download);
+      row.appendChild(use);
+      list.appendChild(row);
+    });
+  }
+
+  function handleSplitJobData(data) {
+    if (data.done) {
+      if (splitEventSource) { splitEventSource.close(); splitEventSource = null; }
+      $("splitBtn").disabled = false;
+      $("splitProgressWrap").hidden = true;
+      if (data.error) {
+        $("splitStatus").textContent = data.error;
+        return;
+      }
+      if (data.result) {
+        var parts = data.result.parts || [];
+        $("splitStatus").textContent = parts.length +
+          " part(s) ready. Download a part, or send it to the " +
+          "main page and press Find Hooks there.";
+        renderParts(parts);
+        loadSavedVideos().catch(function () { /* list refresh only */ });
+      }
+      return;
+    }
+    var stage = data.stage || "";
+    if (typeof data.elapsed === "number" && data.elapsed >= 5) {
+      stage += " (" + fmtHms(data.elapsed) + " elapsed)";
+    }
+    if (typeof data.progress === "number") {
+      showSplitProgress(data.progress, stage);
+    } else if (stage) {
+      $("splitProgressStage").textContent = stage;
+    }
+  }
+
+  function pollSplitJob(jobId, tries) {
+    fetch("/api/jobs/" + encodeURIComponent(jobId))
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        handleSplitJobData(data);
+        if (!data.done) {
+          setTimeout(function () { pollSplitJob(jobId, 0); }, 2000);
+        }
+      })
+      .catch(function () {
+        if (tries < 15) {
+          setTimeout(function () { pollSplitJob(jobId, tries + 1); }, 2000);
+          return;
+        }
+        $("splitBtn").disabled = false;
+        $("splitProgressWrap").hidden = true;
+        $("splitStatus").textContent =
+          "Connection to the job was lost. Try again.";
+      });
+  }
+
+  async function runSplit() {
+    if (!state.video) {
+      $("splitStatus").textContent = "Pick a video in Step 1 first.";
+      return;
+    }
+    var minutes = parseInt($("partMinutes").value, 10) || 30;
+    $("splitBtn").disabled = true;
+    $("partsList").textContent = "";
+    $("splitStatus").textContent = "";
+    showSplitProgress(0.02, "Starting...");
+    try {
+      var data = await postJson("/api/crop/split", {
+        video_id: state.video.id, part_minutes: minutes,
+      });
+      if (!data.job_id) throw new Error("Split failed. Try again.");
+      splitEventSource = new EventSource(
+        "/api/jobs/" + encodeURIComponent(data.job_id) + "/events");
+      splitEventSource.onmessage = function (event) {
+        var payload;
+        try { payload = JSON.parse(event.data); } catch (e) { return; }
+        handleSplitJobData(payload);
+      };
+      splitEventSource.onerror = function () {
+        // Stream dropped: the job is probably still running.
+        if (splitEventSource) { splitEventSource.close(); splitEventSource = null; }
+        pollSplitJob(data.job_id, 0);
+      };
+    } catch (err) {
+      $("splitBtn").disabled = false;
+      $("splitProgressWrap").hidden = true;
+      $("splitStatus").textContent = err.message || "Split failed. Try again.";
+    }
   }
 
   var geometry = { clampRect: clampRect, moveRect: moveRect,
