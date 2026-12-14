@@ -499,13 +499,33 @@ def rms_per_second(wav_path):
     return windows
 
 
-# Transcription models: tiny is ~4x faster than small on CPU but
-# less accurate, small is best for Urdu / Roman Urdu. Default small.
+# Transcription models: tiny is fastest but less accurate, small
+# is best for Urdu / Roman Urdu. Default is Auto (Haroon
+# 2026-12-14, Find Hooks bohat slow): short videos keep small
+# quality, long videos switch to base so a 1-2 hour video
+# finishes in a sane time. Accurate stays available for anyone
+# who wants small on a long video and accepts the wait.
+AUTO_MODEL_LABEL = "Auto - smart (recommended)"
 TRANSCRIBE_MODELS = {
+    AUTO_MODEL_LABEL: "auto",
     "Fast - tiny (fastest, less accurate)": "tiny",
     "Balanced - base (fast)": "base",
     "Accurate - small (best for Urdu, slowest)": "small",
 }
+# Auto switch point: up to 30 minutes small, longer than that base.
+AUTO_SMALL_MAX_SECONDS = 30 * 60
+
+
+def resolve_model_size(transcribe_model, duration_seconds=None):
+    """UI label (or short id) -> concrete faster-whisper size."""
+    size = TRANSCRIBE_MODELS.get(transcribe_model, transcribe_model)
+    if size not in ("auto", "tiny", "base", "small"):
+        size = "auto"
+    if size == "auto":
+        if duration_seconds and duration_seconds > AUTO_SMALL_MAX_SECONDS:
+            return "base"
+        return "small"
+    return size
 
 
 def _transcript_cache_file(video_path, language, model_size):
@@ -551,7 +571,8 @@ def _fallback_whisper_model(model_size):
     if model_size in _FALLBACK_MODELS:
         return _FALLBACK_MODELS[model_size]
     from faster_whisper import WhisperModel
-    model = WhisperModel(model_size, device="cpu", compute_type="int8")
+    model = WhisperModel(model_size, device="cpu", compute_type="int8",
+                         cpu_threads=max(1, os.cpu_count() or 1))
     _FALLBACK_MODELS[model_size] = model
     return model
 
@@ -577,7 +598,7 @@ def _wav_to_array(wav_path):
 
 
 def transcribe_cached(video_path, language, model_size="small",
-                      progress=None):
+                      progress=None, wav_path=None):
     """Transcribe once, cache per video. Returns (words, note).
     words: list of {"start": float, "end": float, "text": str}.
     Never crashes if Whisper is missing - returns ([], note) instead."""
@@ -601,7 +622,8 @@ def transcribe_cached(video_path, language, model_size="small",
         try:
             words = core_transcribe.transcribe(str(video_path), language,
                                                model_size=model_size,
-                                               progress=progress)
+                                               progress=progress,
+                                               wav_path=wav_path)
             words = [{"start": float(w["start"]), "end": float(w["end"]),
                       "text": str(w["text"])} for w in words]
             _write_cache_atomic(cache_file, {"words": words})
@@ -632,14 +654,24 @@ def transcribe_cached(video_path, language, model_size="small",
             _use_vad = False
         # Extract the WAV first and pass a NumPy array, never the
         # video file path (see _wav_to_array).
-        wav_path = CACHE_DIR / ("fallback_%s.wav" % uuid.uuid4().hex[:8])
+        own_wav = not (wav_path and os.path.isfile(str(wav_path)))
+        if own_wav:
+            wav_path = CACHE_DIR / ("fallback_%s.wav"
+                                    % uuid.uuid4().hex[:8])
         try:
-            extract_wav(video_path, wav_path)
+            if own_wav:
+                extract_wav(video_path, wav_path)
             audio = _wav_to_array(wav_path)
+            # Same fast decode as core.transcribe (beam 1, single
+            # temperature pass, no fallback re-decodes).
+            fast_kwargs = getattr(core_transcribe, "FAST_DECODE_KWARGS",
+                                  {"beam_size": 1, "temperature": 0}) \
+                if core_transcribe is not None else \
+                {"beam_size": 1, "temperature": 0}
             segments, _ = model.transcribe(
                 audio, language=lang, word_timestamps=True,
                 vad_filter=_use_vad,
-                condition_on_previous_text=False)
+                condition_on_previous_text=False, **fast_kwargs)
             words = []
             total_sec = max(1.0, len(audio) / 16000.0)
             for seg in segments:
@@ -652,10 +684,11 @@ def transcribe_cached(video_path, language, model_size="small",
                     words.append({"start": float(w.start), "end": float(w.end),
                                   "text": str(w.word).strip()})
         finally:
-            try:
-                wav_path.unlink(missing_ok=True)
-            except Exception:
-                pass
+            if own_wav:
+                try:
+                    Path(wav_path).unlink(missing_ok=True)
+                except Exception:
+                    pass
         _write_cache_atomic(cache_file, {"words": words})
         return words, note + "Transcribed with faster-whisper (small)."
     except Exception:  # noqa: BLE001 - Whisper download can fail
@@ -1347,6 +1380,13 @@ def _plain_download_reason(service, exc):
     reason shown). Maps yt-dlp's error text to a short reason the
     user can act on. Never includes local paths or the raw text."""
     text = str(exc).lower()
+    # Certificate/SSL first: yt-dlp's generic boilerplate contains
+    # "confirm you are on the latest version", which otherwise
+    # misreports a connection problem as a sign-in wall.
+    if "certificate" in text or "ssl" in text:
+        return ("%s download failed: could not make a secure "
+                "connection to the site. Check your internet "
+                "connection and try again." % service)
     if "private" in text:
         return ("%s download failed: this video is private. "
                 "Use a public video link." % service)
@@ -1370,6 +1410,19 @@ def _plain_download_reason(service, exc):
             or "urlopen" in text or "getaddrinfo" in text:
         return ("%s download failed: could not reach the site. "
                 "Check your internet connection and try again."
+                % service)
+    if "copyright" in text or "blocked" in text or \
+            "not available in your country" in text or \
+            "members-only" in text or "members only" in text or \
+            "join this channel" in text:
+        return ("%s download failed: this video is blocked or "
+                "members-only, so the app cannot download it. "
+                "Try another public video, or upload the file "
+                "instead." % service)
+    if "live" in text and ("not started" in text or
+                            "upcoming" in text):
+        return ("%s download failed: this live video has not "
+                "started yet. Try again after it finishes."
                 % service)
     if "ffmpeg" in text:
         return ("%s download failed: FFmpeg is needed to join "
@@ -1678,7 +1731,7 @@ def _fmt_time(seconds):
 
 # Estimated transcription time as a multiple of video length, on CPU.
 # Measured: tiny ~0.4x, base ~0.8x, small ~1.2x realtime.
-TRANSCRIBE_TIME_FACTOR = {"tiny": 0.4, "base": 0.8, "small": 1.2}
+TRANSCRIBE_TIME_FACTOR = {"tiny": 0.08, "base": 0.18, "small": 0.45}
 
 
 def estimate_time(video_file, transcribe_model, skip_transcription,
@@ -1698,8 +1751,8 @@ def estimate_time(video_file, transcribe_model, skip_transcription,
     if skip_transcription:
         transcribe_sec = 2
     else:
-        model_size = TRANSCRIBE_MODELS.get(transcribe_model, "small")
-        factor = TRANSCRIBE_TIME_FACTOR.get(model_size, 1.2)
+        model_size = resolve_model_size(transcribe_model, duration)
+        factor = TRANSCRIBE_TIME_FACTOR.get(model_size, 0.55)
         transcribe_sec = int(duration * factor) + 10
     if clip_duration == "15 seconds":
         clip_len = 15.0
@@ -1747,7 +1800,7 @@ def _completion_line(status):
 def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       clip_duration="30 seconds", custom_duration=None,
                       platform="YouTube Shorts",
-                      transcribe_model="Accurate - small (best for Urdu, slowest)",
+                      transcribe_model=AUTO_MODEL_LABEL,
                       skip_transcription=False,
                       progress=_DEFAULT_PROGRESS):
     """Step 1: get the video, probe it, transcribe once and cache, score.
@@ -1757,7 +1810,9 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
     for that platform. Transcription is the slow step on CPU: tiny
     is ~4x faster than small, small is best for Urdu. Skip
     transcription = audio-only hook scoring, seconds not minutes."""
-    model_size = TRANSCRIBE_MODELS.get(transcribe_model, "small")
+    # Concrete size is resolved after probing the duration, so
+    # Auto can pick small for short and base for long videos.
+    model_size = resolve_model_size(transcribe_model)
     started = time.time()
     state = {"video": None, "words": [], "candidates": [], "transcript": ""}
     try:
@@ -1876,6 +1931,8 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         if info["duration"] <= 0:
             return (state, "Error: could not read the video duration.",
                     [], "", None, "Could not read this video.")
+        model_size = resolve_model_size(transcribe_model,
+                                        info["duration"])
         _progress(progress, 0.10, "Audio extract ho raha hai...")
         # Unique WAV per run: the old fixed <stem>.wav meant two
         # Find Hooks runs on same-named videos overwrote each
@@ -1909,7 +1966,7 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                           % int(frac * 100))
             words, note = transcribe_cached(
                 video_path, language, model_size,
-                progress=_transcribe_progress)
+                progress=_transcribe_progress, wav_path=wav_path)
             _progress(progress, 0.70, "Transcription complete. "
                                        "Hooks score ho rahe hain...")
         candidates = score_clips(info["duration"], rms, words,
@@ -2902,7 +2959,7 @@ def build_demo():
                         label="Video language")
                     transcribe_model = gr.Dropdown(
                         choices=list(TRANSCRIBE_MODELS.keys()),
-                        value="Accurate - small (best for Urdu, slowest)",
+                        value=AUTO_MODEL_LABEL,
                         label="Transcription speed (processing slow? choose Fast)",
                         info="Tiny is about 4x faster on CPU but less "
                              "accurate. Small is best for Urdu. First run on "
