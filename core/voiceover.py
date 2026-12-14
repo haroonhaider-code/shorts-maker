@@ -60,6 +60,13 @@ CURATED_VOICES = [
      "lang": "ur-PK"},
     {"name": "ur-PK-AsadNeural", "label": "Asad - Urdu (male)",
      "lang": "ur-PK"},
+    # Role voices (verified live 2026-12-14): Ana is Edge's
+    # child voice; Christopher is the deep male used for the
+    # Man / Old Man roles.
+    {"name": "en-US-AnaNeural", "label": "Ana - English (child)",
+     "lang": "en-US"},
+    {"name": "en-US-ChristopherNeural",
+     "label": "Christopher - English (US, male)", "lang": "en-US"},
 ]
 
 MAX_SCRIPT_CHARS = 2000
@@ -141,7 +148,8 @@ async def fetch_live_voices():
     return [str(v.get("ShortName", "")) for v in voices if v.get("ShortName")]
 
 
-async def generate_voiceover(text, voice, out_path, timeout=120):
+async def generate_voiceover(text, voice, out_path, timeout=120,
+                             pitch="+0Hz", rate="+0%"):
     """Synthesise text to an MP3 file with free Edge TTS.
 
     text: the script (validated first, see validate_script).
@@ -168,7 +176,8 @@ async def generate_voiceover(text, voice, out_path, timeout=120):
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     proxy = (os.environ.get("https_proxy")
              or os.environ.get("HTTPS_PROXY") or None)
-    communicate = edge_tts.Communicate(str(text), voice, proxy=proxy)
+    communicate = edge_tts.Communicate(
+        str(text), voice, proxy=proxy, pitch=pitch, rate=rate)
     try:
         await asyncio.wait_for(communicate.save(out_path), timeout=timeout)
     except asyncio.TimeoutError:
@@ -189,3 +198,348 @@ async def generate_voiceover(text, voice, out_path, timeout=120):
 def new_voiceover_path():
     """A fresh MP3 path in storage/voiceovers/ for one synthesis."""
     return str(voiceover_storage_dir() / ("%s.mp3" % uuid.uuid4().hex[:12]))
+
+
+# ---------------------------------------------------------------------------
+# Multi-role voiceover: one script, different voices per role.
+# Haroon's request (2026-12-14): a single voiceover script can
+# contain a child, a man, an old man and a woman talking. Lines
+# start with a role tag, e.g. "[Child] Papa, look at this!" or
+# Roman Urdu "[Bacha] Papa, ye dekho!". Untagged lines use the
+# narrator voice the user picked. Each role segment is spoken by
+# its own free Edge TTS voice (pitch/rate adjusted where Edge has
+# no exact voice), then segments are joined in script order with
+# a short pause into ONE voiceover track. Captions use the spoken
+# text only, never the tags. Create page only, like the rest of
+# this module; the main page stays original-voice-only.
+# ---------------------------------------------------------------------------
+
+import re
+import shutil
+import subprocess
+import tempfile
+
+# Canonical roles, in UI order. "narrator" is untagged lines.
+ROLES = ("child", "man", "old_man", "woman")
+
+ROLE_LABELS = {
+    "child": "Child",
+    "man": "Man",
+    "old_man": "Old Man",
+    "woman": "Woman",
+    "narrator": "Narrator",
+}
+
+# Tag spellings accepted in a script (lowercase, spaces folded).
+# English + Roman Urdu, so Haroon can write either way.
+ROLE_TAG_ALIASES = {
+    "child": "child", "kid": "child", "boy": "child",
+    "girl": "child", "bacha": "child", "bachi": "child",
+    "bachcha": "child",
+    "man": "man", "aadmi": "man", "admi": "man", "mard": "man",
+    "father": "man", "papa": "man", "bhai": "man",
+    "old man": "old_man", "oldman": "old_man", "budha": "old_man",
+    "boorha": "old_man", "buzurg": "old_man", "dada": "old_man",
+    "nana": "old_man", "grandfather": "old_man",
+    "woman": "woman", "female": "woman", "aurat": "woman",
+    "lady": "woman", "mother": "woman", "mama": "woman",
+    "ammi": "woman", "behen": "woman",
+    "narrator": "narrator", "raavi": "narrator",
+}
+
+# Default voice per role. All names verified live via
+# fetch_live_voices() (310 voices, 2026-12-14): en-US-AnaNeural
+# is Edge's child voice; ur-PK has only Asad (male) and Uzma
+# (female), so Urdu child/old-man reuse them with pitch/rate.
+# pitch/rate are edge-tts Communicate arguments.
+ROLE_VOICE_DEFAULTS = {
+    "ur": {
+        "child": {"voice": "ur-PK-UzmaNeural",
+                  "pitch": "+18Hz", "rate": "+0%"},
+        "man": {"voice": "ur-PK-AsadNeural",
+                "pitch": "+0Hz", "rate": "+0%"},
+        "old_man": {"voice": "ur-PK-AsadNeural",
+                    "pitch": "-12Hz", "rate": "-10%"},
+        "woman": {"voice": "ur-PK-UzmaNeural",
+                  "pitch": "+0Hz", "rate": "+0%"},
+    },
+    "en": {
+        "child": {"voice": "en-US-AnaNeural",
+                  "pitch": "+0Hz", "rate": "+0%"},
+        "man": {"voice": "en-US-ChristopherNeural",
+                "pitch": "+0Hz", "rate": "+0%"},
+        "old_man": {"voice": "en-US-ChristopherNeural",
+                    "pitch": "-10Hz", "rate": "-10%"},
+        "woman": {"voice": "en-US-AriaNeural",
+                  "pitch": "+0Hz", "rate": "+0%"},
+    },
+}
+
+# Pause between two speakers, seconds. Small and natural.
+ROLE_PAUSE_SECONDS = 0.4
+SENTENCE_PAUSE_SECONDS = 0.25
+
+# Voice styles (Create page). "normal" is the default and
+# changes nothing. "islamic" (Haroon, 2026-12-14: "1 islamic
+# voice over bi add krna lzmi"): respectful, soft, slow,
+# reverent delivery for hadith / Islamic scripts. Narrator
+# becomes the deep Urdu male neural voice (ur-PK-AsadNeural,
+# verified live; ur-PK has one male and one female voice),
+# everything slows down, and pauses between lines grow.
+# Role voices stay, only calmer. Free Edge TTS only.
+VOICE_STYLES = ("normal", "islamic")
+ISLAMIC_NARRATOR = {"voice": "ur-PK-AsadNeural",
+                    "pitch": "-5Hz", "rate": "-15%"}
+ISLAMIC_RATE_SHIFT = -15  # percent, applied to every role
+ISLAMIC_ROLE_PAUSE = 0.6
+ISLAMIC_SENTENCE_PAUSE = 0.45
+
+
+def _shift_rate(rate, shift):
+    try:
+        value = int(str(rate).replace("%", "").replace("+", ""))
+    except ValueError:
+        value = 0
+    value = max(-50, min(50, value + shift))
+    return "%+d%%" % value
+
+_TAG_RE = re.compile(
+    r"\*{0,2}\[\s*([A-Za-z][A-Za-z ]{0,20}?)\s*\]\*{0,2}\s*:?\s*")
+
+
+def _canonical_role(tag):
+    key = " ".join(str(tag or "").split()).strip().lower()
+    return ROLE_TAG_ALIASES.get(key)
+
+
+def parse_role_script(script):
+    """Split a script into [(role, spoken_text)] in script order.
+
+    A role tag like [Child] or [Budha] starts a new segment;
+    text before the first tag (or a script with no tags) is the
+    narrator. Unknown bracket text like [music] is NOT a role
+    tag: it stays in the spoken text untouched. Empty segments
+    are dropped; neighbouring segments of the same role merge.
+    """
+    text = str(script or "")
+    segments = []
+    role = "narrator"
+    pos = 0
+    for match in _TAG_RE.finditer(text):
+        canonical = _canonical_role(match.group(1))
+        if canonical is None:
+            continue
+        chunk = text[pos:match.start()].strip()
+        if chunk:
+            segments.append((role, chunk))
+        role = canonical
+        pos = match.end()
+    chunk = text[pos:].strip()
+    if chunk:
+        segments.append((role, chunk))
+    merged = []
+    for seg_role, seg_text in segments:
+        if merged and merged[-1][0] == seg_role:
+            merged[-1] = (seg_role, merged[-1][1] + " " + seg_text)
+        else:
+            merged.append((seg_role, seg_text))
+    return merged
+
+
+def has_role_tags(script):
+    """True when the script uses at least one known role tag."""
+    return any(_canonical_role(m.group(1)) is not None
+               for m in _TAG_RE.finditer(str(script or "")))
+
+
+def strip_role_tags(script):
+    """The spoken text only, tags removed (for captions/scenes)."""
+    return " ".join(text for _role, text in parse_role_script(script))
+
+
+def script_language(script, narrator_voice=""):
+    """'ur' for Urdu scripts, else 'en'.
+
+    Urdu script characters decide first; otherwise the narrator
+    voice the user picked (ur-* means they want Urdu voices, e.g.
+    Roman Urdu script read by an Urdu voice); else English.
+    """
+    if re.search(r"[؀-ۿ]", str(script or "")):
+        return "ur"
+    if str(narrator_voice or "").lower().startswith("ur-"):
+        return "ur"
+    return "en"
+
+
+def resolve_role_voice(role, language, overrides=None):
+    """{voice, pitch, rate} for one role.
+
+    overrides: optional {role: voice ShortName} from the UI
+    dropdowns. An override replaces the voice but keeps the
+    role's pitch/rate character (a child still sounds young).
+    Unknown roles/voices fall back to the defaults.
+    """
+    lang = "ur" if language == "ur" else "en"
+    default = ROLE_VOICE_DEFAULTS[lang].get(
+        role, {"voice": "en-US-AriaNeural",
+               "pitch": "+0Hz", "rate": "+0%"})
+    result = dict(default)
+    override = (overrides or {}).get(role)
+    if override and override in voice_names():
+        result["voice"] = override
+    return result
+
+
+def role_voice_defaults(language="en"):
+    """UI-ready default mapping for one language."""
+    lang = "ur" if language == "ur" else "en"
+    return {role: dict(ROLE_VOICE_DEFAULTS[lang][role])
+            for role in ROLES}
+
+
+def _join_segments(segment_paths, out_path, pauses=None):
+    """Join segment MP3s in order with a short pause between
+    speakers (or sentences), using FFmpeg (already required by
+    the app). pauses[i] is the silence before segment i+1."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError(
+            "FFmpeg is needed to join the role voices. "
+            "Restart Shorts Maker so it can install FFmpeg, "
+            "then try again.")
+    with tempfile.TemporaryDirectory() as tmp:
+        list_path = Path(tmp) / "segments.txt"
+        lines = []
+        for index, path in enumerate(segment_paths):
+            if index:
+                pause = (pauses[index - 1] if pauses
+                         and index - 1 < len(pauses)
+                         else ROLE_PAUSE_SECONDS)
+                silence = Path(tmp) / ("pause%d.mp3" % index)
+                subprocess.run(
+                    [ffmpeg, "-y", "-v", "error", "-f", "lavfi",
+                     "-i", "anullsrc=r=24000:cl=mono",
+                     "-t", str(pause),
+                     "-c:a", "libmp3lame", str(silence)],
+                    check=True, timeout=60)
+                lines.append("file '%s'" % silence)
+            lines.append("file '%s'" % Path(path).resolve())
+        list_path.write_text("\n".join(lines), encoding="utf-8")
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [ffmpeg, "-y", "-v", "error", "-f", "concat",
+             "-safe", "0", "-i", str(list_path),
+             "-c:a", "libmp3lame", str(out_path)],
+            check=True, timeout=300)
+    if not Path(out_path).is_file() or Path(out_path).stat().st_size == 0:
+        raise RuntimeError(
+            "Voiceover failed - the role voices could not be "
+            "joined. Try again.")
+    return str(out_path)
+
+
+# Symbols Edge TTS mangles or reads out loud badly. Religious
+# ligatures become their spoken words; decoration is dropped.
+_SPOKEN_REPLACEMENTS = (
+    ("ﷺ", " صلی اللہ علیہ وسلم "),
+    ("ﷻ", " جل جلالہ "),
+    ("…", "."),
+    ("...", "."),
+)
+
+
+def clean_spoken_text(text):
+    """Make script text speak naturally.
+
+    Drops emojis/markdown/decoration TTS would mangle, collapses
+    repeated !! / ?? (one mark keeps the intonation, three sound
+    robotic), and turns religious ligatures into spoken words.
+    Urdu punctuation (۔ ، ؟) is kept: Urdu voices pause on it.
+    """
+    cleaned = str(text or "")
+    for symbol, spoken in _SPOKEN_REPLACEMENTS:
+        cleaned = cleaned.replace(symbol, spoken)
+    cleaned = re.sub(r"[*#_~`>|\\]", " ", cleaned)
+    cleaned = re.sub(
+        r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]", " ",
+        cleaned)
+    cleaned = re.sub(r"([!?؟])\1+", r"\1", cleaned)
+    cleaned = re.sub(r"\s+([,.!?؟،۔])", r"\1", cleaned)
+    return " ".join(cleaned.split()).strip()
+
+
+def split_sentences(text):
+    """Sentences for one-by-one synthesis, so intonation resets
+    naturally instead of one flat run. Urdu full stop included."""
+    parts = re.split(r"(?<=[.!?؟۔])\s+", str(text or "").strip())
+    return [part.strip() for part in parts if part.strip()]
+
+
+async def generate_role_voiceover(script, narrator_voice, out_path,
+                                  role_voices=None, timeout=120,
+                                  style="normal"):
+    """Synthesise a (possibly multi-role) script to one MP3.
+
+    No role tags: exactly the old single-voice behaviour.
+    With tags: each segment is spoken by its role voice in
+    script order and joined with a short pause. role_voices is
+    an optional {role: voice ShortName} override map from the
+    UI. Raises ValueError/RuntimeError with plain messages.
+    """
+    error = validate_script(script)
+    if error is not None:
+        raise ValueError(error)
+    if narrator_voice not in voice_names():
+        raise ValueError("Unknown voice: " + str(narrator_voice))
+    segments = parse_role_script(script)
+    if not segments:
+        raise ValueError("Write a script first.")
+    islamic = str(style or "normal").strip().lower() == "islamic"
+    language = script_language(script, narrator_voice)
+    # Sentence-by-sentence synthesis: intonation resets per
+    # sentence and real pauses sit between sentences and role
+    # changes, instead of one flat robotic run. edge-tts takes
+    # no raw SSML (it escapes the text), so pitch/rate per role
+    # plus these pauses are the naturalness levers available.
+    units = []  # (text, spec, pause_before)
+    for role, text in segments:
+        if role == "narrator":
+            spec = (dict(ISLAMIC_NARRATOR) if islamic else
+                    {"voice": narrator_voice,
+                     "pitch": "+0Hz", "rate": "+0%"})
+        else:
+            spec = resolve_role_voice(
+                role, "ur" if islamic else language, role_voices)
+            if islamic:
+                spec["rate"] = _shift_rate(
+                    spec["rate"], ISLAMIC_RATE_SHIFT)
+        sentences = split_sentences(clean_spoken_text(text))
+        for sentence_index, sentence in enumerate(sentences):
+            if islamic:
+                pause = (ISLAMIC_ROLE_PAUSE if sentence_index == 0
+                         else ISLAMIC_SENTENCE_PAUSE)
+            else:
+                pause = (ROLE_PAUSE_SECONDS if sentence_index == 0
+                         else SENTENCE_PAUSE_SECONDS)
+            units.append((sentence, spec, pause))
+    if not units:
+        raise ValueError("Write a script first.")
+    if len(units) == 1:
+        sentence, spec, _pause = units[0]
+        return await generate_voiceover(
+            sentence, spec["voice"], out_path, timeout=timeout,
+            pitch=spec["pitch"], rate=spec["rate"])
+    segment_paths = []
+    pauses = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for index, (sentence, spec, pause) in enumerate(units):
+            if index:
+                pauses.append(pause)
+            seg_path = str(Path(tmp) / ("segment%d.mp3" % index))
+            await generate_voiceover(
+                sentence, spec["voice"], seg_path,
+                timeout=timeout, pitch=spec["pitch"],
+                rate=spec["rate"])
+            segment_paths.append(seg_path)
+        return _join_segments(segment_paths, out_path,
+                              pauses=pauses)
