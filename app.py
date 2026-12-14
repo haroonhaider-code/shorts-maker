@@ -1380,15 +1380,155 @@ def _plain_download_reason(service, exc):
             "video file instead." % service)
 
 
-def download_video_url(url, progress=None):
+# Sleep between download retries; tests replace it with a no-op.
+_DOWNLOAD_SLEEP = None
+
+
+def _download_sleep(seconds):
+    if _DOWNLOAD_SLEEP is not None:
+        _DOWNLOAD_SLEEP(seconds)
+        return
+    import time as _time
+    _time.sleep(seconds)
+
+
+def _is_transient_download_error(exc):
+    text = str(exc).lower()
+    return any(k in text for k in (
+        "timed out", "timeout", "network", "connection", "urlopen",
+        "getaddrinfo", "temporary", "503", "502", "429",
+        "eof occurred", "reset by peer"))
+
+
+def _format_selectors(service, format_choice):
+    """Ordered yt-dlp format selectors, best first (Haroon
+    2026-12-14: "download lazmi" - a missing format or a failed
+    merge must fall back, never kill the download)."""
+    choice = str(format_choice or "best").strip().lower()
+    if choice == "mp3":
+        return ["ba/b"]
+    if service != "YouTube":
+        return ["b[ext=mp4]/b", "b"]
+    if choice.isdigit():
+        h = int(choice)
+        return [
+            "bv*[height<=%d][ext=mp4]+ba[ext=m4a]/"
+            "b[height<=%d][ext=mp4]" % (h, h),
+            "bv*[height<=%d]+ba/b[height<=%d]" % (h, h),
+            "b[height<=%d]/b" % h,
+            "b",
+        ]
+    return [
+        "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
+        "bv*+ba/b",
+        "b",
+        "bv*[height<=720]+ba/b[height<=720]/b[height<=480]/b",
+    ]
+
+
+# Public, no-login YouTube player clients tried when the default
+# client hits a bot/sign-in/format wall. No cookies, ever.
+_YOUTUBE_PLAYER_CLIENTS = [None, ["tv_embedded"], ["android"],
+                           ["ios"], ["web_safari"]]
+
+
+def _download_attempts(service, format_choice):
+    """(selector, player_client) attempts in order."""
+    selectors = _format_selectors(service, format_choice)
+    attempts = [(sel, None) for sel in selectors]
+    if service == "YouTube":
+        for client in _YOUTUBE_PLAYER_CLIENTS[1:]:
+            attempts.append((selectors[0], client))
+            attempts.append(("b", client))
+    return attempts
+
+
+def fetch_video_info(url):
+    """SaveFrom-style step 1: title/thumbnail/duration + the
+    quality choices actually available. Same strict allowlist,
+    public only. Raises ValueError with a plain reason."""
+    url = (url or "").strip()
+    service = _download_service(url)
+    if service is None:
+        raise ValueError(DOWNLOAD_LINK_ERROR)
+    try:
+        import yt_dlp
+    except Exception:
+        raise ValueError("Video download is not available in this "
+                         "build. Upload a video file instead.")
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
+            "socket_timeout": 30, "skip_download": True}
+    if service == "YouTube":
+        js_runtime = _find_js_runtime()
+        if js_runtime is not None:
+            opts["js_runtimes"] = {js_runtime[0]:
+                                   {"path": js_runtime[1]}}
+    info = None
+    last_exc = None
+    clients = (_YOUTUBE_PLAYER_CLIENTS if service == "YouTube"
+               else [None])
+    for client in clients:
+        attempt_opts = dict(opts)
+        if client:
+            attempt_opts["extractor_args"] = {
+                "youtube": {"player_client": client}}
+        try:
+            with yt_dlp.YoutubeDL(attempt_opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+            break
+        except Exception as exc:  # noqa: BLE001 - try next client
+            last_exc = exc
+            if not _is_transient_download_error(exc) and \
+                    client is clients[-1]:
+                break
+    if not info:
+        raise ValueError(_plain_download_reason(service, last_exc))
+    formats = info.get("formats") or []
+    heights = {}
+    audio_size = 0
+    for fmt in formats:
+        size = fmt.get("filesize") or fmt.get("filesize_approx") or 0
+        if fmt.get("vcodec") in (None, "none"):
+            audio_size = max(audio_size, size)
+            continue
+        h = fmt.get("height")
+        if h:
+            heights[h] = max(heights.get(h, 0), size)
+    options = [{"choice": "best", "label": "MP4 - Best quality",
+                "height": max(heights) if heights else None,
+                "size_bytes": (max(heights.values()) + audio_size)
+                if heights else None}]
+    for h in sorted(heights, reverse=True):
+        if h == max(heights):
+            continue
+        options.append({
+            "choice": str(h), "label": "MP4 - %dp" % h,
+            "height": h,
+            "size_bytes": (heights[h] + audio_size) or None})
+    options.append({"choice": "mp3", "label": "MP3 - Audio only",
+                    "height": None,
+                    "size_bytes": audio_size or None})
+    return {
+        "service": service,
+        "title": info.get("title") or "Video",
+        "duration": info.get("duration"),
+        "thumbnail": info.get("thumbnail"),
+        "uploader": info.get("uploader") or info.get("channel"),
+        "options": options,
+    }
+
+
+def download_video_url(url, progress=None, format_choice=None):
     """Download a YouTube / Snapchat Spotlight / TikTok / Pinterest
     URL with yt-dlp, only for own / permitted videos. Returns the
     local path, or raises ValueError with a clear message.
-    Snapchat, TikTok and Pinterest files are the original CDN
-    file, normally without the app watermark. progress, when
-    given, is called as progress(fraction, stage_text) while
-    downloading, so the page shows movement instead of looking
-    stuck (Haroon 2026-12-13)."""
+
+    Failure-proof (Haroon 2026-12-14: "error jo bi ayaa us ko solve
+    kr ka download lazmi kerha"): format fallback chain, alternate
+    public YouTube player clients on bot/sign-in walls, retries
+    with backoff on transient errors, resume of partial files.
+    Only private / login-only videos still cannot download.
+    progress(fraction, stage) shows movement while downloading."""
     url = (url or "").strip()
     if not url:
         raise ValueError("Please paste a YouTube, Snapchat "
@@ -1397,29 +1537,17 @@ def download_video_url(url, progress=None):
     service = _download_service(url)
     if service is None:
         raise ValueError(DOWNLOAD_LINK_ERROR)
-    # Use the yt_dlp Python package as a library, never the yt-dlp
-    # executable: the PyInstaller bundle ships the package (spec
-    # hiddenimports) but no yt-dlp.exe, so looking for the executable
-    # made every YouTube download fail in the installed app with
-    # "yt-dlp is not installed yet" (Haroon's laptop, 2026-12-11).
     try:
         import yt_dlp
     except Exception:
         raise ValueError("Video download is not available in this "
                          "build. Upload a video file instead.")
-    # Unique name per download: the old fixed "downloaded.%(ext)s"
-    # meant two downloads raced on the same file, and a second
-    # download silently replaced the video a first run was still
-    # processing.
-    token = uuid.uuid4().hex[:8]
-    out_path = STORAGE_DIR / ("downloaded_%s.%%(ext)s" % token)
+    choice = str(format_choice or "best").strip().lower()
+    if choice not in ("best", "mp3") and not (
+            choice.isdigit() and 144 <= int(choice) <= 4320):
+        choice = "best"
+    js_name = js_path = None
     if service == "YouTube":
-        # Newer yt-dlp needs a JavaScript runtime for YouTube
-        # extraction (deno by default). Without one it only warns
-        # and then fails, so detect the runtime first and say
-        # plainly what is missing. Snapchat Spotlight and TikTok
-        # extraction do not need a JS runtime, so they are not
-        # blocked when Deno is missing.
         js_runtime = _find_js_runtime()
         if js_runtime is None:
             raise ValueError(
@@ -1428,78 +1556,111 @@ def download_video_url(url, progress=None):
                 "then restart Shorts Maker, or upload a video file "
                 "instead.")
         js_name, js_path = js_runtime
-        # Format fallback chain (Haroon 2026-12-13): the old
-        # mp4-only selector failed outright when YouTube offered
-        # no mp4/m4a pair for a video. Prefer mp4, then any
-        # best video+audio (merged to mp4), then best single.
+    token = uuid.uuid4().hex[:12]
+    out_path = STORAGE_DIR / ("downloaded_%s.%%(ext)s" % token)
+
+    def _hook(status):
+        try:
+            if status.get("status") == "downloading":
+                total = (status.get("total_bytes")
+                         or status.get("total_bytes_estimate"))
+                done = status.get("downloaded_bytes") or 0
+                if total:
+                    frac = min(0.95, done / float(total))
+                    progress(0.02 + 0.20 * frac,
+                             "Downloading video... %d%%"
+                             % int(frac * 100))
+                else:
+                    progress(0.05, "Downloading video...")
+            elif status.get("status") == "finished":
+                progress(0.22, "Download complete. "
+                               "Checking video...")
+        except Exception:
+            pass
+
+    def _opts(selector, client):
         opts = {
-            "format": ("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/"
-                       "bv*+ba/b"),
+            "format": selector,
             "merge_output_format": "mp4",
             "outtmpl": str(out_path),
-            "js_runtimes": {js_name: {"path": js_path}},
+            "noplaylist": True,
+            "max_filesize": 500 * 1024 * 1024,
+            "socket_timeout": 30,
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "retries": 5,
+            "fragment_retries": 5,
+            "continuedl": True,
         }
-    else:
-        # Snapchat Spotlight / TikTok / Pinterest: one combined
-        # MP4 file, no separate audio merge and no JS runtime
-        # needed.
-        opts = {
-            "format": "b[ext=mp4]/b",
-            "outtmpl": str(out_path),
-        }
-    opts.update({
-        "noplaylist": True,
-        "max_filesize": 500 * 1024 * 1024,
-        "socket_timeout": 30,
-        "quiet": True,
-        "no_warnings": True,
-        "noprogress": True,
-        # Retries: one dropped connection should not kill the
-        # whole download.
-        "retries": 3,
-        "fragment_retries": 3,
-    })
-    # yt-dlp merges video+audio with FFmpeg; in the frozen app
-    # FFmpeg may not be on PATH yet (installer just added it), so
-    # point yt-dlp at the same known-folders result the rest of
-    # the app uses.
-    ffmpeg_dir = find_ffmpeg_dir()
-    if ffmpeg_dir:
-        opts["ffmpeg_location"] = ffmpeg_dir
+        if js_name:
+            opts["js_runtimes"] = {js_name: {"path": js_path}}
+        if client:
+            opts["extractor_args"] = {
+                "youtube": {"player_client": client}}
+        ffmpeg_dir = find_ffmpeg_dir()
+        if ffmpeg_dir:
+            opts["ffmpeg_location"] = ffmpeg_dir
+        if choice == "mp3":
+            opts["postprocessors"] = [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }]
+        if progress is not None:
+            opts["progress_hooks"] = [_hook]
+        return opts
+
+    def _found():
+        for ext in (".mp3", ".mp4", ".mkv", ".webm", ".mov"):
+            cand = STORAGE_DIR / ("downloaded_%s%s" % (token, ext))
+            if cand.exists() and cand.stat().st_size > 0:
+                return str(cand)
+        return None
+
     if progress is not None:
-        def _hook(status):
-            try:
-                if status.get("status") == "downloading":
-                    total = (status.get("total_bytes")
-                             or status.get("total_bytes_estimate"))
-                    done = status.get("downloaded_bytes") or 0
-                    if total:
-                        frac = min(0.95, done / float(total))
-                        progress(0.02 + 0.20 * frac,
-                                 "Downloading video... %d%%"
-                                 % int(frac * 100))
-                    else:
-                        progress(0.05, "Downloading video...")
-                elif status.get("status") == "finished":
-                    progress(0.22, "Download complete. "
-                                   "Checking video...")
-            except Exception:
-                pass
-        opts["progress_hooks"] = [_hook]
         progress(0.02, "Downloading video...")
+    last_exc = None
+    attempts = _download_attempts(service, choice)
+    for index, (selector, client) in enumerate(attempts):
+        for retry in range(3):
+            try:
+                with yt_dlp.YoutubeDL(
+                        _opts(selector, client)) as ydl:
+                    ydl.download([url])
+                found = _found()
+                if found:
+                    return found
+                raise RuntimeError("no video file was found")
+            except Exception as exc:  # noqa: BLE001 - fallback chain
+                last_exc = exc
+                text = str(exc).lower()
+                if "private" in text:
+                    # No fallback can open a private video.
+                    _clean_partials(token)
+                    raise ValueError(
+                        _plain_download_reason(service, exc))
+                if _is_transient_download_error(exc) and retry < 2:
+                    if progress is not None:
+                        progress(0.05, "Connection dropped. "
+                                       "Trying again...")
+                    _download_sleep(2 * (retry + 1))
+                    continue
+                break
+        if progress is not None and index < len(attempts) - 1:
+            progress(0.05, "That way did not work. "
+                           "Trying another way...")
+    _clean_partials(token)
+    raise ValueError(_plain_download_reason(service, last_exc))
+
+
+def _clean_partials(token):
+    """Remove partial download files after final failure."""
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([url])
-    except Exception as exc:
-        # DownloadError text can contain local paths; map it to a
-        # plain reason instead of showing it raw.
-        raise ValueError(_plain_download_reason(service, exc))
-    for ext in (".mp4", ".mkv", ".webm", ".mov"):
-        cand = STORAGE_DIR / ("downloaded_%s%s" % (token, ext))
-        if cand.exists():
-            return str(cand)
-    raise ValueError("%s download finished but no video file was "
-                     "found." % service)
+        for path in STORAGE_DIR.glob("downloaded_%s*" % token):
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def download_youtube(url):
