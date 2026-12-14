@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Maker — Doodle</title>
+<meta name="description" content="Song clip in, doodle lyric video out: words appear one by one with the song. Free and local.">
+<link rel="icon" href="favicon.ico?v=20261214h" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261214h">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Same typography as the main page: Outfit for headings/logo,
+     Plus Jakarta Sans for body/UI. Google Fonts is progressive
+     enhancement only — system-ui fallback keeps the page working
+     offline. Only these two font families, nothing else. -->
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=20261214h">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <img src="logo.png?v=20261214h" alt="" width="41" height="40">
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Shorts Maker</span>
+        <span class="brand-tagline">Free, local, no paid API</span>
+      </span>
+      <span class="free-badge">FREE</span>
+    </div>
+    <nav class="page-nav" aria-label="Pages">
+      <a href="/">Dashboard</a>
+      <a href="/main">Main</a>
+      <a href="/download">Download</a>
+      <a href="/create">Create</a>
+      <a href="/islamic">Islamic</a>
+      <a href="/doodle" class="current" aria-current="page">Doodle</a>
+      <a href="/batch">Batch</a>
+      <a href="/crop">Crop</a>
+      <a href="/history">History</a>
+      <a href="/settings">Settings</a>
+      <a href="/user-guide.pdf" target="_blank" rel="noopener">User Guide</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page doodle-page">
+
+  <div class="page-intro">
+    <h1>Doodle</h1>
+    <p class="hero-sub">Upload a song clip. Lyrics appear word by word with the song, cute doodle drawing changes every line. Bas song clip upload karo, video tayyar.</p>
+  </div>
+
+  <section class="card" aria-labelledby="doodle-step1">
+    <h2 id="doodle-step1">1. Song clip</h2>
+    <div class="field">
+      <label for="doodleFile">Song clip (audio or video)</label>
+      <input type="file" id="doodleFile" accept="audio/*,video/*">
+      <p class="hint">Chhota clip best hai, 15-60 second. Original awaz hi video mein chalegi.</p>
+    </div>
+    <div class="field">
+      <label for="doodleLanguage">Song language</label>
+      <select id="doodleLanguage">
+        <option value="auto">Auto</option>
+        <option value="ur">Urdu</option>
+        <option value="hi">Hindi</option>
+        <option value="en">English</option>
+      </select>
+    </div>
+    <button type="button" class="btn btn-primary" id="doodleLyricsBtn">Get Lyrics</button>
+    <div class="progress-wrap" id="doodleProgressWrap" hidden>
+      <div class="progress-track" id="doodleProgressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Doodle progress">
+        <div class="progress-fill" id="doodleProgressFill"></div>
+      </div>
+      <p class="progress-stage" id="doodleProgressStage"></p>
+    </div>
+    <div class="status-box" id="doodleStatus" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card" id="doodleEditCard" aria-labelledby="doodle-step2" hidden>
+    <h2 id="doodle-step2">2. Style and lines</h2>
+    <div class="field">
+      <label for="doodleTemplate">Style</label>
+      <select id="doodleTemplate">
+        <option value="doodle_paper">Doodle Paper - paper strip, ink doodle</option>
+        <option value="blob_shayari">Blob Shayari - white blob, big words</option>
+        <option value="kinetic_type">Kinetic Type - poster words, corner doodle</option>
+        <option value="couple_cartoon">Couple Cartoon - chibi boy and girl</option>
+        <option value="typography_collage">Typography Collage - sticker and word collage</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="doodleSize">Size</label>
+      <select id="doodleSize">
+        <option value="">Style default</option>
+        <option value="9:16">9:16 vertical (1080x1920)</option>
+        <option value="1:1">1:1 square (1080x1080)</option>
+        <option value="16:9">16:9 landscape (1920x1080)</option>
+      </select>
+    </div>
+    <p class="hint">Har line ki spelling theek kar sakte ho, drawing pose bhi badal sakte ho. Words song ke saath ek ek karke aayenge.</p>
+    <div id="doodleLines"></div>
+    <button type="button" class="btn btn-primary" id="doodleExportBtn">Make Doodle Video</button>
+  </section>
+
+  <section class="card" id="doodleResult" aria-labelledby="doodle-step3" hidden>
+    <h2 id="doodle-step3">3. Your video</h2>
+    <video id="doodleVideo" controls playsinline></video>
+    <p class="download-links"><a id="doodleDownloadLink" href="#" download>Download doodle video</a></p>
+  </section>
+
+  <!-- Footer -->
+  <footer class="card footer-card">
+    <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261214h" alt="" width="31" height="30"> Developed by Haroon Haider</span>
+    <span class="footer-right">Free, local, v1.0 M1</span>
+  </footer>
+
+</main>
+
+<script src="doodle.js?v=20261214h"></script>
+<script src="state.js?v=20261214h"></script>
+<script src="sidebar.js?v=20261214h"></script>
+</body>
+</html>
