@@ -60,6 +60,22 @@ CURATED_VOICES = [
      "lang": "ur-PK"},
     {"name": "ur-PK-AsadNeural", "label": "Asad - Urdu (male)",
      "lang": "ur-PK"},
+    # More Urdu voices (Haroon 2026-12-14), verified live in the
+    # edge-tts list (310 voices): ur-IN Gul (female) and Salman
+    # (male). No Punjabi (pa-*) voice exists in free Edge TTS;
+    # the closest free voices are Hindi hi-IN Madhur/Swara, which
+    # can read Roman Punjabi words with a Hindi accent. Labelled
+    # honestly as Hindi, never as Punjabi.
+    {"name": "ur-IN-GulNeural", "label": "Gul - Urdu (female)",
+     "lang": "ur-IN"},
+    {"name": "ur-IN-SalmanNeural", "label": "Salman - Urdu (male)",
+     "lang": "ur-IN"},
+    {"name": "hi-IN-MadhurNeural",
+     "label": "Madhur - Hindi (male, Punjabi ke qareeb)",
+     "lang": "hi-IN"},
+    {"name": "hi-IN-SwaraNeural",
+     "label": "Swara - Hindi (female, Punjabi ke qareeb)",
+     "lang": "hi-IN"},
     # Role voices (verified live 2026-12-14): Ana is Edge's
     # child voice; Christopher is the deep male used for the
     # Man / Old Man roles.
@@ -149,7 +165,8 @@ async def fetch_live_voices():
 
 
 async def generate_voiceover(text, voice, out_path, timeout=120,
-                             pitch="+0Hz", rate="+0%"):
+                             pitch="+0Hz", rate="+0%",
+                             word_timings=None):
     """Synthesise text to an MP3 file with free Edge TTS.
 
     text: the script (validated first, see validate_script).
@@ -176,23 +193,93 @@ async def generate_voiceover(text, voice, out_path, timeout=120,
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     proxy = (os.environ.get("https_proxy")
              or os.environ.get("HTTPS_PROXY") or None)
-    communicate = edge_tts.Communicate(
-        str(text), voice, proxy=proxy, pitch=pitch, rate=rate)
-    try:
-        await asyncio.wait_for(communicate.save(out_path), timeout=timeout)
-    except asyncio.TimeoutError:
-        raise RuntimeError(
-            "Voiceover timed out after %d seconds - check your "
-            "internet connection. Edge TTS needs internet." % timeout)
-    except Exception:  # noqa: BLE001 - surface as a clear message
-        raise RuntimeError(
-            "Voiceover failed - check your internet connection. "
-            "Edge TTS needs internet.")
+    # Retry transient failures; report the real reason in plain
+    # words (Haroon 2026-12-14: every failure blamed the internet).
+    last_exc = None
+    for attempt in range(3):
+        communicate = edge_tts.Communicate(
+            str(text), voice, proxy=proxy, pitch=pitch, rate=rate)
+        try:
+            # Stream so WordBoundary events give REAL per-word
+            # timing for captions (Haroon 2026-12-14: caption
+            # matched nahi ho raha — evenly spread words drift).
+            async def _collect():
+                chunks = []
+                bounds = []
+                async for chunk in communicate.stream():
+                    if chunk.get("type") == "audio":
+                        chunks.append(chunk.get("data") or b"")
+                    elif chunk.get("type") == "WordBoundary":
+                        bounds.append(chunk)
+                return chunks, bounds
+            chunks, bounds = await asyncio.wait_for(
+                _collect(), timeout=timeout)
+            if not chunks:
+                raise RuntimeError("NoAudioReceived")
+            Path(out_path).write_bytes(b"".join(chunks))
+            if word_timings is not None:
+                word_timings.extend(parse_word_boundaries(bounds))
+            last_exc = None
+            break
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if attempt < 2:
+                await asyncio.sleep(1.0 * (attempt + 1))
+    if last_exc is not None:
+        raise RuntimeError(_plain_tts_error(last_exc, voice,
+                                            timeout))
     if not Path(out_path).is_file() or Path(out_path).stat().st_size == 0:
         raise RuntimeError(
             "Voiceover failed - no audio was produced. Check your "
             "internet connection. Edge TTS needs internet.")
     return out_path
+
+
+def parse_word_boundaries(bounds):
+    """edge-tts WordBoundary events -> [{text,start,end}] seconds.
+    offset/duration are in 100-nanosecond units."""
+    words = []
+    for b in bounds or []:
+        try:
+            start = float(b.get("offset", 0)) / 1e7
+            dur = float(b.get("duration", 0)) / 1e7
+        except (TypeError, ValueError):
+            continue
+        text = str(b.get("text") or "").strip()
+        if text:
+            words.append({"text": text, "start": round(start, 3),
+                          "end": round(start + max(dur, 0.05), 3)})
+    return words
+
+
+def _plain_tts_error(exc, voice, timeout):
+    """Distinct plain message per failure type; never blame the
+    internet unless the connection truly failed."""
+    name = type(exc).__name__
+    detail = str(exc)
+    if isinstance(exc, asyncio.TimeoutError) or "Timeout" in name:
+        return ("Voiceover timed out after %d seconds. The free "
+                "voice service is slow right now - press the "
+                "button again." % timeout)
+    if "403" in detail or "Forbidden" in detail:
+        return ("The free voice service refused the request "
+                "(403). Wait a minute and press the button again. "
+                "If it keeps happening, install the latest "
+                "Shorts Maker update.")
+    if "NoAudio" in name or "no audio" in detail.lower():
+        return ("No audio came back for voice %s. Try a "
+                "different voice or shorter script lines."
+                % voice)
+    if any(word in name or word in detail for word in
+           ("Connector", "DNS", "NameResolution", "SSLError",
+            "Certificate", "Connection", "gaierror")):
+        return ("Voiceover could not connect to the free voice "
+                "service. Check your internet connection, then "
+                "press the button again. Edge TTS needs "
+                "internet.")
+    return ("Voiceover failed (%s). Press the button again; "
+            "if it keeps happening, try a different voice."
+            % name)
 
 
 def new_voiceover_path():
@@ -477,7 +564,7 @@ def split_sentences(text):
 
 async def generate_role_voiceover(script, narrator_voice, out_path,
                                   role_voices=None, timeout=120,
-                                  style="normal"):
+                                  style="normal", word_timings=None):
     """Synthesise a (possibly multi-role) script to one MP3.
 
     No role tags: exactly the old single-voice behaviour.
@@ -528,18 +615,30 @@ async def generate_role_voiceover(script, narrator_voice, out_path,
         sentence, spec, _pause = units[0]
         return await generate_voiceover(
             sentence, spec["voice"], out_path, timeout=timeout,
-            pitch=spec["pitch"], rate=spec["rate"])
+            pitch=spec["pitch"], rate=spec["rate"],
+            word_timings=word_timings)
     segment_paths = []
     pauses = []
+    offset = 0.0
     with tempfile.TemporaryDirectory() as tmp:
         for index, (sentence, spec, pause) in enumerate(units):
             if index:
                 pauses.append(pause)
+                offset += pause
             seg_path = str(Path(tmp) / ("segment%d.mp3" % index))
+            seg_timings = []
             await generate_voiceover(
                 sentence, spec["voice"], seg_path,
                 timeout=timeout, pitch=spec["pitch"],
-                rate=spec["rate"])
+                rate=spec["rate"], word_timings=seg_timings)
+            if word_timings is not None:
+                for w in seg_timings:
+                    word_timings.append({
+                        "text": w["text"],
+                        "start": round(offset + w["start"], 3),
+                        "end": round(offset + w["end"], 3)})
+            offset += (seg_timings[-1]["end"] if seg_timings
+                       else max(0.5, len(sentence) / 14.0))
             segment_paths.append(seg_path)
         return _join_segments(segment_paths, out_path,
                               pauses=pauses)
