@@ -13,7 +13,7 @@
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261214c">
+<link rel="stylesheet" href="style.css?v=20261214d">
 </head>
 <body>
 
@@ -234,6 +234,33 @@
     </div>
   </section>
 
+  <!-- Step 4: split a long video into parts (Haroon 2026-12-14) -->
+  <section class="card" aria-labelledby="crop-split-title">
+    <h2 id="crop-split-title">4. Split a long video into parts</h2>
+    <p class="guide">For a 1-2 hour video: make 30-30 minute parts here, then send one part to the main page and find hooks there. Uses the video from Step 1. The original video is not changed. Parts are made without re-encoding, so a part can be a few seconds longer and overlap the next part slightly.</p>
+    <div class="field">
+      <label for="partMinutes">Part length</label>
+      <select id="partMinutes">
+        <option value="10">10 minutes</option>
+        <option value="15">15 minutes</option>
+        <option value="30" selected>30 minutes</option>
+        <option value="60">60 minutes</option>
+      </select>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary" id="splitBtn">Parts Banao</button>
+    </div>
+    <div class="progress-wrap" id="splitProgressWrap" hidden>
+      <div class="progress-track" id="splitProgressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Split progress">
+        <div class="progress-fill" id="splitProgressFill"></div>
+      </div>
+      <p class="progress-stage" id="splitProgressStage"></p>
+    </div>
+    <p class="hint" id="splitStatus"></p>
+    <div id="partsList"></div>
+  </section>
+
+
 </main>
 
 <main class="page footer-only">
@@ -244,6 +271,6 @@
   </footer>
 </main>
 
-<script src="crop.js?v=20261214c"></script>
+<script src="crop.js?v=20261214d"></script>
 </body>
 </html>
