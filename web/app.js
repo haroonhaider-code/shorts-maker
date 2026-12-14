@@ -76,6 +76,7 @@
     },
     clip_durations: [15, 30, 60, 90, "Custom"],
     transcribe_models: [
+      { id: "auto", label: "Auto - smart (recommended)" },
       { id: "tiny", label: "Fast - tiny (fastest, less accurate)" },
       { id: "base", label: "Balanced - base (fast)" },
       { id: "small", label: "Accurate - small (best for Urdu, slowest)" }
@@ -377,6 +378,7 @@
     // short ids ("tiny"/"base"/"small"), so map them to labels here.
     var modelValue = el("transcribeModel").value;
     var modelLabels = {
+      "auto": "Auto - smart (recommended)",
       "tiny": "Fast - tiny (fastest, less accurate)",
       "base": "Balanced - base (fast)",
       "small": "Accurate - small (best for Urdu, slowest)"
@@ -1114,7 +1116,7 @@
     config = cfg;
     fillSelect(el("platform"), cfg.platforms || FALLBACK_CONFIG.platforms, "YouTube Shorts");
     fillSelect(el("language"), cfg.languages || FALLBACK_CONFIG.languages, "auto");
-    fillSelect(el("transcribeModel"), cfg.transcribe_models || FALLBACK_CONFIG.transcribe_models, "small");
+    fillSelect(el("transcribeModel"), cfg.transcribe_models || FALLBACK_CONFIG.transcribe_models, "Auto - smart (recommended)");
     fillSelect(el("captionStyle"), cfg.caption_styles || FALLBACK_CONFIG.caption_styles);
     fillSelect(el("videoSize"), cfg.video_sizes || FALLBACK_CONFIG.video_sizes);
     if (cfg.safe_zone_guide) {
