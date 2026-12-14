@@ -631,6 +631,7 @@ _SAFE_TOPIC_ERRORS = {
     "Could not read the duration of this file.",
     "Voiceover duration is 0, cannot build video.",
     "Voiceover has no duration, cannot build video.",
+    "Caption burn-in failed. Try again.",
 }
 _SAFE_TOPIC_PREFIXES = (
     "Voiceover failed",
@@ -793,6 +794,10 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             # filter + low music after render (below).
             voice_style = "islamic"
             caption_style = "Word by word"
+            # Captions are the point of this page: never let a
+            # missing/false flag silently export without them
+            # (Haroon 2026-12-14: "caption nhi ahi").
+            captions_on = True
         _set(0.30, "Generating voiceover (free Edge TTS)...")
         draft_id = uuid.uuid4().hex[:12]
         out_name = "%s_topic.mp4" % draft_id
@@ -805,7 +810,11 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             scene_weights=weights, role_voices=role_voices,
             voice_style=voice_style,
             caption_words_per_line=3 if islamic_preset else 8,
-            caption_position="middle" if islamic_preset else "bottom")
+            caption_position="middle" if islamic_preset else "bottom",
+            # 72 x5 Nastaliq multiplier in captions.py = 360px
+            # effective, tutorial-size hadees captions (verified
+            # on rendered frames).
+            caption_font_size=72 if islamic_preset else 48)
         # Clip speed + fade (second page controls): same post-process
         # as the batch export, on the draft, so the preview shows
         # exactly what approval will export. Video + audio speed up
@@ -1039,6 +1048,9 @@ class DownloadRequest(BaseModel):
     # Spotlight / TikTok / Pinterest). Validated against the same
     # strict allowlist as the main-page link box.
     url: str = ""
+    # SaveFrom-style quality choice: "best", a height like "720",
+    # or "mp3". Validated again in the download engine.
+    format_choice: str = "best"
 
 
 class CropRequest(BaseModel):
@@ -1099,7 +1111,18 @@ async def _local_only_guard(request: Request, call_next):
         if fetch_site == "cross-site":
             return JSONResponse(status_code=403,
                                 content={"error": "Local use only."})
-    return await call_next(request)
+    response = await call_next(request)
+    # Cache fix (Haroon screenshot 2026-12-14): after installing an
+    # update over the old version, the browser kept the OLD style.css
+    # with the NEW page, so the All-tools cards rendered as plain
+    # run-together links. Pages/CSS/JS must always revalidate; the
+    # ?v= version in the HTML links is the second line of defence.
+    path = request.url.path
+    if path in ("/", "/batch", "/create", "/islamic", "/history",
+                "/crop", "/download") or path.endswith(
+                    (".html", ".css", ".js")):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.exception_handler(Exception)
@@ -1288,7 +1311,7 @@ def batch(
 # storage/videos/, the same saved-videos folder the Crop page
 # lists, so "Use in Shorts Maker" and Crop can both pick it up.
 # ---------------------------------------------------------------------------
-def _run_download(job_id, url, service):
+def _run_download(job_id, url, service, format_choice="best"):
     """Background thread for POST /api/download. Never raises out
     of the thread; plain ValueError messages from the download
     engine pass through, anything else stays generic."""
@@ -1310,7 +1333,7 @@ def _run_download(job_id, url, service):
     try:
         _set(0.1, "Downloading from %s..." % service)
         downloaded = Path(app_module.download_video_url(
-            url,
+            url, format_choice=format_choice,
             progress=lambda frac, stage: _set(
                 0.1 + 0.8 * frac, stage)))
         videos_dir = app_module.VIDEOS_DIR
@@ -1339,6 +1362,7 @@ def _run_download(job_id, url, service):
             "height": info.get("height"),
             "url": _media_url(str(dest)),
             "download_url": _media_url(str(dest)),
+            "is_audio": dest.suffix.lower() == ".mp3",
         }
     except ValueError as exc:
         _fail(str(exc))
@@ -1354,6 +1378,45 @@ def _run_download(job_id, url, service):
             job["progress"] = 1.0
             job["stage"] = "Download complete."
             job["result"] = result
+
+
+@app.post("/api/download/info")
+def download_info(body: DownloadRequest):
+    """SaveFrom-style step 1: thumbnail, title, duration and the
+    quality choices actually available for this link. Same strict
+    allowlist; plain errors. Runs in a thread so a slow site does
+    not block the server."""
+    url = (body.url or "").strip()
+    service = app_module._download_service(url)
+    if service is None:
+        return JSONResponse(
+            status_code=400,
+            content={"error": app_module.DOWNLOAD_LINK_ERROR})
+    result = {}
+
+    def _fetch():
+        try:
+            result["info"] = app_module.fetch_video_info(url)
+        except ValueError as exc:
+            result["error"] = str(exc)
+        except Exception:  # noqa: BLE001 - plain message only
+            result["error"] = ("Could not read this link. Check "
+                               "the link and your internet, then "
+                               "try again.")
+
+    thread = threading.Thread(target=_fetch, daemon=True)
+    thread.start()
+    thread.join(timeout=90)
+    if thread.is_alive():
+        return JSONResponse(
+            status_code=504,
+            content={"error": "The site is taking too long. "
+                              "Check your internet and try again, "
+                              "or press Download directly."})
+    if "error" in result:
+        return JSONResponse(status_code=400,
+                            content={"error": result["error"]})
+    return result["info"]
 
 
 @app.post("/api/download", status_code=202)
@@ -1375,8 +1438,12 @@ def download_video(body: DownloadRequest):
         JOBS[job_id] = {"progress": 0.0, "stage": "Starting...",
                         "done": False, "result": None, "error": None,
                         "started_at": time.time()}
+    choice = str(body.format_choice or "best").strip().lower()
+    if choice not in ("best", "mp3") and not (
+            choice.isdigit() and 144 <= int(choice) <= 4320):
+        choice = "best"
     thread = threading.Thread(target=_run_download,
-                              args=(job_id, url, service),
+                              args=(job_id, url, service, choice),
                               daemon=True)
     thread.start()
     return {"job_id": job_id, "service": service}
@@ -2393,6 +2460,45 @@ def export(body: ExportRequest):
         "status": status,
         "titles": _unwrap(titles) or "",
     }
+
+
+@app.get("/api/activity")
+def activity():
+    """Dashboard activity (Haroon 2026-12-14): what is running now
+    and what happened recently, from real local data only."""
+    running = []
+    with _JOBS_LOCK:
+        for job in JOBS.values():
+            if not job.get("done"):
+                running.append({
+                    "stage": job.get("stage") or "Working...",
+                    "progress": job.get("progress") or 0,
+                })
+    recent = []
+    for project in _projects_list()[:5]:
+        recent.append({"kind": "project",
+                       "label": "Saved project: " + project["name"],
+                       "when": project.get("saved_at") or ""})
+    try:
+        outputs = sorted(
+            (STORAGE_DIR / "outputs").glob("*.mp4"),
+            key=lambda f: f.stat().st_mtime, reverse=True)[:5]
+    except OSError:
+        outputs = []
+    for f in outputs:
+        recent.append({"kind": "export",
+                       "label": "Exported video: " + f.name,
+                       "when": ""})
+    try:
+        videos = sorted(app_module.VIDEOS_DIR.glob("*.mp4"),
+                        key=lambda f: f.stat().st_mtime,
+                        reverse=True)[:5]
+    except OSError:
+        videos = []
+    for f in videos:
+        recent.append({"kind": "video",
+                       "label": "Saved video: " + f.name, "when": ""})
+    return {"running": running, "recent": recent[:10]}
 
 
 @app.get("/api/projects")
