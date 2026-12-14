@@ -310,6 +310,13 @@ def style_for(language=None, preset="yellow_highlight", font_size=None,
     if (language and str(language).lower() in ("ur", "urdu")) \
             or contains_urdu_script(text):
         style["font_name"] = URDU_FONT
+        # Noto Nastaliq Urdu glyphs render at roughly 1/5 of the
+        # nominal font size (huge ascender metrics), so 48px Urdu
+        # captions were nearly invisible on 1080x1920 - Haroon
+        # 2026-12-14: "caption nhi ahi". Verified on rendered
+        # frames: 48 tiny, 240 readable, 360 tutorial-size.
+        style["font_size"] = int(style["font_size"]) * 5
+        style["outline"] = max(int(style.get("outline", 2)), 4)
     return style
 
 
