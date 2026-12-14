@@ -16,6 +16,22 @@
   --text: #0f172a;
   --muted: #64748b;
   --border: #e2e8f0;
+  /* Colour palette (UI/UX Pro Max system):
+     Primary   navy #0B2A5B 60-70% - headers, key elements
+     Secondary pink #EC4899 20-30% - CTAs, active states
+     Accent    gold #F59E0B 5-10%  - Islamic page, highlights
+     Neutrals  bg/surface/text/muted/border below
+     Semantic  success/warning/error/info below
+     Contrast WCAG AA verified 2026-12-14: white on navy 14.0,
+     white on pink-dark 4.6, text on pink 5.1, muted on bg 4.6. */
+  --primary: #0b2a5b;
+  --secondary: #ec4899;
+  --accent: #f59e0b;
+  --surface: #ffffff;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --error: #ef4444;
+  --info: #3b82f6;
   --pink: #ec4899;
   --pink-dark: #db2777;
   --pink-text: #be185d;
@@ -819,3 +835,54 @@ select:hover, input:hover, textarea:hover { border-color: #cbd5e1; }
 }
 html, body { overflow-x: hidden; }
 img, video { max-width: 100%; }
+
+/* Multi-role voiceover: role voice pickers on the Create page. */
+.role-voices { display: grid; grid-template-columns: auto 1fr auto;
+  gap: 8px 10px; align-items: center; }
+.role-voices label { font-weight: 600; }
+
+
+/* ---------- Colour palette balance (2026-12-14) ----------
+   Ratio rule: navy primary 60-70%, pink secondary 20-30%,
+   gold accent 5-10%. Header is navy-dominant now (was a full
+   navy-to-pink sweep); pink stays for CTAs and active states.
+   Approved HM logo unchanged, white tile keeps it visible. */
+.site-header {
+  background: linear-gradient(90deg, var(--primary) 0%,
+    var(--primary) 68%, #7c1d4e 88%, var(--pink-dark) 100%);
+}
+/* No pure black text: near-black slate on pink passes AA (5.1:1;
+   white on pink is only 3.5:1, so it is not used for text). */
+.btn-primary { color: var(--text); }
+.free-badge { color: var(--text); }
+/* Placeholder was #94a3b8 (2.6:1, fails AA); muted passes (4.6:1). */
+::placeholder { color: var(--muted); }
+/* Semantic edges use the palette variables. */
+.status-box.error { border-left-color: var(--error); }
+.status-box.success { border-left-color: var(--success); }
+/* Gold accent, sparingly: Islamic page section bars only. */
+.islamic-page .card > h2 { border-left-color: var(--accent); }
+
+
+/* Dashboard tool cards (Main page): light cards, one accent,
+   44px+ touch targets, gold only on the Islamic card (accent
+   5-10% rule). Hover lift matches button microinteraction. */
+.tool-grid { display: grid; gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.tool-card { display: flex; flex-direction: column; gap: 4px;
+  min-height: 44px; padding: var(--space-4);
+  background: var(--surface); border: 1px solid var(--border);
+  border-top: 4px solid var(--primary); border-radius: var(--radius);
+  color: var(--text); text-decoration: none;
+  transition: transform 150ms ease, box-shadow 150ms ease; }
+.tool-card strong { font-family: var(--font-head); font-size: 1.125rem; }
+.tool-card span { color: var(--muted); font-size: 0.9375rem; }
+.tool-card:hover { transform: translateY(-2px);
+  box-shadow: var(--shadow-lift); }
+.tool-card:focus-visible { outline: 2px solid var(--pink-dark);
+  outline-offset: 2px; }
+.tool-card-accent { border-top-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  .tool-card, .btn { transition: none; }
+  .tool-card:hover, .btn:hover:not(:disabled) { transform: none; }
+}
