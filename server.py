@@ -1095,6 +1095,12 @@ _ALLOWED_ORIGINS = {"http://127.0.0.1:8000", "http://localhost:8000",
                     "http://testserver"}
 
 
+
+class SplitRequest(BaseModel):
+    video_id: str = ""
+    part_minutes: int = 30
+
+
 @app.middleware("http")
 async def _local_only_guard(request: Request, call_next):
     host = (request.headers.get("host") or "").strip().lower()
@@ -1213,7 +1219,7 @@ def find_hooks(
     custom_duration: str = Form(""),
     platform: str = Form("YouTube Shorts"),
     transcribe_model: str = Form(
-        "Accurate - small (best for Urdu, slowest)"),
+        app_module.AUTO_MODEL_LABEL),
     skip_transcription: bool = Form(False),
 ):
     """Start Find Hooks in a background thread. Returns 202 with the
@@ -1264,7 +1270,7 @@ def batch(
     custom_duration: str = Form(""),
     platform: str = Form("YouTube Shorts"),
     transcribe_model: str = Form(
-        "Accurate - small (best for Urdu, slowest)"),
+        app_module.AUTO_MODEL_LABEL),
     skip_transcription: bool = Form(False),
 ):
     """Start batch Find Hooks in a background thread. Same job record
@@ -2032,7 +2038,8 @@ async def job_events(job_id: str):
     {"progress", "stage"} whenever they change, then one final
     {"done": true, "result": {...}} or {"done": true, "error": "..."}
     and ends the stream. Unknown job ids end immediately with an
-    error event. Polling gives up after 30 minutes."""
+    error event. The stream stays open for very long jobs (a
+    2-hour video transcription); the heartbeat keeps it alive."""
     headers = {"Cache-Control": "no-cache",
                "X-Accel-Buffering": "no",
                "Connection": "keep-alive"}
@@ -2040,7 +2047,12 @@ async def job_events(job_id: str):
     async def _generate():
         import asyncio
 
-        deadline = time.time() + 30 * 60
+        # Haroon 2026-12-14: a 1.5-hour video ran about an hour,
+        # then the page showed a "30 minute" message and stopped.
+        # That was this deadline declaring failure while the job
+        # was still working. Long videos are supported now, so
+        # the stream cap is 6 hours, far past any real job.
+        deadline = time.time() + 6 * 60 * 60
         last_sent = (None, None)
         last_beat = time.time()
         while time.time() < deadline:
@@ -2080,7 +2092,7 @@ async def job_events(job_id: str):
             await asyncio.sleep(0.25)
         yield ('data: %s\n\n'
                % json.dumps({"done": True,
-                             "error": "Job timed out after 30 minutes."}))
+                             "error": "Job timed out after 6 hours."}))
 
     return StreamingResponse(_generate(), media_type="text/event-stream",
                              headers=headers)
@@ -2729,6 +2741,100 @@ def crop_export(body: CropRequest):
 # web/ may not exist yet (the frontend is built in parallel): then GET /
 # returns a plain "Frontend not built yet." instead of crashing the server.
 # ---------------------------------------------------------------------------
+def _run_split(job_id, path, part_minutes):
+    """Background thread for POST /api/crop/split. Parts land in
+    storage/videos/ so Download, the Crop saved list and the
+    Main-page saved_video handoff all work unchanged."""
+    def _set(progress, stage):
+        with _JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is not None:
+                job["progress"] = progress
+                job["stage"] = stage
+
+    def _fail(message):
+        with _JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job is not None:
+                job["done"] = True
+                job["progress"] = 1.0
+                job["error"] = message
+
+    try:
+        # Parts together are about the size of the original again.
+        # Say so plainly before starting instead of failing halfway.
+        try:
+            free = shutil.disk_usage(str(VIDEOS_DIR)).free
+            if free < path.stat().st_size * 1.1:
+                _fail("Not enough free disk space for the parts. "
+                      "Free some space and try again.")
+                return
+        except OSError:
+            pass
+        stem = "".join(c if c.isalnum() or c in ("-", "_") else "_"
+                       for c in path.stem) or "video"
+        parts = crop_module.split_video(
+            str(path), VIDEOS_DIR, part_minutes * 60, stem,
+            progress_cb=lambda i, total, stage: _set(
+                (i - 1) / max(1, total), stage))
+        result_parts = []
+        for part in parts:
+            part_path = Path(part["path"])
+            result_parts.append({
+                "index": part["index"],
+                "video_id": part_path.name,
+                "filename": part_path.name,
+                "start": part["start"],
+                "end": part["end"],
+                "duration": part["duration"],
+                "size_bytes": part_path.stat().st_size,
+                "url": _media_url(str(part_path)),
+                "download_url": _media_url(str(part_path)),
+            })
+        result = {"parts": result_parts, "source": path.name,
+                  "part_minutes": part_minutes}
+    except (RuntimeError, ValueError) as exc:
+        _fail(str(exc))
+        return
+    except Exception:  # noqa: BLE001 - job must end, not hang
+        _fail("Could not split this video. Try again.")
+        return
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job is not None:
+            job["done"] = True
+            job["progress"] = 1.0
+            job["stage"] = "Parts ready."
+            job["result"] = result
+
+
+@app.post("/api/crop/split", status_code=202)
+def crop_split(body: SplitRequest):
+    """Split the Step 1 video into equal parts (default 30
+    minutes) as a background job with progress, like Download.
+    Haroon 2026-12-14: long video ke parts banao, phir part ko
+    Main page par le ja kar hooks nikaalo."""
+    if body.part_minutes not in (10, 15, 30, 60):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Part length must be 10, 15, 30 or "
+                              "60 minutes."})
+    path = _crop_video_path(body.video_id)
+    if path is None:
+        return JSONResponse(status_code=404,
+                            content={"error": "Video not found. "
+                                              "Pick a video in "
+                                              "Step 1 first."})
+    job_id = uuid.uuid4().hex
+    with _JOBS_LOCK:
+        JOBS[job_id] = {"progress": 0.02, "stage": "Starting...",
+                        "done": False, "result": None, "error": None,
+                        "started_at": time.time()}
+    threading.Thread(target=_run_split,
+                     args=(job_id, path, body.part_minutes),
+                     daemon=True).start()
+    return {"job_id": job_id}
+
 @app.get("/")
 def index():
     index_file = WEB_DIR / "index.html"
