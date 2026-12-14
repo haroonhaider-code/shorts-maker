@@ -55,8 +55,8 @@ def test_nav_on_all_pages_with_dashboard_and_main():
         html = (WEB / page).read_text(encoding="utf-8")
         for href in NAV_HREFS:
             assert href in html, (page, href)
-        assert "> Dashboard</a>" in html, page
-        assert "> Main</a>" in html, page
+        assert ">Dashboard</a>" in html, page
+        assert ">Main</a>" in html, page
 
 
 def test_handoffs_land_on_main():
