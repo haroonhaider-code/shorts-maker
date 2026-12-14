@@ -13,7 +13,7 @@
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261214c">
 </head>
 <body>
 
@@ -87,14 +87,29 @@
   <section class="card" aria-labelledby="tools-title">
     <h2 id="tools-title">All tools</h2>
     <p class="guide">Pick a tool. This page makes clips from a long video; the others each do one job.</p>
-    <div class="tool-grid">
-      <a class="tool-card" href="/download"><strong>Download</strong><span>Save a public YouTube, Snapchat, TikTok or Pinterest video.</span></a>
-      <a class="tool-card" href="/create"><strong>Create</strong><span>Topic or script to a finished video with voiceover.</span></a>
-      <a class="tool-card tool-card-accent" href="/islamic"><strong>Islamic Hadees</strong><span>Hadees text to a calm 9:16 short with Urdu captions.</span></a>
-      <a class="tool-card" href="/batch"><strong>Batch</strong><span>Many clips at once, music and settings.</span></a>
-      <a class="tool-card" href="/crop"><strong>Crop</strong><span>Reframe and trim any video to 9:16.</span></a>
-      <a class="tool-card" href="/history"><strong>History</strong><span>Saved projects, open them again any time.</span></a>
+    <div class="stat-grid" aria-label="Your Shorts Maker numbers">
+      <div class="stat-card"><span class="stat-icon" aria-hidden="true">&#8635;</span><span class="stat-value" id="statProjects">0</span><span class="stat-label">Saved projects</span></div>
+      <div class="stat-card"><span class="stat-icon" aria-hidden="true">&#9654;</span><span class="stat-value" id="statVideos">0</span><span class="stat-label">Saved videos</span></div>
+      <div class="stat-card"><span class="stat-icon" aria-hidden="true">&#10022;</span><span class="stat-value">7</span><span class="stat-label">Tools in the sidebar</span></div>
+      <div class="stat-card stat-card-gold"><span class="stat-icon" aria-hidden="true">&#9733;</span><span class="stat-value">Free</span><span class="stat-label">Local, no paid API</span></div>
     </div>
+    <div class="tool-grid">
+      <a class="tool-card" href="/download"><span class="tool-icon" aria-hidden="true">&#11015;</span><strong>Download</strong><span>Save a public YouTube, Snapchat, TikTok or Pinterest video.</span></a>
+      <a class="tool-card" href="/create"><span class="tool-icon" aria-hidden="true">&#10022;</span><strong>Create</strong><span>Topic or script to a finished video with voiceover.</span></a>
+      <a class="tool-card tool-card-accent" href="/islamic"><span class="tool-icon" aria-hidden="true">&#9789;</span><strong>Islamic Hadees</strong><span>Hadees text to a calm 9:16 short with Urdu captions.</span></a>
+      <a class="tool-card" href="/batch"><span class="tool-icon" aria-hidden="true">&#9783;</span><strong>Batch</strong><span>Many clips at once, music and settings.</span></a>
+      <a class="tool-card" href="/crop"><span class="tool-icon" aria-hidden="true">&#9986;</span><strong>Crop</strong><span>Reframe and trim any video to 9:16.</span></a>
+      <a class="tool-card" href="/history"><span class="tool-icon" aria-hidden="true">&#8635;</span><strong>History</strong><span>Saved projects, open them again any time.</span></a>
+    </div>
+  </section>
+
+  <!-- Dashboard activity: real recent work, never fake -->
+  <section class="card" aria-labelledby="activity-title">
+    <h2 id="activity-title">Activity</h2>
+    <p class="guide" id="activityNow">Nothing running right now.</p>
+    <ul class="activity-list" id="activityList">
+      <li class="activity-empty">No activity yet. Make your first video above, or pick a tool.</li>
+    </ul>
   </section>
 
   <!-- Step 1 -->
@@ -458,6 +473,6 @@
 
 </main>
 
-<script src="app.js"></script>
+<script src="app.js?v=20261214c"></script>
 </body>
 </html>
