@@ -1321,3 +1321,9 @@ input[type="file"] { width: auto; }
   .banner { padding: 22px; }
   .banner h1 { font-size: 1.8rem; }
 }
+
+/* Doodle page line editor */
+.doodle-line { display: grid; grid-template-columns: 64px 1fr 130px; gap: 10px; align-items: center; }
+.doodle-line label { margin: 0; }
+.doodle-page video { max-width: 100%; border-radius: 16px; }
+@media (max-width: 640px) { .doodle-line { grid-template-columns: 1fr; } }
