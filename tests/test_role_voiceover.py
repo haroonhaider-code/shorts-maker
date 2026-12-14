@@ -106,7 +106,7 @@ def test_generate_role_voiceover_order_and_join(tmp_path, monkeypatch):
     calls = []
 
     async def fake_generate(text, voice, out_path, timeout=120,
-                            pitch="+0Hz", rate="+0%"):
+                            pitch="+0Hz", rate="+0%", **_kw):
         calls.append((text, voice, pitch, rate))
         _tone(out_path, seconds=0.4, freq=300 + 100 * len(calls))
         return str(out_path)
@@ -129,7 +129,7 @@ def test_generate_plain_script_single_voice(tmp_path, monkeypatch):
     calls = []
 
     async def fake_generate(text, voice, out_path, timeout=120,
-                            pitch="+0Hz", rate="+0%"):
+                            pitch="+0Hz", rate="+0%", **_kw):
         calls.append((text, voice))
         _tone(out_path)
         return str(out_path)
@@ -145,7 +145,7 @@ def test_generate_urdu_roles_use_urdu_voices(tmp_path, monkeypatch):
     calls = []
 
     async def fake_generate(text, voice, out_path, timeout=120,
-                            pitch="+0Hz", rate="+0%"):
+                            pitch="+0Hz", rate="+0%", **_kw):
         calls.append((voice, pitch))
         _tone(out_path)
         return str(out_path)
@@ -300,7 +300,7 @@ def test_islamic_style_voice_and_pace(tmp_path, monkeypatch):
     calls = []
 
     async def fake_generate(text, voice, out_path, timeout=120,
-                            pitch="+0Hz", rate="+0%"):
+                            pitch="+0Hz", rate="+0%", **_kw):
         calls.append((text, voice, pitch, rate))
         _tone(out_path, seconds=0.3)
         return str(out_path)
