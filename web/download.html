@@ -13,7 +13,7 @@
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261214c">
 </head>
 <body>
 
@@ -47,7 +47,7 @@
   <!-- Step 1: paste the link -->
   <section class="card" aria-labelledby="download-title">
     <h2 id="download-title">Download a video</h2>
-    <p class="guide">Paste a public video link and press Download. Then save the MP4, or send the video straight to the main page to find hooks.</p>
+    <p class="guide">Paste a public video link and press Download. You will see the video and quality choices first, like SaveFrom. Then save the file, or send the video straight to the main page to find hooks.</p>
 
     <div class="field">
       <label for="videoUrl">YouTube, Snapchat Spotlight, TikTok or Pinterest link</label>
@@ -57,6 +57,16 @@
 
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="downloadBtn">Download</button>
+    </div>
+
+    <div class="video-info" id="videoInfo" hidden>
+      <img id="infoThumb" alt="" width="160">
+      <div class="video-info-text">
+        <strong id="infoTitle"></strong>
+        <p class="hint" id="infoMeta"></p>
+        <p class="hint">Choose quality:</p>
+        <div class="quality-row" id="qualityRow"></div>
+      </div>
     </div>
 
     <div class="progress-wrap" id="progressWrap" hidden>
@@ -91,6 +101,6 @@
   </footer>
 </main>
 
-<script src="download.js"></script>
+<script src="download.js?v=20261214c"></script>
 </body>
 </html>
