@@ -1217,3 +1217,107 @@ body { background: #eef3fa; }
   .card, .nav-pill, .page-nav a, .sidebar-profile { transition: none; }
   .card:hover { transform: none; }
 }
+
+/* ============================================================
+   Visual bug fixes (Haroon screenshot 2026-12-14 17:03 PKT:
+   "duble arhi hai" — duplicate icons, white-on-white text).
+   Root causes: CSS ::before nav icons PLUS HTML glyph spans;
+   .banner color:#fff inherited into light step cards/pills;
+   a.btn kept browser underline; banner-stack overlapped
+   step card 4; sidebar scrollbar clipped search/active pill.
+   ============================================================ */
+/* One icon per nav item: CSS ::before only (HTML glyphs removed).
+   Main/Settings icons were missing entirely. */
+.page-nav a[href="/main"]::before { content: "\25B6"; }
+.page-nav a[href="/settings"]::before { content: "\2699"; }
+
+/* Buttons are buttons, never underlined links (all pages). */
+a.btn { text-decoration: none; display: inline-flex;
+  align-items: center; justify-content: center; gap: 8px; }
+/* Banner CTA: white text on pink-dark passes AA (4.6:1);
+   white on pink #EC4899 is only 3.5:1, so deepen the pill. */
+.banner .btn-primary { background: var(--pink-dark);
+  border-color: var(--pink-dark); color: #ffffff; }
+.banner .btn-primary:hover { background: var(--pink-text);
+  border-color: var(--pink-text); }
+
+/* Light cards inside the dark banner get dark text (AA):
+   navy headings 14:1, muted body 4.6:1 on #f8fafc. */
+.banner .hero-steps li { color: var(--muted); }
+.banner .hero-step-text strong { color: var(--navy); }
+.banner .platform-pills li { background: rgba(255,255,255,.94);
+  border-color: transparent; color: var(--navy); }
+
+/* Decorative stack: top-right corner, never behind step cards;
+   hidden when the banner is too narrow for it. */
+.banner-stack { top: 26px; right: 28px; transform: none; }
+@media (max-width: 1250px) { .banner-stack { display: none; } }
+
+/* Sidebar: nothing clipped at the right edge. Thin scrollbar,
+   no horizontal overflow, search/nav/pill full inner width. */
+@media (min-width: 901px) {
+  .site-header { overflow-x: hidden; scrollbar-width: thin;
+    scrollbar-color: rgba(255,255,255,.35) transparent; }
+  .header-inner { width: 100%; }
+  .sidebar-search, .page-nav, .page-nav a { width: 100%;
+    max-width: 100%; }
+  .nav-pill { max-width: 100%; }
+}
+/* Stats are their own row above All tools, not inside it. */
+.stats-card .stat-grid { margin-bottom: 0; }
+/* Tool icon glyph: .tool-card span (muted) outranked .tool-icon
+   (white), leaving a grey glyph on the navy-pink tile. */
+.tool-card .tool-icon { color: #ffffff; }
+
+/* Logo in place (Haroon 2026-12-14 17:05 PKT: "logo update
+   nahi kiya"): white tile hid the white play triangle and the
+   old gradient read pink/purple. Logo file regenerated as a
+   clear navy #0B2A5B -> pink #EC4899 gradient, white triangle;
+   tile is deep navy so the triangle and pink half pop and the
+   navy half still reads against it. Same tile in footer and
+   sidebar profile so the mark looks identical everywhere. */
+.logo { background: #071e42; border: 1px solid rgba(255,255,255,.18);
+  border-radius: 12px; padding: 4px; }
+.footer-logo { background: #071e42; border-radius: 7px; padding: 2px; }
+.sidebar-profile img { background: #071e42; }
+
+/* ============================================================
+   Neat-and-clean polish (Haroon 2026-12-14 17:06 PKT:
+   "dashboard or pages ko neat and clean bana do").
+   Consistent spacing, equal-height card rows, tidy headings,
+   no decorative clutter, nothing crowded or overlapping.
+   ============================================================ */
+.page { gap: 20px; }
+.card { padding: 24px; }
+.card > h2 { margin-bottom: 6px; }
+.card > .guide { margin-bottom: 16px; }
+/* Whole-card hover lift made every page feel jumpy; keep lift
+   only on clickable tool/stat cards. */
+.card:hover { transform: none;
+  box-shadow: 0 10px 30px rgba(11,42,91,.08); }
+/* Equal-height tidy rows. */
+.tool-grid, .stat-grid { align-items: stretch; }
+.tool-card, .stat-card { height: 100%; }
+.hero-steps li { flex: 1 1 200px; }
+.banner { padding: 32px; }
+.banner h1 { margin-bottom: 8px; }
+.banner .hero-sub { margin-bottom: 18px; }
+.banner .platform-pills { margin: 16px 0 20px; }
+.dash-layout { gap: 20px; }
+.dash-main, .dash-rail { display: flex; flex-direction: column;
+  gap: 20px; min-width: 0; }
+.stats-card .stat-grid { grid-template-columns:
+  repeat(auto-fit, minmax(160px, 1fr)); }
+/* Forms: neat grouped rows, labels aligned, no crowding. */
+label { display: block; margin-bottom: 6px; font-weight: 600; }
+input, select, textarea { width: 100%; max-width: 100%;
+  padding: 10px 12px; }
+input[type="checkbox"], input[type="radio"], input[type="range"],
+input[type="file"] { width: auto; }
+.btn-row { gap: 10px; margin-top: 16px; }
+.footer-card { padding: 16px 24px; }
+@media (max-width: 640px) {
+  .card { padding: 18px; }
+  .banner { padding: 22px; }
+  .banner h1 { font-size: 1.8rem; }
+}
