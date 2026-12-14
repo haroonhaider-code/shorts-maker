@@ -80,6 +80,28 @@ except ImportError:  # allow running as a plain script from core/
 
 DEFAULT_MODEL_SIZE = "small"
 
+# Speed settings (Haroon 2026-12-14: Find Hooks bohat slow).
+# faster-whisper defaults are beam_size=5 plus a temperature
+# fallback ladder (0, 0.2, ... 1.0): on music/noise/low-confidence
+# segments it re-decodes the same audio up to 6 times, which is
+# the main reason a long video took as long as the video itself.
+# Greedy decoding (beam 1) + single temperature pass is the
+# standard fast setting; Urdu word quality stays usable because
+# the model size choice (small) is unchanged. Shared with the
+# app.py fallback path so both transcribe the same way.
+FAST_DECODE_KWARGS = {"beam_size": 1, "temperature": 0}
+
+# Long-video chunking (Haroon 2026-12-14: 1-1.5 hour video hang).
+# Audio is transcribed in 10-minute chunks read straight from the
+# WAV file, so a 2-hour video never loads ~460 MB of float32 audio
+# (plus the raw bytes) into RAM at once, progress moves chunk by
+# chunk, and one bad chunk cannot lose the whole run. Each chunk
+# decodes 5 extra seconds of overlap; words starting inside the
+# overlap belong to the next chunk, so nothing is duplicated or
+# cut in half at a boundary.
+CHUNK_SECONDS = 600
+CHUNK_OVERLAP_SECONDS = 5
+
 LANGUAGE_MAP = {
     "auto": None,
     "automatic": None,
@@ -180,7 +202,11 @@ def _load_model(model_size):
             "faster-whisper is not installed. "
             "Install it with: pip install faster-whisper"
         ) from exc
-    _MODEL = WhisperModel(model_size, device="cpu", compute_type="int8")
+    # cpu_threads: use every core the laptop has. CTranslate2's
+    # default leaves cores idle on many machines, which directly
+    # stretches transcription time on long videos.
+    _MODEL = WhisperModel(model_size, device="cpu", compute_type="int8",
+                          cpu_threads=max(1, os.cpu_count() or 1))
     _MODEL_SIZE = model_size
     return _MODEL
 
@@ -196,7 +222,7 @@ def _load_wav_array(wav_path):
 
     import numpy as np
 
-    with wave.open(wav_path, "rb") as wf:
+    with wave.open(str(wav_path), "rb") as wf:
         channels = wf.getnchannels()
         sample_width = wf.getsampwidth()
         rate = wf.getframerate()
@@ -210,6 +236,44 @@ def _load_wav_array(wav_path):
         # extract_audio() always produces 16 kHz; anything else is a bug.
         raise RuntimeError(f"Expected 16 kHz WAV, got {rate} Hz.")
     return audio.astype(np.float32)
+
+
+def _wav_chunks(wav_path, chunk_seconds=CHUNK_SECONDS,
+                overlap_seconds=CHUNK_OVERLAP_SECONDS):
+    """Yield (chunk_start_sec, keep_until_sec, float32 audio) pieces
+    of a 16 kHz mono 16-bit WAV, reading only one chunk at a time.
+
+    keep_until_sec is where this chunk's words stop counting: the
+    audio runs overlap_seconds past it so a word crossing the
+    boundary is decoded whole by the next chunk instead.
+    """
+    import wave
+
+    import numpy as np
+
+    with wave.open(str(wav_path), "rb") as wf:
+        channels = wf.getnchannels()
+        sample_width = wf.getsampwidth()
+        rate = wf.getframerate()
+        total_frames = wf.getnframes()
+        if sample_width != 2:
+            raise RuntimeError(
+                f"Expected 16-bit WAV, got {sample_width * 8}-bit.")
+        if rate != 16000:
+            raise RuntimeError(f"Expected 16 kHz WAV, got {rate} Hz.")
+        total_sec = total_frames / float(rate)
+        start = 0.0
+        while start < total_sec:
+            keep_until = min(total_sec, start + chunk_seconds)
+            read_until = min(total_sec, keep_until + overlap_seconds)
+            wf.setpos(int(start * rate))
+            frames = wf.readframes(int((read_until - start) * rate))
+            audio = (np.frombuffer(frames, dtype=np.int16)
+                     .astype(np.float32) / 32768.0)
+            if channels > 1:
+                audio = audio.reshape(-1, channels).mean(axis=1)
+            yield start, keep_until, total_sec, audio.astype(np.float32)
+            start = keep_until
 
 
 def load_cached_transcript(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
@@ -233,7 +297,8 @@ def _save_cache(transcript, cache_path):
 
 
 def transcribe_video(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
-                     cache_dir=None, force=False, progress=None):
+                     cache_dir=None, force=False, progress=None,
+                     wav_path=None):
     """Transcribe a video once and cache the result.
 
     Returns a dict with:
@@ -283,22 +348,25 @@ def transcribe_video(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
         }
 
     # Extract audio to WAV first. faster-whisper/librosa must never
-    # be handed the MP4 directly (prototype fix).
-    try:
-        wav_path = extract_audio(video_path)
-    except Exception as exc:
-        return {
-            "ok": False, "error": str(exc), "language": lang_code,
-            "language_probability": 0.0, "segments": [], "words": [],
-            "transcript_available": False, "cached": False,
-            "cache_path": cache_path,
-        }
+    # be handed the MP4 directly (prototype fix). The caller may
+    # pass an already-extracted 16 kHz mono WAV (Find Hooks makes
+    # one for loudness scoring); re-extracting the same audio from
+    # a 2-hour video is minutes of wasted work.
+    if not (wav_path and os.path.isfile(wav_path)):
+        try:
+            wav_path = extract_audio(video_path)
+        except Exception as exc:
+            return {
+                "ok": False, "error": str(exc), "language": lang_code,
+                "language_probability": 0.0, "segments": [], "words": [],
+                "transcript_available": False, "cached": False,
+                "cache_path": cache_path,
+            }
 
     try:
         model = _load_model(model_size)
-        # Pass a NumPy array, NOT the file path: faster-whisper's file
+        # Pass NumPy arrays, NOT a file path: faster-whisper's file
         # decoding uses av, which is broken with av 19.x (see docstring).
-        audio = _load_wav_array(wav_path)
         # Speed (audit 2026-12-10, 60s video, small/int8): vad_filter
         # cuts transcription 13.6s -> 8.3s (-39%), same 46 words.
         # Silero VAD skips silent stretches instead of decoding them.
@@ -309,34 +377,71 @@ def transcribe_video(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
         # loop/repeat on music or noise and decode far slower
         # than realtime; off is the standard fast setting and
         # does not change the model or Urdu quality choice.
-        segments_iter, info = model.transcribe(
-            audio, language=lang_code, word_timestamps=True,
-            vad_filter=vad_available(),
-            condition_on_previous_text=False
-        )
+        # FAST_DECODE_KWARGS (2026-12-14): beam 1 + temperature 0,
+        # no fallback re-decodes. Chunked (2026-12-14): 10-minute
+        # pieces so 1-2 hour videos keep memory flat and progress
+        # moving instead of hanging.
         segments = []
         words = []
-        total_sec = max(1.0, len(audio) / 16000.0)
-        for seg in segments_iter:
-            if progress is not None:
-                try:
-                    progress(min(1.0, _to_float(seg.end) / total_sec))
-                except Exception:
-                    pass
-            segments.append({
-                "start": _to_float(seg.start),
-                "end": _to_float(seg.end),
-                "text": str(seg.text).strip(),
-            })
-            for w in (seg.words or []):
-                words.append(_clean_word(w))
+        last_progress = [None]
+
+        def _emit(frac):
+            if progress is None or frac == last_progress[0]:
+                return
+            last_progress[0] = frac
+            try:
+                progress(frac)
+            except Exception:
+                pass
+        detected_language = ""
+        language_probability = 0.0
+        for chunk_start, keep_until, total_sec, audio in _wav_chunks(
+                wav_path, chunk_seconds=CHUNK_SECONDS,
+                overlap_seconds=CHUNK_OVERLAP_SECONDS):
+            segments_iter, info = model.transcribe(
+                audio, language=lang_code, word_timestamps=True,
+                vad_filter=vad_available(),
+                condition_on_previous_text=False,
+                **FAST_DECODE_KWARGS
+            )
+            if not detected_language:
+                detected_language = str(
+                    getattr(info, "language", "") or "")
+                language_probability = _to_float(
+                    getattr(info, "language_probability", 0.0))
+            for seg in segments_iter:
+                seg_start = chunk_start + _to_float(seg.start)
+                seg_end = chunk_start + _to_float(seg.end)
+                if total_sec > 0:
+                    _emit(min(1.0, seg_end / total_sec))
+                seg_words = []
+                for w in (seg.words or []):
+                    word = _clean_word(w)
+                    word["start"] += chunk_start
+                    word["end"] += chunk_start
+                    # Overlap guard: a word starting at/after this
+                    # chunk's keep-until belongs to the next chunk.
+                    if word["start"] < keep_until or \
+                            keep_until >= total_sec:
+                        seg_words.append(word)
+                if seg_start >= keep_until and keep_until < total_sec:
+                    continue
+                segments.append({
+                    "start": seg_start,
+                    "end": min(seg_end, keep_until)
+                    if keep_until < total_sec else seg_end,
+                    "text": " ".join(
+                        w["word"].strip() for w in seg_words).strip()
+                    or str(seg.text).strip(),
+                })
+                words.extend(seg_words)
+            if total_sec > 0:
+                _emit(min(1.0, keep_until / total_sec))
         result = {
             "ok": True,
             "error": None,
-            "language": str(getattr(info, "language", "") or lang_code or ""),
-            "language_probability": _to_float(
-                getattr(info, "language_probability", 0.0)
-            ),
+            "language": detected_language or lang_code or "",
+            "language_probability": language_probability,
             "segments": segments,
             "words": words,
             "transcript_available": True,
@@ -464,7 +569,7 @@ def transcript_to_srt(transcript):
 
 
 def transcribe(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
-               cache_dir=None, progress=None):
+               cache_dir=None, progress=None, wav_path=None):
     """Adapter for app.py (integration fix, Team 5, 2026-12-09).
 
     app.py looks for core.transcribe.transcribe() returning a plain list
@@ -476,7 +581,7 @@ def transcribe(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
     """
     result = transcribe_video(video_path, language=language,
                               model_size=model_size, cache_dir=cache_dir,
-                              progress=progress)
+                              progress=progress, wav_path=wav_path)
     if not result.get("ok"):
         raise RuntimeError(result.get("error") or "transcription failed")
     return [{"start": float(w["start"]), "end": float(w["end"]),
