@@ -42,7 +42,7 @@ def run_batch(video_paths, options=None, progress_cb=None):
     custom_duration = opts.get("custom_duration")
     platform = opts.get("platform", "YouTube Shorts")
     transcribe_model = opts.get(
-        "transcribe_model", "Accurate - small (best for Urdu, slowest)")
+        "transcribe_model", app_module.AUTO_MODEL_LABEL)
     skip_transcription = bool(opts.get("skip_transcription", False))
 
     results = []
