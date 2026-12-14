@@ -127,7 +127,7 @@ def _saved_project(**overrides):
     saved = {
         "platform": "YouTube Shorts", "clip_duration": "30 seconds",
         "language": "auto",
-        "transcribe_model": "Accurate - small (best for Urdu, slowest)",
+        "transcribe_model": "Auto - smart (recommended)",
         "custom_duration": None, "skip_transcription": False,
         "words": [{"start": 0.0, "end": 1.0, "text": "old"}],
         "candidates": [{"start": 0.0, "end": 30.0, "score": 1.0,
