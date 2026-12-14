@@ -63,6 +63,10 @@
     }
     el("resultInfo").textContent = parts.join(" · ");
     var save = el("saveLink");
+    save.textContent = data.is_audio ? "Download MP3"
+                                     : "Download MP4";
+    el("useBtn").hidden = !!data.is_audio;
+    player.hidden = !!data.is_audio;
     save.href = data.download_url || data.url || "#";
     if (data.filename) save.setAttribute("download", data.filename);
     el("resultCard").scrollIntoView({ behavior: "smooth" });
@@ -133,13 +137,14 @@
       }
   }
 
-  function runDownload() {
+  function runDownload(formatChoice) {
     var url = el("videoUrl").value.trim();
     if (!url) {
       setStatus("Paste a YouTube, Snapchat Spotlight, TikTok or " +
                 "Pinterest link first.", "error");
       return;
     }
+    if (!formatChoice) { fetchInfo(url); return; }
     closeEventSource();
     el("resultCard").hidden = true;
     result = null;
@@ -150,7 +155,8 @@
     fetch("/api/download", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: url })
+      body: JSON.stringify({ url: url,
+                             format_choice: formatChoice })
     })
       .then(function (res) {
         return res.json().then(function (data) {
@@ -181,7 +187,72 @@
       "&name=" + encodeURIComponent(result.filename || result.video_id);
   }
 
-  el("downloadBtn").addEventListener("click", runDownload);
+  function fetchInfo(url) {
+    setStatus("Reading the link...");
+    el("downloadBtn").disabled = true;
+    showProgress(0.05, "Reading the link...");
+    fetch("/api/download/info", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: url })
+    })
+      .then(function (res) {
+        return res.json().then(function (data) {
+          if (!res.ok || data.error) {
+            throw new Error(data.error ||
+              "Could not read this link. Try again.");
+          }
+          return data;
+        });
+      })
+      .then(function (data) {
+        el("downloadBtn").disabled = false;
+        hideProgress();
+        setStatus("Choose a quality below.", "success");
+        el("videoInfo").hidden = false;
+        var thumb = el("infoThumb");
+        if (data.thumbnail) { thumb.src = data.thumbnail; }
+        thumb.hidden = !data.thumbnail;
+        el("infoTitle").textContent = data.title || "Video";
+        var meta = [];
+        if (data.service) meta.push(data.service);
+        if (data.uploader) meta.push(data.uploader);
+        if (data.duration) meta.push(fmtTime(data.duration) + " long");
+        el("infoMeta").textContent = meta.join(" \u00b7 ");
+        var row = el("qualityRow");
+        row.innerHTML = "";
+        (data.options || [{ choice: "best",
+          label: "MP4 - Best quality" }]).forEach(function (opt) {
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-primary quality-btn";
+          btn.textContent = opt.label +
+            (opt.size_bytes ? " (" + fmtSize(opt.size_bytes) + ")"
+                            : "");
+          btn.addEventListener("click", function () {
+            runDownload(opt.choice);
+          });
+          row.appendChild(btn);
+        });
+        el("videoInfo").scrollIntoView({ behavior: "smooth" });
+      })
+      .catch(function (err) {
+        el("downloadBtn").disabled = false;
+        hideProgress();
+        setStatus(err.message || "Could not read this link.",
+                  "error");
+      });
+  }
+
+  el("downloadBtn").addEventListener("click", function () {
+    runDownload();
+  });
+  el("videoUrl").addEventListener("paste", function () {
+    setTimeout(function () {
+      var url = el("videoUrl").value.trim();
+      if (/^https?:\/\//i.test(url)) fetchInfo(url);
+    }, 50);
+  });
   el("videoUrl").addEventListener("keydown", function (e) {
     if (e.key === "Enter") runDownload();
   });
