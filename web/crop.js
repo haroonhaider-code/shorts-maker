@@ -686,7 +686,7 @@
       use.addEventListener("click", function () {
         // Same handoff as the Download page: main page reads
         // ?saved_video= and keeps this part ready for Find Hooks.
-        window.location.href = "/?saved_video=" +
+        window.location.href = "/main?saved_video=" +
           encodeURIComponent(part.video_id) + "&name=" +
           encodeURIComponent(part.filename || part.video_id);
       });
@@ -782,8 +782,98 @@
     }
   }
 
+
+  /* ---------- Visual trim timeline (Haroon 2026-12-14) ---------- */
+  function clampTrim(start, end, duration, minLen) {
+    var d = Math.max(0, Number(duration) || 0);
+    var min = Math.min(minLen || 1, d || 1);
+    var s = Math.max(0, Math.min(Number(start) || 0, d));
+    var e = Math.max(0, Math.min(
+      end === null || end === undefined ? d : Number(end), d));
+    if (e - s < min) {
+      e = Math.min(d, s + min);
+      s = Math.max(0, e - min);
+    }
+    return { start: s, end: e };
+  }
+
+  function syncTrimTimeline() {
+    var video = $("sourcePreview");
+    var bar = $("trimTimeline");
+    if (!video || !bar || !video.duration) return;
+    var t = trimFromInputs();
+    var range = clampTrim(t.start || 0,
+      t.end === null ? video.duration : t.end, video.duration);
+    var pct = function (v) {
+      return (v / video.duration * 100) + "%";
+    };
+    $("trimRange").style.left = pct(range.start);
+    $("trimRange").style.width = pct(range.end - range.start);
+    $("trimHandleStart").style.left = pct(range.start);
+    $("trimHandleEnd").style.left = pct(range.end);
+    $("trimPlayhead").style.left = pct(video.currentTime || 0);
+  }
+
+  function bindTrimTimeline() {
+    var bar = $("trimTimeline");
+    var video = $("sourcePreview");
+    if (!bar || !video) return;
+    var dragging = null;
+    function timeAt(event) {
+      var rect = bar.getBoundingClientRect();
+      var frac = (event.clientX - rect.left) / rect.width;
+      return Math.max(0, Math.min(1, frac)) *
+        (video.duration || 0);
+    }
+    function apply(which, time) {
+      var t = trimFromInputs();
+      var start = t.start || 0;
+      var end = t.end === null ? video.duration : t.end;
+      if (which === "start") start = time; else end = time;
+      var range = clampTrim(start, end, video.duration);
+      $("trimStart").value = fmtTime(range.start);
+      $("trimEnd").value = fmtTime(range.end);
+      video.currentTime = which === "start"
+        ? range.start : Math.max(range.start, range.end - 0.1);
+      syncTrimTimeline();
+    }
+    bar.addEventListener("pointerdown", function (event) {
+      if (!video.duration) return;
+      var which = event.target.getAttribute("data-trim");
+      if (!which) {
+        video.currentTime = timeAt(event);
+        syncTrimTimeline();
+        return;
+      }
+      dragging = which;
+      bar.setPointerCapture(event.pointerId);
+      apply(which, timeAt(event));
+    });
+    bar.addEventListener("pointermove", function (event) {
+      if (dragging) apply(dragging, timeAt(event));
+    });
+    ["pointerup", "pointercancel"].forEach(function (name) {
+      bar.addEventListener(name, function () { dragging = null; });
+    });
+    ["trimStart", "trimEnd"].forEach(function (id) {
+      $(id).addEventListener("input", syncTrimTimeline);
+      $(id).addEventListener("change", syncTrimTimeline);
+    });
+    video.addEventListener("loadedmetadata", syncTrimTimeline);
+    video.addEventListener("timeupdate", function () {
+      var t = trimFromInputs();
+      if (t.end !== null && video.currentTime >= t.end &&
+          !video.paused) {
+        video.pause();
+        video.currentTime = t.start || 0;
+      }
+      syncTrimTimeline();
+    });
+  }
+
   var geometry = { clampRect: clampRect, moveRect: moveRect,
-                   resizeRect: resizeRect, evenDown: evenDown };
+                   resizeRect: resizeRect, evenDown: evenDown,
+                   clampTrim: clampTrim };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = geometry;
   }
@@ -793,6 +883,7 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     bind();
+    bindTrimTimeline();
     loadSavedVideos().then(function () {
       restoreCropVideo();
     }).catch(function () {
