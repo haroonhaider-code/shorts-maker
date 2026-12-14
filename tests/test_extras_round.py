@@ -184,7 +184,7 @@ def test_urdu_caption_burn_works(tmp_path):
 
 def test_main_page_caption_music_endcard_controls():
     web = BASE_DIR / "web"
-    html = (web / "index.html").read_text(encoding="utf-8")
+    html = (web / "main.html").read_text(encoding="utf-8")
     js = (web / "app.js").read_text(encoding="utf-8")
     # Captions Step 3 mein hain, Settings accordion mein nahi:
     # Step 3 heading ke baad aate hain.
