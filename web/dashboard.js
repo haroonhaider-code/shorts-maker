@@ -8,7 +8,7 @@
     var start = null;
     function step(ts) {
       if (!start) start = ts;
-      var p = Math.min(1, (ts - start) / 700);
+      var p = Math.min(1, (ts - start) / 1400);
       el.textContent = String(Math.round(target * p));
       if (p < 1) requestAnimationFrame(step);
     }
@@ -76,4 +76,60 @@
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", loadActivity);
   } else { loadActivity(); }
+})();
+
+/* V22 right rail: real calendar week + capsule chart from real
+   saved-project dates (last 7 days). Chart omitted if no project
+   was saved in that window - never fake data. */
+(function () {
+  "use strict";
+  var strip = document.getElementById("calendarStrip");
+  if (strip) {
+    var now = new Date();
+    var monday = new Date(now);
+    monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    var names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    for (var i = 0; i < 7; i++) {
+      var d = new Date(monday);
+      d.setDate(monday.getDate() + i);
+      var cell = document.createElement("span");
+      cell.className = "day" +
+        (d.toDateString() === now.toDateString() ? " today" : "");
+      cell.innerHTML = names[i] + "<strong>" + d.getDate() + "</strong>";
+      strip.appendChild(cell);
+    }
+  }
+  var chart = document.getElementById("capsuleChart");
+  if (!chart) return;
+  fetch("/api/projects").then(function (r) { return r.json(); })
+    .then(function (d) {
+      var days = [], counts = [];
+      for (var i = 6; i >= 0; i--) {
+        var day = new Date();
+        day.setDate(day.getDate() - i);
+        days.push(day); counts.push(0);
+      }
+      (d.projects || []).forEach(function (p) {
+        var when = new Date(p.saved_at);
+        if (isNaN(when)) return;
+        days.forEach(function (day, idx) {
+          if (when.toDateString() === day.toDateString()) counts[idx]++;
+        });
+      });
+      if (!counts.some(function (c) { return c > 0; })) return;
+      var max = Math.max.apply(null, counts);
+      var names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      days.forEach(function (day, idx) {
+        var today = idx === 6;
+        var wrap = document.createElement("div");
+        wrap.className = "capsule" + (today ? " today" : "");
+        wrap.innerHTML =
+          (today ? '<span class="tip">' + counts[idx] + " saved</span>" : "") +
+          '<span class="capsule-track"><span class="capsule-fill" ' +
+          'style="height:' + Math.max(10, counts[idx] / max * 100) +
+          '%"></span></span><small>' + names[day.getDay()] + "</small>";
+        chart.appendChild(wrap);
+      });
+      chart.hidden = false;
+    }).catch(function () { /* chart omitted */ });
 })();
