@@ -589,8 +589,10 @@ def test_download_youtube_uses_library_no_executable(monkeypatch):
         opts = _FakeYoutubeDL.last_opts
         # Fallback chain (2026-12-13): mp4 preferred, then any
         # best video+audio, then best single file.
+        # First attempt selector; bv*+ba/b is the next fallback
+        # attempt in the failure-proof chain (2026-12-14).
         assert opts["format"] == \
-            "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
+            "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]"
         assert opts["js_runtimes"] == {"deno": {"path": "/usr/bin/deno"}}
         assert opts["outtmpl"].endswith(".%(ext)s")
         assert "downloaded_" in opts["outtmpl"]
