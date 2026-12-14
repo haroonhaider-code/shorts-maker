@@ -134,8 +134,12 @@ def test_transcription_progress_callback(monkeypatch):
     monkeypatch.setattr(core_transcribe, "extract_audio",
                         lambda p: "fake.wav")
     import numpy as np
-    monkeypatch.setattr(core_transcribe, "_load_wav_array",
-                        lambda p: np.zeros(16000 * 60, dtype=np.float32))
+    # Chunked reader (2026-12-14): one 60s chunk, no overlap tail.
+    monkeypatch.setattr(
+        core_transcribe, "_wav_chunks",
+        lambda p, chunk_seconds=600, overlap_seconds=5: iter(
+            [(0.0, 60.0, 60.0,
+              np.zeros(16000 * 60, dtype=np.float32))]))
     monkeypatch.setattr(core_transcribe, "load_cached_transcript",
                         lambda *a, **k: None)
     monkeypatch.setattr(core_transcribe, "_save_cache",
