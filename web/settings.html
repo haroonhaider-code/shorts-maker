@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings — Shorts Maker</title>
+<meta name="description" content="Your saved Shorts Maker projects. Free and local.">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Same typography as the main page: Outfit for headings/logo,
+     Plus Jakarta Sans for body/UI. Google Fonts is progressive
+     enhancement only — system-ui fallback keeps the page working
+     offline. Only these two font families, nothing else. -->
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=20261214e">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <img src="logo.png" alt="" width="41" height="40">
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Shorts Maker</span>
+        <span class="brand-tagline">Free, local, no paid API</span>
+      </span>
+      <span class="free-badge">FREE</span>
+    </div>
+    <nav class="page-nav" aria-label="Pages">
+      <a href="/"><span aria-hidden="true">&#8962;</span> Dashboard</a>
+      <a href="/main"><span aria-hidden="true">&#9654;</span> Main</a>
+      <a href="/download"><span aria-hidden="true">&#11015;</span> Download</a>
+      <a href="/create"><span aria-hidden="true">&#10022;</span> Create</a>
+      <a href="/islamic"><span aria-hidden="true">&#9789;</span> Islamic</a>
+      <a href="/batch"><span aria-hidden="true">&#9783;</span> Batch</a>
+      <a href="/crop"><span aria-hidden="true">&#9986;</span> Crop</a>
+      <a href="/history"><span aria-hidden="true">&#8635;</span> History</a>
+      <a href="/settings" class="current" aria-current="page"><span aria-hidden="true">&#9881;</span> Settings</a>
+      <a href="/user-guide.pdf" target="_blank" rel="noopener"><span aria-hidden="true">&#63;</span> User Guide</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+  <div class="page-intro"><h1>Settings</h1>
+<p class="hero-sub">Saari API keys ek jagah. Yahan ek dafa save karo, software har page par yahin se khud utha lega. Keys sirf is laptop par rehti hain.</p></div>
+  <section class="card" aria-labelledby="keys-title"><h2 id="keys-title">API keys</h2>
+    <div class="field">
+      <label for="pixabayKey">Pixabay key (free stock video)</label>
+      <input type="password" id="pixabayKey" autocomplete="new-password" placeholder="Paste key here">
+      <p class="hint">Free key: pixabay.com/api/docs (login karke wahan se copy karo).</p>
+    </div>
+    <div class="field">
+      <label for="coverrKey">Coverr key (free stock video)</label>
+      <input type="password" id="coverrKey" autocomplete="new-password" placeholder="Paste key here">
+      <p class="hint">Free key: coverr.co/developers.</p>
+    </div>
+    <div class="field">
+      <label for="pexelsKey">Pexels key (free stock video)</label>
+      <input type="password" id="pexelsKey" autocomplete="new-password" placeholder="Paste key here">
+      <p class="hint">Pexels ne naye keys rokay hue hain, purani key chalegi.</p>
+    </div>
+    <div class="field">
+      <label for="cloudflareAccountId">Cloudflare Account ID (free AI images)</label>
+      <input type="text" id="cloudflareAccountId" autocomplete="new-password" placeholder="Paste key here">
+      <p class="hint">Free account: dash.cloudflare.com, Account ID wahan milta hai.</p>
+    </div>
+    <div class="field">
+      <label for="cloudflareToken">Cloudflare API Token (free AI images)</label>
+      <input type="password" id="cloudflareToken" autocomplete="new-password" placeholder="Paste key here">
+      <p class="hint">Cloudflare dashboard se Workers AI token banao.</p>
+    </div>
+    <div class="field">
+      <label for="openaiKey">ChatGPT / OpenAI key (paid AI images)</label>
+      <input type="password" id="openaiKey" autocomplete="new-password" placeholder="Paste key here">
+      <p class="hint">Optional, paid. platform.openai.com se milta hai.</p>
+    </div>
+    <div class="field">
+      <label for="geminiKey">Gemini key (paid AI images)</label>
+      <input type="password" id="geminiKey" autocomplete="new-password" placeholder="Paste key here">
+      <p class="hint">Optional. aistudio.google.com se milta hai.</p>
+    </div>
+    <div class="field">
+      <label for="llmKey">Script AI key (optional, free tier)</label>
+      <input type="password" id="llmKey" autocomplete="new-password" placeholder="Paste key here">
+      <p class="hint">Optional, script likhne wali AI ke liye.</p>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="video-defaults-title">
+    <h2 id="video-defaults-title">Video defaults</h2>
+    <p class="guide">Ye defaults har page par khud apply hongi. Page par us waqt change bhi kar sakte ho.</p>
+    <div class="field"><label for="defaultPlatform">Default platform</label>
+      <select id="defaultPlatform"><option>YouTube Shorts</option><option>Instagram Reels</option><option>TikTok</option><option>Facebook Reels</option></select></div>
+    <div class="field"><label for="defaultVideoSize">Default export size</label>
+      <select id="defaultVideoSize"><option>9:16 Reel - 1080x1920</option><option>9:16 Small - 720x1280</option><option>16:9 Feed - 1920x1080</option><option>1:1 Square - 1080x1080</option><option>4:5 Portrait - 1080x1350</option></select></div>
+    <div class="field"><label for="defaultClipDuration">Default clip duration (seconds)</label>
+      <select id="defaultClipDuration"><option>15</option><option selected>30</option><option>60</option><option>90</option></select></div>
+    <div class="field"><label for="defaultTranscribeModel">Transcription speed</label>
+      <select id="defaultTranscribeModel"><option value="auto">Auto - smart (recommended)</option><option value="tiny">Fast - tiny</option><option value="base">Balanced - base</option><option value="small">Accurate - small (best Urdu)</option></select></div>
+    <div class="field"><label for="defaultStockSource">Stock source</label>
+      <select id="defaultStockSource"><option value="auto">Auto (Pixabay, Coverr, Pexels)</option><option value="pixabay">Pixabay only</option><option value="coverr">Coverr only</option><option value="pexels">Pexels only</option></select></div>
+    <div class="field"><label for="defaultDownloadQuality">Download quality</label>
+      <select id="defaultDownloadQuality"><option value="best">Best quality</option><option value="720">720p</option><option value="480">480p</option><option value="mp3">MP3 audio only</option></select></div>
+  </section>
+  <section class="card" aria-labelledby="voice-defaults-title">
+    <h2 id="voice-defaults-title">Voice defaults</h2>
+    <div class="field"><label for="defaultVoice">Default voice</label>
+      <select id="defaultVoice">
+        <option value="ur-PK-AsadNeural">Asad - Urdu (male)</option>
+        <option value="ur-PK-UzmaNeural">Uzma - Urdu (female)</option>
+        <option value="ur-IN-SalmanNeural">Salman - Urdu (male)</option>
+        <option value="ur-IN-GulNeural">Gul - Urdu (female)</option>
+        <option value="hi-IN-MadhurNeural">Madhur - Hindi (male, Punjabi ke qareeb)</option>
+        <option value="hi-IN-SwaraNeural">Swara - Hindi (female, Punjabi ke qareeb)</option>
+        <option value="en-US-AriaNeural">Aria - English (female)</option>
+        <option value="en-US-ChristopherNeural">Christopher - English (male)</option>
+      </select></div>
+    <div class="field"><label for="defaultVoiceStyle">Voice style</label>
+      <select id="defaultVoiceStyle"><option value="normal">Normal</option><option value="islamic">Islamic (soft, slow)</option></select></div>
+    <div class="field"><label for="defaultMusicVolume">Music volume</label>
+      <input type="range" id="defaultMusicVolume" min="0.05" max="0.30" step="0.01" value="0.15"></div>
+  </section>
+  <section class="card" aria-labelledby="caption-defaults-title">
+    <h2 id="caption-defaults-title">Captions defaults</h2>
+    <div class="field check-field"><label class="check-label">
+      <input type="checkbox" id="defaultCaptionsOn"><span>Captions on by default</span></label></div>
+    <div class="field"><label for="defaultCaptionColour">Caption colour</label>
+      <select id="defaultCaptionColour"><option value="yellow">Yellow</option><option value="white">White</option><option value="green">Green</option><option value="pink">Pink</option><option value="orange">Orange</option></select></div>
+    <div class="field"><label for="defaultCaptionFont">Caption font</label>
+      <select id="defaultCaptionFont"><option>Arial</option><option>Verdana</option><option>Georgia</option><option>Impact</option></select></div>
+  </section>
+  <footer class="card footer-card">
+    <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png" alt="" width="31" height="30"> Developed by Haroon Haider</span>
+    <span class="footer-right">Free, local, v1.0 M1</span>
+  </footer>
+</main>
+<script src="keys.js?v=20261214e"></script>
+<script src="state.js?v=20261214e"></script>
+</body>
+</html>
