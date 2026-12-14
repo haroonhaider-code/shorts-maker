@@ -588,7 +588,7 @@ def test_run_topic_video_returns_draft(monkeypatch, tmp_path):
                                out_path, captions_on=True,
                                voiceover_path=None,
                                caption_style="yellow highlight",
-                               scene_weights=None):
+                               scene_weights=None, **_kwargs):
         Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(str(TEST_VIDEO), str(out_path))
         srt_path = str(Path(out_path).with_suffix(".srt"))
