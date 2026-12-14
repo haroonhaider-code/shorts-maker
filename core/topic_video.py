@@ -346,13 +346,13 @@ def _stock_failure_reason(service, exc):
     if isinstance(exc, urllib.error.HTTPError):
         if exc.code in (400, 401, 403):
             if service == "Pixabay":
-                return ("Pixabay key looks wrong. Copy the full key "
-                        "from pixabay.com/api/docs and paste it "
-                        "again.")
+                return ("Pixabay key looks wrong. Copy the full "
+                        "key from pixabay.com/api/docs and paste "
+                        "it again in the Pixabay box above.")
             if service == "Coverr":
-                return ("Coverr key looks wrong. Copy the full key "
-                        "from coverr.co/developers and paste it "
-                        "again.")
+                return ("Coverr key looks wrong. Copy the full "
+                        "key from coverr.co/developers and paste "
+                        "it again in the Coverr box above.")
             return ("Pexels key looks wrong. Copy the full key "
                     "from pexels.com/api and paste it again.")
         return ("%s is busy right now (error %d). Wait a minute "
@@ -697,9 +697,14 @@ def choose_material(topic, stock_source="auto", pexels_key="",
         return [], (" ".join(reasons)
                     + " Upload your own clips, or fix this and "
                       "try again.")
-    return [], ("No material video. Upload your own clips, or add a "
-                "free Pixabay, Coverr or Pexels key so stock video "
-                "can be fetched.")
+    return [], ("No material video. No stock key yet, so no "
+                "stock video can be "
+                "fetched. Get a free key: Pixabay - log in at "
+                "pixabay.com/api/docs, the key is shown on that "
+                "page; or Coverr - coverr.co/developers. Paste "
+                "the key in the Pixabay or Coverr box on this "
+                "page, then press Generate again. Or upload "
+                "your own clips instead.")
 
 
 
@@ -827,7 +832,8 @@ def build_image_prompts(topic, script, llm_provider="", api_key=""):
     failure. The key is never stored or logged.
     """
     topic = " ".join(str(topic or "").split()).strip()
-    scenes = split_script_scenes(script)
+    scenes = split_script_scenes(
+        voiceover_module.strip_role_tags(script))
     if not scenes:
         return [], [], "Write a topic or script first."
     provider = (llm_provider or "").strip().lower()
@@ -1377,7 +1383,9 @@ def _preset_for_caption_style(label):
 def make_topic_video(topic, script, voice, material_paths, out_path,
                      captions_on=True, voiceover_path=None,
                      caption_style="yellow highlight",
-                     scene_weights=None):
+                     scene_weights=None, role_voices=None,
+                     voice_style="normal", caption_words_per_line=8,
+                     caption_position="bottom"):
     """Build a 9:16 topic video with voiceover + captions.
 
     topic: the topic string. script: the spoken script (validated).
@@ -1419,8 +1427,12 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
     else:
         vo_path = voiceover_module.new_voiceover_path()
         try:
-            asyncio.run(voiceover_module.generate_voiceover(
-                str(script), voice, vo_path))
+            # Multi-role scripts ([Child] / [Man] / [Old Man] /
+            # [Woman]) are spoken segment by segment and joined;
+            # a plain script keeps the old single-voice path.
+            asyncio.run(voiceover_module.generate_role_voiceover(
+                str(script), voice, vo_path,
+                role_voices=role_voices, style=voice_style))
         except (ValueError, RuntimeError):
             raise
         except Exception as exc:  # noqa: BLE001 - clear message, not a crash
@@ -1432,7 +1444,8 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
         raise RuntimeError("Voiceover has no duration, cannot build video.")
 
     # 2. Words for captions + SRT, spread evenly across the duration.
-    words = _words_from_script(script, duration)
+    words = _words_from_script(
+        voiceover_module.strip_role_tags(script), duration)
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -1457,7 +1470,9 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
             ass_path.write_text(
                 captions_module.generate_ass(
                     words, preset=_preset_for_caption_style(
-                        caption_style)),
+                        caption_style),
+                    words_per_line=caption_words_per_line,
+                    position=caption_position),
                 encoding="utf-8")
             captioned = tmp / "captioned.mp4"
             captions_module.burn_captions(current, ass_path, captioned)
@@ -1469,3 +1484,31 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
     if captions_on and words:
         srt_written = captions_module.write_srt(words, srt_path)
     return str(out_path), srt_written
+
+
+def apply_soft_filter(video_path):
+    """Subtle colour filter so stock footage looks different
+    (Islamic Hadees page, like the CapCut filter step in the
+    tutorial Haroon shared). Best-effort: returns True when the
+    filtered file replaced the original, False otherwise; the
+    video is never lost."""
+    import shutil as _shutil
+    import subprocess as _subprocess
+    ffmpeg = _shutil.which("ffmpeg")
+    if ffmpeg is None or not Path(str(video_path)).is_file():
+        return False
+    out_path = str(Path(str(video_path)).with_name(
+        "%s_filter_%s.mp4" % (Path(str(video_path)).stem,
+                              uuid.uuid4().hex[:8])))
+    try:
+        _subprocess.run(
+            [ffmpeg, "-y", "-v", "error", "-i", str(video_path),
+             "-vf", "eq=saturation=1.15:contrast=1.05:brightness=0.02",
+             "-c:v", "libx264", "-preset", "veryfast",
+             "-c:a", "copy", out_path],
+            check=True, timeout=600)
+        _shutil.move(out_path, str(video_path))
+        return True
+    except Exception:
+        Path(out_path).unlink(missing_ok=True)
+        return False
