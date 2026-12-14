@@ -43,7 +43,7 @@ def test_all_tools_cards_markup_and_css_match():
     html = (WEB / "index.html").read_text(encoding="utf-8")
     css = (WEB / "style.css").read_text(encoding="utf-8")
     assert 'class="tool-grid"' in html
-    assert html.count('class="tool-card') == 6
+    assert html.count('class="tool-card') == 7
     for rule in (".tool-grid { display: grid",
                  ".tool-card { display: flex",
                  "text-decoration: none",
