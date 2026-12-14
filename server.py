@@ -133,6 +133,19 @@ PHOTOS = {}
 MUSIC = {}
 DRAFTS = {}
 _JOBS_LOCK = threading.Lock()
+
+CANCEL_MESSAGE = ("Cancelled. Nothing was saved. "
+                  "Press the button again to re-run.")
+
+
+class _JobCancelled(Exception):
+    """Raised at the next progress tick after Cancel is pressed."""
+
+
+def _is_cancelled(job_id):
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        return bool(job and job.get("cancelled"))
 _DRAFTS_LOCK = threading.Lock()
 
 
@@ -285,6 +298,8 @@ class _ProgressRecorder:
             progress = float(value)
         except (TypeError, ValueError):
             return
+        if _is_cancelled(self.job_id):
+            raise _JobCancelled()
         with _JOBS_LOCK:
             job = JOBS.get(self.job_id)
             if job is not None:
@@ -311,11 +326,13 @@ def _run_find_hooks(job_id, token, video_path, youtube_url, language,
             job = JOBS.get(job_id)
             if job is not None:
                 job["done"] = True
-                job["error"] = "Find Hooks failed. Try again."
+                job["error"] = (CANCEL_MESSAGE
+                                if job.get("cancelled") else
+                                "Find Hooks failed. Try again.")
         return
     with _JOBS_LOCK:
         job = JOBS.get(job_id)
-        if job is None:
+        if job is None or job.get("cancelled"):
             return
         # A job is a success only when a video was found AND clips
         # were scored. handle_find_hooks reports user errors as a
@@ -355,6 +372,8 @@ def _run_batch(job_id, video_paths, options):
             overall = (index + float(value)) / max(1, total)
         except (TypeError, ValueError):
             overall = index / max(1, total)
+        if _is_cancelled(job_id):
+            raise _JobCancelled()
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
             if job is not None:
@@ -693,6 +712,8 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
     export file is produced ONLY by POST /api/topic-video/approve.
     """
     def _set(progress, stage):
+        if _is_cancelled(job_id):
+            raise _JobCancelled()
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
             if job is not None:
@@ -793,7 +814,7 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             # yellow-highlight captions in the middle, soft
             # filter + low music after render (below).
             voice_style = "islamic"
-            caption_style = "Word by word"
+            caption_style = "Yellow highlight"
             # Captions are the point of this page: never let a
             # missing/false flag silently export without them
             # (Haroon 2026-12-14: "caption nhi ahi").
@@ -1322,6 +1343,8 @@ def _run_download(job_id, url, service, format_choice="best"):
     of the thread; plain ValueError messages from the download
     engine pass through, anything else stays generic."""
     def _set(progress, stage):
+        if _is_cancelled(job_id):
+            raise _JobCancelled()
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
             if job is not None:
@@ -1370,12 +1393,22 @@ def _run_download(job_id, url, service, format_choice="best"):
             "download_url": _media_url(str(dest)),
             "is_audio": dest.suffix.lower() == ".mp3",
         }
+    except _JobCancelled:
+        _fail(CANCEL_MESSAGE)
+        return
     except ValueError as exc:
         _fail(str(exc))
         return
     except Exception:  # noqa: BLE001 - job must end, not hang
         _fail("Download failed. Try again, or upload a video "
               "file instead.")
+        return
+    if _is_cancelled(job_id):
+        try:
+            Path(result["video_id"]).unlink(missing_ok=True)
+        except Exception:
+            pass
+        _fail(CANCEL_MESSAGE)
         return
     with _JOBS_LOCK:
         job = JOBS.get(job_id)
@@ -2030,6 +2063,26 @@ async def import_settings(request: Request):
         k for k in (raw or {})
         if k not in applied and k not in ("app", "settings_version"))
     return {"settings": applied, "ignored": ignored}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def job_cancel(job_id: str):
+    """Cancel a running task (Haroon: "cancel ka option bhi do").
+    Sets the cooperative flag; the worker stops at its next
+    progress tick and partial results are discarded. The page
+    returns to ready state at once and can re-run immediately.
+    Host/Origin guard middleware applies to this POST."""
+    with _JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job is None:
+            return {"done": True, "error": "Unknown job."}
+        if not job.get("done"):
+            job["cancelled"] = True
+            job["done"] = True
+            job["error"] = CANCEL_MESSAGE
+            job["stage"] = "Cancelled."
+    return {"done": True, "cancelled": True,
+            "error": CANCEL_MESSAGE}
 
 
 @app.get("/api/jobs/{job_id}/events")
@@ -2746,6 +2799,8 @@ def _run_split(job_id, path, part_minutes):
     storage/videos/ so Download, the Crop saved list and the
     Main-page saved_video handoff all work unchanged."""
     def _set(progress, stage):
+        if _is_cancelled(job_id):
+            raise _JobCancelled()
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
             if job is not None:
@@ -2835,12 +2890,39 @@ def crop_split(body: SplitRequest):
                      daemon=True).start()
     return {"job_id": job_id}
 
+
 @app.get("/")
 def index():
+    """Dashboard: hero, real stat cards, All tools, Activity.
+    The Find Hooks workflow lives on its own /main page
+    (Haroon 2026-12-14: dashboard separate, main page separate)."""
     index_file = WEB_DIR / "index.html"
     if index_file.is_file():
         return FileResponse(str(index_file), media_type="text/html")
     return PlainTextResponse("Frontend not built yet.", status_code=200)
+
+
+@app.get("/main")
+def main_page():
+    """Main page: Find Hooks workflow only (upload, preview,
+    extras, export). Dashboard clutter stays on /."""
+    main_file = WEB_DIR / "main.html"
+    if main_file.is_file():
+        return FileResponse(str(main_file), media_type="text/html")
+    return PlainTextResponse("Main page not built yet.",
+                             status_code=200)
+
+
+@app.get("/settings")
+def settings_page():
+    """Settings page: all API keys in one place (Haroon
+    2026-12-14). Keys live in the laptop browser only."""
+    settings_file = WEB_DIR / "settings.html"
+    if settings_file.is_file():
+        return FileResponse(str(settings_file),
+                            media_type="text/html")
+    return PlainTextResponse("Settings page not built yet.",
+                             status_code=200)
 
 
 @app.get("/batch")
