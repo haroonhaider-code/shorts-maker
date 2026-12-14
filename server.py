@@ -640,6 +640,7 @@ _SAFE_TOPIC_PREFIXES = (
     "Write a script first",
     "Edge TTS is not installed",
     "Voiceover timed out",
+    "FFmpeg is needed",
     "Could not list Edge TTS voices",
     "Only JPG, PNG or WebP",
     "One image",
@@ -675,7 +676,8 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
                      image_provider, openai_key, gemini_key,
                      length, material_paths, captions_on,
                      caption_style="yellow highlight", clip_speed=1.0,
-                     fade_in_out=False):
+                     fade_in_out=False, role_voices=None,
+                     voice_style="normal", preset=""):
     """Background thread for POST /api/topic-video. Same job record
     shape as the batch job, so the existing SSE endpoint streams it
     unchanged. Keys (llm_key, pexels_key, pixabay_key, coverr_key,
@@ -711,7 +713,9 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
         else:
             used_script, script_note = topic_module.generate_script(
                 topic, llm_provider, llm_key, length=length)
-        _set(0.15, "Finding material...")
+        _set(0.15, "Finding stock video (Pixabay, then Coverr, "
+                   "then Pexels)..." if material_mode == "stock"
+             else "Finding material...")
         # Image prompts for this script (shown in the review
         # draft, and used by the AI image modes). A free LLM key
         # already given may improve them; templates otherwise.
@@ -782,6 +786,13 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             if not paths:
                 _fail(material_note)
                 return
+        islamic_preset = preset == "islamic_hadees"
+        if islamic_preset:
+            # Islamic Hadees page: reverent voice, 2-3 word
+            # yellow-highlight captions in the middle, soft
+            # filter + low music after render (below).
+            voice_style = "islamic"
+            caption_style = "Word by word"
         _set(0.30, "Generating voiceover (free Edge TTS)...")
         draft_id = uuid.uuid4().hex[:12]
         out_name = "%s_topic.mp4" % draft_id
@@ -791,7 +802,10 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
         video_path, srt_path = topic_module.make_topic_video(
             topic, used_script, voice, paths, draft_path,
             captions_on=captions_on, caption_style=caption_style,
-            scene_weights=weights)
+            scene_weights=weights, role_voices=role_voices,
+            voice_style=voice_style,
+            caption_words_per_line=3 if islamic_preset else 8,
+            caption_position="middle" if islamic_preset else "bottom")
         # Clip speed + fade (second page controls): same post-process
         # as the batch export, on the draft, so the preview shows
         # exactly what approval will export. Video + audio speed up
@@ -812,6 +826,28 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
         # failure never loses the finished video. Ken Burns,
         # fade transitions and zoom pulse are in the image
         # render; captions default to word-by-word in the page.
+        if islamic_preset:
+            try:
+                if topic_module.apply_soft_filter(video_path):
+                    material_note += " Soft colour filter added."
+            except Exception:
+                pass
+            try:
+                builtin = music_module.list_builtin()
+                if builtin:
+                    track = music_module.resolve_builtin(
+                        builtin[0]["id"])
+                    music_out = str(Path(video_path).with_name(
+                        "%s_music_%s.mp4"
+                        % (Path(video_path).stem,
+                           uuid.uuid4().hex[:8])))
+                    music_module.mix_music(
+                        video_path, track, music_out,
+                        music_volume=0.08)
+                    shutil.move(music_out, video_path)
+                    material_note += " Low background music added."
+            except Exception:
+                pass
         if material_mode in ("ai_images", "ai_generate"):
             retention = []
             try:
@@ -917,6 +953,11 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
 class VoiceoverRequest(BaseModel):
     script: str = ""
     voice: str = "en-US-AriaNeural"
+    # Optional per-role voice overrides for multi-role scripts
+    # ([Child] / [Man] / [Old Man] / [Woman]): {role: voice name}.
+    role_voices: dict = {}
+    # "normal" (default) or "islamic" (soft, slow, respectful).
+    voice_style: str = "normal"
 class PreviewRequest(BaseModel):
     token: str
     clip_index: int
@@ -1345,10 +1386,46 @@ def download_video(body: DownloadRequest):
 # Second page only: free voiceover + free topic-to-video.
 # The main page and Gradio app.py stay original-voice-only.
 # ---------------------------------------------------------------------------
+def _clean_role_voices(raw):
+    """Validate a role-voice override map from the UI.
+
+    Accepts a dict or a JSON string. Returns (clean_dict, error):
+    only known roles with curated voice names survive; anything
+    else is a plain error, never a crash. Empty means defaults.
+    """
+    if raw in (None, "", {}):
+        return {}, None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}, "Role voices were not understood. Try again."
+    if not isinstance(raw, dict):
+        return {}, "Role voices were not understood. Try again."
+    clean = {}
+    for role, voice in raw.items():
+        if role not in voiceover_module.ROLES:
+            return {}, "Unknown role: " + str(role)
+        if voice in (None, "", "auto"):
+            continue
+        if voice not in voiceover_module.voice_names():
+            return {}, "Unknown voice: " + str(voice)
+        clean[role] = voice
+    return clean, None
+
+
 @app.get("/api/voices")
 def list_voices():
-    """The curated free Edge TTS voice list (hardcoded, no network)."""
-    return {"voices": voiceover_module.list_voices()}
+    """The curated free Edge TTS voice list (hardcoded, no network),
+    plus the multi-role defaults so the page can label the role
+    dropdowns (Child / Man / Old Man / Woman)."""
+    return {"voices": voiceover_module.list_voices(),
+            "roles": [{"role": role,
+                       "label": voiceover_module.ROLE_LABELS[role]}
+                      for role in voiceover_module.ROLES],
+            "role_defaults": {
+                "ur": voiceover_module.role_voice_defaults("ur"),
+                "en": voiceover_module.role_voice_defaults("en")}}
 
 
 @app.post("/api/voiceover")
@@ -1367,10 +1444,19 @@ def voiceover(body: VoiceoverRequest):
         return JSONResponse(status_code=400,
                             content={"error": "Unknown voice: "
                                      + str(body.voice)})
+    role_voices, error = _clean_role_voices(body.role_voices)
+    if error is not None:
+        return JSONResponse(status_code=400, content={"error": error})
+    if (body.voice_style or "normal") not in voiceover_module.VOICE_STYLES:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Unknown voice style: "
+                     + str(body.voice_style)})
     out_path = voiceover_module.new_voiceover_path()
     try:
-        asyncio.run(voiceover_module.generate_voiceover(
-            body.script, body.voice, out_path))
+        asyncio.run(voiceover_module.generate_role_voiceover(
+            body.script, body.voice, out_path,
+            role_voices=role_voices, style=body.voice_style))
     except Exception as exc:  # noqa: BLE001 - clear message, not a crash
         return {"error": str(exc)}
     try:
@@ -1444,6 +1530,9 @@ def topic_video(
     caption_style: str = Form("yellow highlight"),
     clip_speed: str = Form("1"),
     fade_in_out: bool = Form(False),
+    role_voices: str = Form(""),
+    voice_style: str = Form("normal"),
+    preset: str = Form(""),
 ):
     """Start a topic video in a background thread. Same job record
     shape as /api/batch, so the existing SSE endpoint
@@ -1474,6 +1563,19 @@ def topic_video(
         return JSONResponse(
             status_code=400,
             content={"error": "Unknown voice: " + str(voice)})
+    clean_role_voices, error = _clean_role_voices(role_voices)
+    if error is not None:
+        return JSONResponse(status_code=400, content={"error": error})
+    if (voice_style or "normal") not in voiceover_module.VOICE_STYLES:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Unknown voice style: "
+                     + str(voice_style)})
+    preset = (preset or "").strip().lower()
+    if preset not in ("", "islamic_hadees"):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Unknown preset: " + str(preset)})
     length = (length or "long").strip().lower()
     if length not in topic_module.TOPIC_LENGTHS:
         return JSONResponse(
@@ -1530,7 +1632,8 @@ def topic_video(
               cloudflare_token, image_provider, openai_key,
               gemini_key,
               length, saved_paths, captions_on,
-              caption_style, speed, fade_in_out),
+              caption_style, speed, fade_in_out,
+              clean_role_voices, voice_style, preset),
         daemon=True)
     thread.start()
     return {"job_id": job_id}
@@ -2547,6 +2650,18 @@ def create_page():
         return FileResponse(str(create_file),
                             media_type="text/html")
     return PlainTextResponse("Create page not built yet.",
+                             status_code=200)
+
+
+@app.get("/islamic")
+def islamic_page():
+    """Islamic Hadees page: one-click hadees shorts (separate
+    page, Haroon 2026-12-14), reusing the topic-video engine."""
+    islamic_file = WEB_DIR / "islamic.html"
+    if islamic_file.is_file():
+        return FileResponse(str(islamic_file),
+                            media_type="text/html")
+    return PlainTextResponse("Islamic page not built yet.",
                              status_code=200)
 
 
