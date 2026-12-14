@@ -48,7 +48,7 @@ def test_download_page_served_with_nav_and_logo():
     assert 'id="downloadBtn"' in html
     assert 'id="useBtn"' in html
     assert "Use in Shorts Maker" in html
-    assert 'src="download.js"' in html
+    assert 'src="download.js?v=' in html
     js = client.get("/download.js")
     assert js.status_code == 200
     assert "/api/download" in js.text
@@ -159,7 +159,7 @@ def test_download_success_with_mocked_engine(monkeypatch):
     assert TEST_VIDEO.is_file()
     fake_name = "downloaded_%s.mp4" % uuid.uuid4().hex[:8]
 
-    def fake_download(url, progress=None):
+    def fake_download(url, progress=None, format_choice=None):
         dest = STORAGE_DIR / fake_name
         shutil.copyfile(TEST_VIDEO, dest)
         return str(dest)
@@ -191,7 +191,7 @@ def test_download_success_with_mocked_engine(monkeypatch):
 
 
 def test_download_engine_error_passes_through(monkeypatch):
-    def failing_download(url, progress=None):
+    def failing_download(url, progress=None, format_choice=None):
         raise ValueError("TikTok download failed. Use your own "
                          "or permitted videos only.")
 
