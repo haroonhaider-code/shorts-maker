@@ -13,7 +13,7 @@
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261214e">
+<link rel="stylesheet" href="style.css?v=20261214f">
 </head>
 <body>
 
@@ -47,8 +47,9 @@
 <main class="page">
 
   <!-- Hero -->
-  <section class="card hero" aria-labelledby="hero-title">
-    <h1 id="hero-title">Long video in, 9:16 Shorts out.</h1>
+  <section class="card hero banner" aria-labelledby="hero-title">
+    <div class="banner-stack" aria-hidden="true"><span>&#9654;</span><span>&#11015;</span><span>&#10022;</span><span>&#9789;</span><span>&#9986;</span></div>
+    <h1 id="hero-title">Long video in, <em>9:16 Shorts</em> out.</h1>
     <p class="hero-sub">CapCut helper, original voice only. No paid API.</p>
     <p><a class="btn btn-primary" href="/main">Make clips from a long video</a></p>
     <ul class="platform-pills" aria-label="Platforms">
@@ -77,6 +78,7 @@
     </ol>
   </section>
 
+  <div class="dash-layout"><div class="dash-main">
   <!-- Dashboard: every tool, one glance (2026-12-14) -->
   <section class="card" aria-labelledby="tools-title">
     <h2 id="tools-title">All tools</h2>
@@ -98,6 +100,12 @@
     </div>
   </section>
 
+  </div><aside class="dash-rail">
+  <section class="card calendar-card" aria-labelledby="calendar-title">
+    <h2 id="calendar-title">This week</h2>
+    <div class="calendar-strip" id="calendarStrip"></div>
+    <div class="capsule-chart" id="capsuleChart" hidden></div>
+  </section>
   <!-- Dashboard activity: real recent work, never fake -->
   <section class="card" aria-labelledby="activity-title">
     <h2 id="activity-title">Activity</h2>
@@ -106,6 +114,7 @@
       <li class="activity-empty">No activity yet. Open Main to make your first video, or pick a tool.</li>
     </ul>
   </section>
+  </aside></div>
 
   <!-- Footer -->
   <footer class="card footer-card">
@@ -116,7 +125,8 @@
 
 </main>
 
-<script src="dashboard.js?v=20261214e"></script>
-<script src="state.js?v=20261214e"></script>
+<script src="dashboard.js?v=20261214f"></script>
+<script src="state.js?v=20261214f"></script>
+<script src="sidebar.js?v=20261214f"></script>
 </body>
 </html>
