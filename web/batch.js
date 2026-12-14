@@ -51,7 +51,8 @@
       "Facebook Reels": { max_seconds: 90 }
     },
     clip_durations: ["15 seconds", "30 seconds", "45 seconds", "60 seconds", "Custom"],
-    transcribe_models: ["Fast - tiny (fastest, less accurate)",
+    transcribe_models: ["Auto - smart (recommended)",
+      "Fast - tiny (fastest, less accurate)",
       "Balanced - base (fast)",
       "Accurate - small (best for Urdu, slowest)"],
     caption_styles: ["yellow highlight", "white", "green",
@@ -106,7 +107,7 @@
     fillSelect(el("platform"), config.platforms || fallbackConfig.platforms, "YouTube Shorts");
     fillSelect(el("clipDuration"), config.clip_durations || fallbackConfig.clip_durations, "30 seconds");
     fillSelect(el("transcribeModel"), config.transcribe_models || fallbackConfig.transcribe_models,
-      "Accurate - small (best for Urdu, slowest)");
+      "Auto - smart (recommended)");
     updatePlatformRules();
     var styles = (config.caption_styles || fallbackConfig.caption_styles).slice();
     if (config.word_by_word_captions && styles.indexOf("Word by word") === -1) {
@@ -761,14 +762,35 @@
     old_man: "[Old Man] Listen to me, beta. Patience always wins.",
     woman: "[Woman] Food is ready, everyone. Come and eat."
   };
+  var ROLE_SAMPLES_UR = {
+    child: "[Bacha] Papa, ye dekho! Kitna maza aa raha hai!",
+    man: "[Aadmi] Idhar aao beta, main tumhein samjhata hun.",
+    old_man: "[Budha] Meri baat suno beta, sabar hamesha jeet-ta hai.",
+    woman: "[Aurat] Khana tayyar hai, sab aa kar kha lo."
+  };
 
   function listenRole(role, btn) {
     btn.disabled = true;
+    // Explicit dropdown choice wins: sample language follows the
+    // selected voice, so changing the option is clearly audible
+    // (Haroon 2026-12-14: change karne par koi change nahi aata).
+    var select = document.querySelector(
+      'select[data-role="' + role + '"]');
+    var picked = select ? select.value : "auto";
+    var narrator = el("topicVoice") ? el("topicVoice").value : "";
+    var urdu = picked !== "auto"
+      ? picked.indexOf("ur-") === 0
+      : narrator.indexOf("ur-") === 0;
+    var sample = urdu
+      ? (ROLE_SAMPLES_UR[role] || ROLE_SAMPLES_UR.man)
+      : (ROLE_SAMPLES[role] || ROLE_SAMPLES.man);
+    var pickedLabel = select && select.selectedIndex >= 0
+      ? select.options[select.selectedIndex].textContent : picked;
     fetch("/api/voiceover", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        script: ROLE_SAMPLES[role] || ROLE_SAMPLES.man,
+        script: sample,
         voice: el("topicVoice").value,
         role_voices: roleVoices(),
         voice_style: el("voiceStyle") ? el("voiceStyle").value : "normal"
@@ -782,7 +804,10 @@
           return;
         }
         var audio = el("roleSampleAudio");
-        audio.src = data.audio_url;
+        audio.src = data.audio_url + "?v=" + Date.now();
+        setStatus(el("topicStatus"),
+          "Playing " + role.replace("_", " ") + " voice: " +
+          pickedLabel, "success");
         audio.hidden = false;
         audio.play();
       })
@@ -815,7 +840,7 @@
           return;
         }
         var audio = el("voAudio");
-        audio.src = data.audio_url;
+        audio.src = data.audio_url + "?v=" + Date.now();
         audio.hidden = false;
         var secs = Math.round(Number(data.duration) || 0);
         setStatus(el("voStatus"),
