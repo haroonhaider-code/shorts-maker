@@ -395,6 +395,10 @@
         if (data.error) throw new Error(data.error);
         if (!data.job_id) throw new Error("Find Hooks failed: no job id returned.");
         token = data.token || token;
+        try {
+          sessionStorage.setItem("sm-main-job", JSON.stringify(
+            { job_id: data.job_id, token: token }));
+        } catch (e) { /* storage unavailable */ }
         listenForJobEvents(data.job_id);
       })
       .catch(function (err) {
@@ -424,6 +428,8 @@
       .then(function (res) { return res.json(); })
       .then(function (data) {
         if (data.done) {
+          try { sessionStorage.removeItem("sm-main-job"); }
+          catch (e) { /* storage unavailable */ }
           el("findHooksBtn").disabled = false;
           hideProgress();
           if (data.error) {
@@ -459,6 +465,8 @@
       try { data = JSON.parse(event.data); } catch (e) { return; }
       if (data.done) {
         closeEventSource();
+        try { sessionStorage.removeItem("sm-main-job"); }
+        catch (e) { /* storage unavailable */ }
         el("findHooksBtn").disabled = false;
         hideProgress();
         if (data.error) {
@@ -1163,6 +1171,25 @@
     return true;
   }
 
+  // Page-switch fix: a Find Hooks job keeps running on the
+  // server while Haroon visits other pages; returning to Main
+  // re-attaches to the same job and progress (2026-12-14).
+  function reattachMainJob() {
+    var saved = null;
+    try {
+      saved = JSON.parse(
+        sessionStorage.getItem("sm-main-job") || "null");
+    } catch (e) { saved = null; }
+    if (!saved || !saved.job_id) return;
+    token = saved.token || token;
+    el("findHooksBtn").disabled = true;
+    setCompletion("Finding hooks...");
+    setStatus(el("statusBox"),
+      "Your task is still running. Progress continues here.");
+    showProgress(0.02, "Reconnecting to your task...");
+    listenForJobEvents(saved.job_id);
+  }
+
   /* ---------- Wire up ---------- */
 
   function init() {
@@ -1173,6 +1200,7 @@
     refreshEndCardLogo();
     restoreEndCard();
     if (!restoreDownloadedVideo()) restoreCurrentProject();
+    reattachMainJob();
     updateCaptionControls();
     updateCaptionLanguageHint();
 
