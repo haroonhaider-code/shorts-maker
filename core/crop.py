@@ -19,13 +19,14 @@ VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
 PREVIEW_SECONDS = 5.0
 
 
-def _run(cmd):
+def _run(cmd, timeout=600):
     """Run an FFmpeg/ffprobe command, raise a readable error on failure.
 
     Generic message only: the old version appended the command head
     (which contains the input path) and FFmpeg stderr to the error.
     """
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    result = subprocess.run(cmd, capture_output=True, text=True,
+                            timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError("FFmpeg failed. Try again with a different video.")
     return result
@@ -367,3 +368,112 @@ def crop_preview(src, dest, x, y, w, h, preview_seconds=PREVIEW_SECONDS,
     return crop_video(src, dest, x, y, w, h,
                       start=start, duration=preview_seconds,
                       logo_corners=logo_corners, logo_size=logo_size)
+
+
+def plan_parts(duration, part_seconds):
+    """[(start, end), ...] splitting duration into equal parts.
+
+    The last part is the remainder (a 95-minute video at 30-minute
+    parts gives 30/30/30/5). Plain ValueErrors, same style as
+    validate_trim, so the endpoint can show them as-is.
+    """
+    duration = float(duration or 0)
+    part_seconds = float(part_seconds or 0)
+    if duration <= 0:
+        raise ValueError("Could not read the video duration.")
+    if part_seconds <= 0:
+        raise ValueError("Choose a part length first.")
+    parts = []
+    start = 0.0
+    while start < duration:
+        end = min(duration, start + part_seconds)
+        parts.append((start, end))
+        start = end
+    # A tiny remainder (a 2:00:20 video at 30-minute parts) is
+    # not a usable part; fold it into the previous one.
+    if len(parts) > 1 and parts[-1][1] - parts[-1][0] < min(
+            120, part_seconds * 0.1):
+        parts[-2] = (parts[-2][0], parts[-1][1])
+        parts.pop()
+    return parts
+
+
+def split_video(src, dest_dir, part_seconds, name_stem, progress_cb=None):
+    """Split a video into equal parts (Haroon 2026-12-14: 1-2 hour
+    video ke 30-30 minute parts, phir part Main page par le ja kar
+    hooks nikaalo).
+
+    Stream copy first: no re-encode, so splitting is disk-speed
+    even for a 2-hour file. Copy cuts at keyframes, so a part can
+    drift a few seconds from the grid; the probed duration is
+    returned so the page shows the real length. If copy fails for
+    a part (for example VP9/Opus from a WebM cannot go into MP4),
+    only that part is re-encoded. progress_cb(index, total, stage)
+    is called before each part. Returns a list of dicts:
+    {index, path, start, end, duration}. On failure the parts made
+    so far are deleted (all-or-nothing, no half sets left behind)
+    and a plain RuntimeError is raised. The original is untouched.
+    """
+    import os
+    import uuid
+
+    info = probe_video(src)
+    plan = plan_parts(info["duration"], part_seconds)
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    made = []
+    try:
+        for i, (start, end) in enumerate(plan, start=1):
+            if progress_cb is not None:
+                try:
+                    progress_cb(i, len(plan),
+                                "Making part %d of %d..." % (i, len(plan)))
+                except Exception:
+                    pass
+            dest = dest_dir / ("%s_part%02d_%s.mp4"
+                               % (name_stem, i, uuid.uuid4().hex[:6]))
+            length = end - start
+            try:
+                _run(["ffmpeg", "-y", "-v", "error",
+                      "-ss", "%.3f" % start, "-i", str(src),
+                      "-t", "%.3f" % length,
+                      "-c", "copy", "-avoid_negative_ts", "make_zero",
+                      "-movflags", "+faststart", str(dest)],
+                     timeout=3600)
+                if not dest.is_file() or dest.stat().st_size == 0:
+                    raise RuntimeError("empty part")
+                part_info = probe_video(str(dest))
+                if part_info["duration"] <= 0:
+                    raise RuntimeError("empty part")
+            except Exception:
+                # Stream copy cannot carry this codec into MP4.
+                # Re-encode only this part, same settings as the
+                # crop export, and keep going with the rest.
+                if progress_cb is not None:
+                    try:
+                        progress_cb(i, len(plan),
+                                    "Part %d needs converting, "
+                                    "this takes longer..." % i)
+                    except Exception:
+                        pass
+                _run(["ffmpeg", "-y", "-v", "error",
+                      "-ss", "%.3f" % start, "-i", str(src),
+                      "-t", "%.3f" % length,
+                      "-c:v", "libx264", "-preset", "veryfast",
+                      "-crf", "20", "-c:a", "aac",
+                      "-movflags", "+faststart", str(dest)],
+                     timeout=7200)
+                part_info = probe_video(str(dest))
+            made.append({"index": i, "path": str(dest),
+                         "start": start, "end": end,
+                         "duration": part_info["duration"]})
+    except Exception:
+        for part in made:
+            try:
+                os.unlink(part["path"])
+            except OSError:
+                pass
+        raise RuntimeError(
+            "Could not split this video. Try again with a "
+            "different video.")
+    return made
