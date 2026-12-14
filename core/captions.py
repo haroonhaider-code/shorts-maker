@@ -315,7 +315,7 @@ def style_for(language=None, preset="yellow_highlight", font_size=None,
 
 def generate_ass(words, preset="yellow_highlight", font_size=48,
                  position="bottom", language=None, colour=None,
-                 font=None):
+                 font=None, words_per_line=8):
     """Build an ASS string with word-by-word highlight.
 
     words: list of dicts {"text": str, "start": float, "end": float}.
@@ -362,7 +362,8 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
     current = []
     line_start = float(words[0]["start"])
     for w in words:
-        if current and (float(w["start"]) - line_start > 2.5 or len(current) >= 8):
+        if current and (float(w["start"]) - line_start > 2.5
+                        or len(current) >= max(1, int(words_per_line))):
             lines.append(current)
             current = []
             line_start = float(w["start"])
