@@ -72,10 +72,10 @@ def test_download_options_fallback_progress_and_ffmpeg(monkeypatch):
         assert Path(path).is_file()
         opts = seen["opts"]
         # Fallback chain, not mp4-only.
-        assert opts["format"].endswith("bv*+ba/b")
+        assert opts["format"] == "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]"
         assert opts["merge_output_format"] == "mp4"
         assert opts["ffmpeg_location"] == "/fake/ffmpeg-bin"
-        assert opts["retries"] == 3
+        assert opts["retries"] == 5
         assert any("Downloading video... 50%" in stage
                    for _frac, stage in progress)
         assert any("Download complete" in stage
