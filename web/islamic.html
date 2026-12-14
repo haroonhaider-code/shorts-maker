@@ -13,7 +13,7 @@
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261214d">
+<link rel="stylesheet" href="style.css?v=20261214e">
 </head>
 <body>
 
@@ -30,14 +30,16 @@
       <span class="free-badge">FREE</span>
     </div>
     <nav class="page-nav" aria-label="Pages">
-      <a href="/">Main</a>
-      <a href="/download">Download</a>
-      <a href="/create">Create</a>
-      <a href="/islamic" class="current" aria-current="page">Islamic</a>
-      <a href="/batch">Batch</a>
-      <a href="/crop">Crop</a>
-      <a href="/history">History</a>
-      <a href="/user-guide.pdf" target="_blank" rel="noopener">User Guide</a>
+      <a href="/"><span aria-hidden="true">&#8962;</span> Dashboard</a>
+      <a href="/main"><span aria-hidden="true">&#9654;</span> Main</a>
+      <a href="/download"><span aria-hidden="true">&#11015;</span> Download</a>
+      <a href="/create"><span aria-hidden="true">&#10022;</span> Create</a>
+      <a href="/islamic" class="current" aria-current="page"><span aria-hidden="true">&#9789;</span> Islamic</a>
+      <a href="/batch"><span aria-hidden="true">&#9783;</span> Batch</a>
+      <a href="/crop"><span aria-hidden="true">&#9986;</span> Crop</a>
+      <a href="/history"><span aria-hidden="true">&#8635;</span> History</a>
+      <a href="/settings"><span aria-hidden="true">&#9881;</span> Settings</a>
+      <a href="/user-guide.pdf" target="_blank" rel="noopener"><span aria-hidden="true">&#63;</span> User Guide</a>
     </nav>
   </div>
 </header>
@@ -48,6 +50,19 @@
     <h1>Islamic Hadees</h1>
     <p class="hero-sub">Paste a short hadees, press Generate, get a finished 9:16 short: soft Islamic voice, nature video, Urdu captions, low music.</p>
   </div>
+
+  <section class="card" aria-labelledby="hadees-prompt-title">
+    <h2 id="hadees-prompt-title">Prompt — Copy for AI</h2>
+    <p class="hint">Copy karke kisi bhi AI (ChatGPT, Gemini) ko do, topic batao, hadees script aur reference milega. Reference publish se pehle khud verify karna.</p>
+    <pre class="script-box" id="hadeesPrompt">Mere liye ek chhoti Islamic hadees video ka pack banao. Sirf ye do:
+1. Teen title options
+2. Hashtags ek line mein
+3. Hadees script, 40-60 alfaaz, aasan Roman Urdu, sirf boli jaane wali baat, koi heading ya emoji nahi. Pehli line mazboot hook ho.
+4. Reference alag line mein: kitab ka naam aur hadees number.
+Sirf sahih aur mashhoor hadees do. Agar reference pakka na ho to saaf likho "reference verify karna hoga".
+Mera topic: ___</pre>
+    <button type="button" class="btn btn-primary" data-copy-target="hadeesPrompt">Copy prompt</button>
+  </section>
 
   <section class="card" aria-labelledby="hadees-title">
     <h2 id="hadees-title">Hadees video</h2>
@@ -72,15 +87,16 @@
     </div>
 
     <div class="field">
-      <label for="pixabayKey">Your free Pixabay key (optional)</label>
-      <input type="password" id="pixabayKey" autocomplete="new-password" placeholder="Optional - your own FREE Pixabay key">
-      <p class="hint">Free stock video. Get a key at pixabay.com/api/docs. Used only for this one video, never stored.</p>
+      <p class="hint key-settings-note">API keys <a href="/settings">Settings</a> page par save hoti hain. Wahan ek dafa add karo, yahan khud aa jayengi.</p>
+    <label for="pixabayKey" hidden>Your free Pixabay key (optional)</label>
+      <input type="hidden" id="pixabayKey" autocomplete="new-password" placeholder="Optional - your own FREE Pixabay key">
+      <p class="hint">Free stock video. Get a key at pixabay.com/api/docs. Press Save key to keep it on this laptop only.</p>
     </div>
 
     <div class="field">
-      <label for="coverrKey">Your free Coverr key (optional)</label>
-      <input type="password" id="coverrKey" autocomplete="new-password" placeholder="Optional - your own FREE Coverr key">
-      <p class="hint">Free stock video. Get a key at coverr.co/developers. Used only for this one video, never stored.</p>
+      <label for="coverrKey" hidden>Your free Coverr key (optional)</label>
+      <input type="hidden" id="coverrKey" autocomplete="new-password" placeholder="Optional - your own FREE Coverr key">
+      <p class="hint">Free stock video. Get a key at coverr.co/developers. Press Save key to keep it on this laptop only.</p>
     </div>
 
     <div class="field">
@@ -115,6 +131,8 @@
 
 </main>
 
-<script src="islamic.js?v=20261214d"></script>
+<script src="islamic.js?v=20261214e"></script>
+<script src="keys.js?v=20261214e"></script>
+<script src="state.js?v=20261214e"></script>
 </body>
 </html>
