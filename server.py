@@ -42,6 +42,7 @@ import app as app_module  # noqa: E402  (app.py, the Gradio engine)
 
 from core import batch as batch_module  # noqa: E402
 from core import crop as crop_module  # noqa: E402
+from core import doodle as doodle_module  # noqa: E402
 from core import endcard as endcard_module  # noqa: E402
 from core import music as music_module  # noqa: E402
 from core import settings as settings_module  # noqa: E402
@@ -1145,7 +1146,7 @@ async def _local_only_guard(request: Request, call_next):
     # run-together links. Pages/CSS/JS must always revalidate; the
     # ?v= version in the HTML links is the second line of defence.
     path = request.url.path
-    if path in ("/", "/batch", "/create", "/islamic", "/history",
+    if path in ("/", "/batch", "/create", "/islamic", "/doodle", "/history",
                 "/crop", "/download") or path.endswith(
                     (".html", ".css", ".js")):
         response.headers["Cache-Control"] = "no-cache"
@@ -2922,6 +2923,129 @@ def settings_page():
         return FileResponse(str(settings_file),
                             media_type="text/html")
     return PlainTextResponse("Settings page not built yet.",
+                             status_code=200)
+
+
+# --- Doodle page (Haroon 2026-12-14): song clip in, kinetic
+# typography doodle video out. Reuses Whisper word timestamps,
+# the job/SSE/cancel infra and FFmpeg; core/doodle.py renders.
+DOODLES = {}
+
+
+def _doodle_job(job_id, work):
+    def _set(progress, stage):
+        if _is_cancelled(job_id):
+            raise _JobCancelled()
+        with _JOBS_LOCK:
+            if job_id in JOBS and not JOBS[job_id].get("done"):
+                JOBS[job_id]["progress"] = progress
+                JOBS[job_id]["stage"] = stage
+    try:
+        result = work(_set)
+    except _JobCancelled:
+        return
+    except Exception as exc:  # noqa: BLE001
+        with _JOBS_LOCK:
+            if job_id in JOBS and not JOBS[job_id].get("done"):
+                JOBS[job_id].update(done=True, error=str(exc)[:300])
+        return
+    with _JOBS_LOCK:
+        if job_id in JOBS and not JOBS[job_id].get("done"):
+            JOBS[job_id].update(done=True, progress=1.0,
+                                stage="Done.", result=result)
+
+
+def _start_job(work):
+    job_id = _new_token()
+    with _JOBS_LOCK:
+        JOBS[job_id] = {"progress": 0.0, "stage": "Starting...",
+                        "done": False, "result": None, "error": None,
+                        "started_at": time.time()}
+    threading.Thread(target=_doodle_job, args=(job_id, work),
+                     daemon=True).start()
+    return {"job_id": job_id}
+
+
+@app.post("/api/doodle/lyrics", status_code=202)
+def doodle_lyrics(file: UploadFile = File(...),
+                  language: str = Form("auto")):
+    """Upload a song clip (audio or video); Whisper word timing
+    splits it into editable lyric lines with auto poses."""
+    if not file.filename:
+        return JSONResponse(status_code=400, content={
+            "error": "Choose a song clip first."})
+    saved = _save_upload(file, UPLOADS_DIR)
+    token = _new_token()
+
+    def work(_set):
+        _set(0.1, "Listening to your song clip...")
+        duration = _probe_duration(saved)
+        model = app_module.resolve_model_size(None, duration)
+        result = app_module.core_transcribe.transcribe_video(
+            saved, language=language or "auto", model_size=model)
+        if not result.get("ok") or not result.get("words"):
+            raise ValueError(
+                "Could not hear lyrics in this clip. Try a clearer "
+                "song clip, or check the language choice.")
+        _set(0.85, "Splitting lyrics into lines...")
+        lines = doodle_module.split_lines(result["words"])
+        DOODLES[token] = {"path": saved, "duration": duration}
+        return {"token": token, "lines": lines,
+                "duration": duration,
+                "templates": list(doodle_module.TEMPLATES),
+                "poses": list(doodle_module.POSES)}
+    return _start_job(work)
+
+
+class DoodleExportRequest(BaseModel):
+    token: str = ""
+    template: str = "doodle_paper"
+    size: str = ""
+    lines: list = []
+
+
+@app.post("/api/doodle/export", status_code=202)
+def doodle_export(body: DoodleExportRequest):
+    """Render the edited lines as a doodle video, original audio."""
+    entry = DOODLES.get(body.token)
+    if entry is None:
+        return JSONResponse(status_code=400, content={
+            "error": "Upload the song clip again first."})
+    if body.template not in doodle_module.TEMPLATES:
+        return JSONResponse(status_code=400, content={
+            "error": "Unknown style."})
+    if body.size and body.size not in doodle_module.SIZES:
+        return JSONResponse(status_code=400, content={
+            "error": "Unknown size."})
+    lines = [line for line in (body.lines or [])
+             if isinstance(line, dict)
+             and str(line.get("text", "")).strip()][:200]
+    if not lines:
+        return JSONResponse(status_code=400, content={
+            "error": "No lyric lines to export."})
+    out_dir = STORAGE_DIR / "outputs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / ("doodle_%s.mp4" % _new_token()[:8])
+
+    def work(_set):
+        doodle_module.export_doodle(
+            entry["path"], lines, body.template,
+            body.size or None, out_path,
+            duration=entry.get("duration", 0),
+            progress=lambda p, stage: _set(p, stage),
+            cancelled=lambda: False)
+        return {"video_url": _media_url(str(out_path)),
+                "status": "Doodle video ready. Download it below."}
+    return _start_job(work)
+
+
+@app.get("/doodle")
+def doodle_page():
+    """Doodle page: song clip to kinetic-typography doodle video."""
+    doodle_file = WEB_DIR / "doodle.html"
+    if doodle_file.is_file():
+        return FileResponse(str(doodle_file), media_type="text/html")
+    return PlainTextResponse("Doodle page not built yet.",
                              status_code=200)
 
 
