@@ -723,9 +723,73 @@
             select.appendChild(option);
           });
         });
+        // Role voice dropdowns: Auto (recommended) + every voice.
+        document.querySelectorAll("select[data-role]").forEach(
+          function (select) {
+            select.textContent = "";
+            var auto = document.createElement("option");
+            auto.value = "auto";
+            auto.textContent = "Auto (recommended)";
+            select.appendChild(auto);
+            (data.voices || []).forEach(function (voice) {
+              var option = document.createElement("option");
+              option.value = voice.name;
+              option.textContent = voice.label;
+              select.appendChild(option);
+            });
+          });
       })
       .catch(function () {
         // Dropdowns stay empty; the server validates the voice anyway.
+      });
+  }
+
+  function roleVoices() {
+    var picked = {};
+    document.querySelectorAll("select[data-role]").forEach(
+      function (select) {
+        if (select.value && select.value !== "auto") {
+          picked[select.getAttribute("data-role")] = select.value;
+        }
+      });
+    return picked;
+  }
+
+  var ROLE_SAMPLES = {
+    child: "[Child] Papa, look at this! This is so much fun!",
+    man: "[Man] Come here, beta. Let me show you how it works.",
+    old_man: "[Old Man] Listen to me, beta. Patience always wins.",
+    woman: "[Woman] Food is ready, everyone. Come and eat."
+  };
+
+  function listenRole(role, btn) {
+    btn.disabled = true;
+    fetch("/api/voiceover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        script: ROLE_SAMPLES[role] || ROLE_SAMPLES.man,
+        voice: el("topicVoice").value,
+        role_voices: roleVoices(),
+        voice_style: el("voiceStyle") ? el("voiceStyle").value : "normal"
+      })
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        btn.disabled = false;
+        if (data.error) {
+          setStatus(el("topicStatus"), data.error, "error");
+          return;
+        }
+        var audio = el("roleSampleAudio");
+        audio.src = data.audio_url;
+        audio.hidden = false;
+        audio.play();
+      })
+      .catch(function (err) {
+        btn.disabled = false;
+        setStatus(el("topicStatus"),
+          err.message || "Voice sample failed.", "error");
       });
   }
 
@@ -741,7 +805,7 @@
     fetch("/api/voiceover", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ script: script, voice: el("voVoice").value })
+      body: JSON.stringify({ script: script, voice: el("voVoice").value, role_voices: roleVoices(), voice_style: el("voiceStyle") ? el("voiceStyle").value : "normal" })
     })
       .then(function (res) { return res.json(); })
       .then(function (data) {
@@ -930,7 +994,7 @@
     }
     if (mode === "stock" && !material.length && !el("pixabayKey").value.trim() && !el("coverrKey").value.trim() && !el("pexelsKey").value.trim()) {
       setStatus(el("topicStatus"),
-        "Upload your own clips below, or add a free Pixabay or Coverr key so stock video can be fetched.",
+        "No stock key yet. Get a free key: Pixabay - pixabay.com/api/docs (log in, key is shown on the page) or Coverr - coverr.co/developers. Paste it in the Pixabay or Coverr box above, then press Generate again. Or upload your own clips below.",
         "error");
       return;
     }
@@ -946,6 +1010,9 @@
     form.append("topic", topic);
     form.append("script", el("topicScript").value.trim());
     form.append("voice", el("topicVoice").value);
+    form.append("role_voices", JSON.stringify(roleVoices()));
+    form.append("voice_style",
+      el("voiceStyle") ? el("voiceStyle").value : "normal");
     form.append("llm_provider", el("llmProvider").value);
     form.append("llm_key", el("llmKey").value.trim());
     form.append("pexels_key", el("pexelsKey").value.trim());
@@ -1224,6 +1291,16 @@
     el("captionStyle").disabled = !el("batchCaptions").checked;
   });
   on("generateVoBtn", "click", generateVoiceover);
+  on("copyRoleTemplateBtn", "click", function () {
+    var box = el("roleTemplate");
+    if (box) copyText(box.textContent, el("copyRoleTemplateBtn"));
+  });
+  document.querySelectorAll("button[data-listen-role]").forEach(
+    function (btn) {
+      btn.addEventListener("click", function () {
+        listenRole(btn.getAttribute("data-listen-role"), btn);
+      });
+    });
   on("generateTopicBtn", "click", generateTopicVideo);
   on("materialMode", "change", updateMaterialMode);
   on("getPromptsBtn", "click", getImagePrompts);
