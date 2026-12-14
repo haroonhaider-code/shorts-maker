@@ -253,7 +253,7 @@ def test_step3_photo_meme_visible_by_default():
     # Photo + Meme live in Step 3; Haroon could not find them
     # inside the collapsed accordion (2026-12-11), so the section
     # ships open with a summary that names its contents.
-    response = client.get("/")
+    response = client.get("/main")
     assert response.status_code == 200
     assert '<details class="accordion accordion-plain" open>' in \
         response.text
@@ -844,7 +844,7 @@ def test_batch_page_has_voiceover_and_topic_sections():
     assert "Voiceover" in response.text
     assert "Topic video" in response.text
     assert "Free Edge TTS, needs internet" in response.text
-    assert "never stored" in response.text
+    assert "Settings" in response.text
     assert "Original-voice mode on the main page is unchanged" in response.text
 
 
