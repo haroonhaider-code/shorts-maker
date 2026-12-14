@@ -41,6 +41,128 @@
     return n - (n % 2);
   }
 
+  // ---- Visual crop geometry (Haroon 2026-12-14) ------------------
+  // Pure functions in video pixels, unit-tested with node. The box
+  // on the video and the X/Y/Width/Height numbers always agree.
+  var MIN_CROP = 32;
+
+  function clampRect(r, vw, vh) {
+    var w = Math.max(MIN_CROP, Math.min(evenDown(r.w), evenDown(vw)));
+    var h = Math.max(MIN_CROP, Math.min(evenDown(r.h), evenDown(vh)));
+    return {
+      x: Math.max(0, Math.min(Math.round(r.x), vw - w)),
+      y: Math.max(0, Math.min(Math.round(r.y), vh - h)),
+      w: w, h: h,
+    };
+  }
+
+  function moveRect(r, dx, dy, vw, vh) {
+    return clampRect({ x: r.x + dx, y: r.y + dy, w: r.w, h: r.h },
+                     vw, vh);
+  }
+
+  // Resize by dragging one handle ("nw","n","ne","e","se","s","sw",
+  // "w"). ratio > 0 locks width/height to that aspect (preset).
+  function resizeRect(r, handle, dx, dy, vw, vh, ratio) {
+    var x1 = r.x, y1 = r.y, x2 = r.x + r.w, y2 = r.y + r.h;
+    if (handle.indexOf("w") !== -1) x1 += dx;
+    if (handle.indexOf("e") !== -1) x2 += dx;
+    if (handle.indexOf("n") !== -1) y1 += dy;
+    if (handle.indexOf("s") !== -1) y2 += dy;
+    if (ratio > 0) {
+      var w = x2 - x1, h = y2 - y1;
+      if (handle === "n" || handle === "s") {
+        w = h * ratio;
+        x1 = r.x + (r.w - w) / 2; x2 = x1 + w;
+      } else if (handle === "e" || handle === "w") {
+        h = w / ratio;
+        y1 = r.y + (r.h - h) / 2; y2 = y1 + h;
+      } else {
+        h = w / ratio;
+        if (handle.indexOf("n") !== -1) y1 = y2 - h; else y2 = y1 + h;
+      }
+    }
+    if (x2 - x1 < MIN_CROP) {
+      if (handle.indexOf("w") !== -1) x1 = x2 - MIN_CROP;
+      else x2 = x1 + MIN_CROP;
+    }
+    if (y2 - y1 < MIN_CROP) {
+      if (handle.indexOf("n") !== -1) y1 = y2 - MIN_CROP;
+      else y2 = y1 + MIN_CROP;
+    }
+    return clampRect({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 },
+                     vw, vh);
+  }
+
+  function aspectRatio() {
+    var a = $("aspect").value;
+    if (a === "custom") return 0;
+    var p = a.split(":");
+    return Number(p[0]) / Number(p[1]);
+  }
+
+  // Fit the stage to the video shape so box % = video %.
+  function fitStage() {
+    var v = state.video;
+    var stage = $("cropStage");
+    if (!v || !stage) return;
+    var wrap = $("sourcePreviewWrap");
+    var maxW = wrap.clientWidth || 640;
+    var maxH = 440;
+    var scale = Math.min(maxW / v.width, maxH / v.height);
+    stage.style.width = Math.round(v.width * scale) + "px";
+    stage.style.height = Math.round(v.height * scale) + "px";
+    syncBox();
+  }
+
+  function syncBox() {
+    var v = state.video;
+    var box = $("cropBox");
+    if (!v || !box) return;
+    var r = rectFromInputs();
+    box.hidden = false;
+    box.style.left = (r.x / v.width * 100) + "%";
+    box.style.top = (r.y / v.height * 100) + "%";
+    box.style.width = (r.w / v.width * 100) + "%";
+    box.style.height = (r.h / v.height * 100) + "%";
+  }
+
+  function bindCropBox() {
+    var box = $("cropBox");
+    var stage = $("cropStage");
+    if (!box || !stage) return;
+    var drag = null;
+    box.addEventListener("pointerdown", function (e) {
+      if (!state.video) return;
+      var handle = e.target.dataset
+        ? e.target.dataset.handle : null;
+      drag = {
+        handle: handle || "move",
+        startX: e.clientX, startY: e.clientY,
+        rect: rectFromInputs(),
+      };
+      box.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    box.addEventListener("pointermove", function (e) {
+      if (!drag || !state.video) return;
+      var sr = stage.getBoundingClientRect();
+      var dx = (e.clientX - drag.startX) / sr.width * state.video.width;
+      var dy = (e.clientY - drag.startY) / sr.height * state.video.height;
+      var r = drag.handle === "move"
+        ? moveRect(drag.rect, dx, dy, state.video.width,
+                   state.video.height)
+        : resizeRect(drag.rect, drag.handle, dx, dy,
+                     state.video.width, state.video.height,
+                     aspectRatio());
+      setInputs(r);
+    });
+    ["pointerup", "pointercancel"].forEach(function (ev) {
+      box.addEventListener(ev, function () { drag = null; });
+    });
+    window.addEventListener("resize", fitStage);
+  }
+
   function rectFromInputs() {
     return {
       x: parseInt($("cropX").value, 10) || 0,
@@ -56,6 +178,7 @@
     $("cropW").value = rect.w;
     $("cropH").value = rect.h;
     updateRectInfo();
+    syncBox();
   }
 
   // Trim time: accept what the video player shows, so nobody has to
@@ -196,6 +319,7 @@
     var preview = $("sourcePreview");
     preview.src = video.url;
     $("sourcePreviewWrap").hidden = false;
+    fitStage();
     $("previewWrap").hidden = true;
     $("exportResult").hidden = true;
     $("previewStatus").textContent = "";
@@ -355,9 +479,14 @@
     dropArea.addEventListener("keydown", function (e) {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); }
     });
-    dropArea.addEventListener("dragover", function (e) { e.preventDefault(); });
+    dropArea.addEventListener("dragover", function (e) {
+      e.preventDefault(); dropArea.classList.add("drag-over");
+    });
+    dropArea.addEventListener("dragleave", function () {
+      dropArea.classList.remove("drag-over");
+    });
     dropArea.addEventListener("drop", function (e) {
-      e.preventDefault();
+      e.preventDefault(); dropArea.classList.remove("drag-over");
       if (e.dataTransfer.files.length) {
         uploadFile(e.dataTransfer.files[0]).catch(function (err) {
           $("fileNameLine").textContent = err.message;
@@ -372,6 +501,18 @@
       }
     });
 
+    bindCropBox();
+    ["dragover", "drop"].forEach(function (ev) {
+      document.addEventListener(ev, function (e) { e.preventDefault(); });
+    });
+    document.addEventListener("drop", function (e) {
+      if (e.dataTransfer && e.dataTransfer.files.length &&
+          !dropArea.contains(e.target)) {
+        uploadFile(e.dataTransfer.files[0]).catch(function (err) {
+          $("fileNameLine").textContent = err.message;
+        });
+      }
+    });
     $("savedVideo").addEventListener("change", function () {
       var select = $("savedVideo");
       var opt = select.options[select.selectedIndex];
@@ -381,7 +522,9 @@
       setVideo(JSON.parse(opt.dataset.video));
     });
     ["cropX", "cropY", "cropW", "cropH"].forEach(function (id) {
-      $(id).addEventListener("input", updateRectInfo);
+      $(id).addEventListener("input", function () {
+        updateRectInfo(); syncBox();
+      });
     });
     $("applyPresetBtn").addEventListener("click", applyPreset);
     $("cleanMode").addEventListener("change", updateCleanRows);
@@ -476,6 +619,15 @@
         $("exportStatus").textContent = err.message;
       }
     });
+  }
+
+  var geometry = { clampRect: clampRect, moveRect: moveRect,
+                   resizeRect: resizeRect, evenDown: evenDown };
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = geometry;
+  }
+  if (typeof window !== "undefined") {
+    window.__cropGeometry = geometry;
   }
 
   document.addEventListener("DOMContentLoaded", function () {
