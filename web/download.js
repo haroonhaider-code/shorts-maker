@@ -137,6 +137,13 @@
       }
   }
 
+  function preferredQuality() {
+    try {
+      return localStorage.getItem(
+        "sm-default-defaultDownloadQuality") || "best";
+    } catch (e) { return "best"; }
+  }
+
   function runDownload(formatChoice) {
     var url = el("videoUrl").value.trim();
     if (!url) {
@@ -182,7 +189,7 @@
     if (!result || !result.video_id) return;
     // Main page reads ?saved_video= and keeps this video ready
     // for Find Hooks (no re-upload, no second download).
-    window.location.href = "/?saved_video=" +
+    window.location.href = "/main?saved_video=" +
       encodeURIComponent(result.video_id) +
       "&name=" + encodeURIComponent(result.filename || result.video_id);
   }
@@ -228,7 +235,9 @@
           btn.className = "btn btn-primary quality-btn";
           btn.textContent = opt.label +
             (opt.size_bytes ? " (" + fmtSize(opt.size_bytes) + ")"
-                            : "");
+                            : "") +
+            (opt.choice === preferredQuality()
+              ? " (your default)" : "");
           btn.addEventListener("click", function () {
             runDownload(opt.choice);
           });
