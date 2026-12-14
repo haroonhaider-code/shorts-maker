@@ -1385,7 +1385,7 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
                      caption_style="yellow highlight",
                      scene_weights=None, role_voices=None,
                      voice_style="normal", caption_words_per_line=8,
-                     caption_position="bottom"):
+                     caption_position="bottom", caption_font_size=48):
     """Build a 9:16 topic video with voiceover + captions.
 
     topic: the topic string. script: the spoken script (validated).
@@ -1472,7 +1472,8 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
                     words, preset=_preset_for_caption_style(
                         caption_style),
                     words_per_line=caption_words_per_line,
-                    position=caption_position),
+                    position=caption_position,
+                    font_size=caption_font_size),
                 encoding="utf-8")
             captioned = tmp / "captioned.mp4"
             captions_module.burn_captions(current, ass_path, captioned)
