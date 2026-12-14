@@ -1070,3 +1070,17 @@ input, select, textarea { border-radius: 10px; min-height: 44px; }
 .quality-row { display: flex; flex-wrap: wrap; gap: 10px;
   margin-top: 8px; }
 .quality-btn { min-height: 48px; }
+
+/* Visual trim timeline (Haroon 2026-12-14) */
+.trim-timeline { position: relative; height: 34px; margin: 12px 0 4px;
+  background: #E2E8F0; border-radius: 8px; touch-action: none; }
+.trim-range { position: absolute; top: 0; bottom: 0;
+  background: rgba(236,72,153,.35); border-radius: 8px; }
+.trim-playhead { position: absolute; top: 0; bottom: 0; width: 3px;
+  background: #0B2A5B; pointer-events: none; }
+.trim-handle { position: absolute; top: 0; bottom: 0; width: 18px;
+  margin-left: -9px; background: #EC4899; border-radius: 6px;
+  cursor: ew-resize; touch-action: none; }
+.trim-handle::after { content: ""; position: absolute; left: 7px;
+  top: 8px; bottom: 8px; width: 4px; background: #fff;
+  border-radius: 2px; }
