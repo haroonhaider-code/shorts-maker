@@ -144,8 +144,12 @@
   </section>
   <!-- Dashboard activity: real recent work, never fake -->
   <section class="card" aria-labelledby="activity-title">
-    <h2 id="activity-title">Activity</h2>
+    <div class="tasks-head">
+      <h2 id="activity-title">Activity</h2>
+      <button type="button" class="task-btn" id="activityClear">Clear</button>
+    </div>
     <p class="guide" id="activityNow">Nothing running right now.</p>
+    <p class="guide">Clear only empties this list. Saved projects and videos stay safe.</p>
     <ul class="activity-list" id="activityList">
       <li class="activity-empty">No activity yet. Open Main to make your first video, or pick a tool.</li>
     </ul>
