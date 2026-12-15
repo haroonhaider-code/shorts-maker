@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shorts Maker — Islamic Hadees</title>
+<title>Shorts Maker — Islamic</title>
 <meta name="description" content="Islamic Hadees shorts: hadees text in, finished 9:16 video out. Free and local.">
-<link rel="icon" href="favicon.ico?v=20261214h" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261214h">
+<link rel="icon" href="favicon.ico?v=20261215a" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261215a">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- Same typography as the main page: Outfit for headings/logo,
      Plus Jakarta Sans for body/UI. Google Fonts is progressive
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261214h">
+<link rel="stylesheet" href="style.css?v=20261215a">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
   <div class="header-inner">
     <div class="brand">
       <span class="logo" aria-hidden="true">
-        <img src="logo.png?v=20261214h" alt="" width="41" height="40">
+        <img src="logo.png?v=20261215a" alt="" width="41" height="40">
       </span>
       <span class="brand-text">
         <span class="brand-name">Shorts Maker</span>
@@ -48,10 +48,18 @@
 <main class="page islamic-page">
 
   <div class="page-intro">
-    <h1>Islamic Hadees</h1>
-    <p class="hero-sub">Paste a short hadees, press Generate, get a finished 9:16 short: soft Islamic voice, nature video, Urdu captions, low music.</p>
+    <h1>Islamic</h1>
+    <p class="hero-sub">Two separate styles: Hadees shorts, or Quran Translation with Bismillah / Surah header and Urdu line synced to the voice.</p>
+    <div class="field">
+      <label for="islamicStyle">Style</label>
+      <select id="islamicStyle">
+        <option value="hadees" selected>Hadees</option>
+        <option value="quran">Quran Translation</option>
+      </select>
+    </div>
   </div>
 
+  <div id="hadeesStyle">
   <section class="card" aria-labelledby="hadees-prompt-title">
     <h2 id="hadees-prompt-title">Prompt — Copy for AI</h2>
     <p class="hint">Copy karke kisi bhi AI (ChatGPT, Gemini) ko do, topic batao, hadees script aur reference milega. Reference publish se pehle khud verify karna.</p>
@@ -96,6 +104,7 @@ Mera topic: ___</pre>
 
     <div class="field">
       <label for="coverrKey" hidden>Your free Coverr key (optional)</label>
+      <input type="hidden" id="pexelsKey" autocomplete="new-password">
       <input type="hidden" id="coverrKey" autocomplete="new-password" placeholder="Optional - your own FREE Coverr key">
       <p class="hint">Free stock video. Get a key at coverr.co/developers. Press Save key to keep it on this laptop only.</p>
     </div>
@@ -123,18 +132,110 @@ Mera topic: ___</pre>
     </div>
   </section>
 
+  </div>
+
+  <div id="quranStyle" hidden>
+  <section class="card" aria-labelledby="quran-title">
+    <h2 id="quran-title">Quran Translation video</h2>
+    <p class="guide">Step 1: upload tilawat / translation audio, OR paste the translation lines and use voiceover. Step 2: check every line exactly, choose header and style, export 9:16.</p>
+
+    <div class="field">
+      <label for="quranAudio">Upload audio clip (tilawat or Urdu translation voice)</label>
+      <input type="file" id="quranAudio" accept="audio/*,video/*">
+      <p class="hint">Words and timing are heard automatically (Urdu). You will check and fix every line in Step 2.</p>
+    </div>
+
+    <div class="field">
+      <label for="quranText">Or write / paste translation lines (one sentence per line)</label>
+      <textarea id="quranText" rows="5" maxlength="3000" dir="rtl" lang="ur" placeholder="ہر جملہ الگ لائن میں لکھیں" autocomplete="off"></textarea>
+      <p class="hint">Voiceover is made in the soft Islamic voice. Quran wording must be exact — check it yourself before publishing.</p>
+    </div>
+
+    <button type="button" class="btn btn-primary" id="quranLinesBtn">Step 1: Get Lines</button>
+    <div class="progress-wrap" id="quranProgressWrap" hidden>
+      <div class="progress-track" id="quranProgressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Quran video progress">
+        <div class="progress-fill" id="quranProgressFill"></div>
+      </div>
+      <p class="progress-stage" id="quranProgressStage"></p>
+    </div>
+    <div class="status-box" id="quranStatus" role="status" aria-live="polite"></div>
+
+    <div id="quranStep2" hidden>
+      <div class="field">
+        <label>Step 2: Check and fix every line (exact wording)</label>
+        <div id="quranLines"></div>
+        <p class="hint">Edit any line. Timing stays with the voice.</p>
+      </div>
+
+      <div class="field">
+        <label for="quranHeader">Header on top</label>
+        <select id="quranHeader">
+          <option value="bismillah" selected>Bismillah</option>
+          <option value="surah">Surah name + Aayat number (golden)</option>
+          <option value="none">No header</option>
+        </select>
+      </div>
+      <div class="field" id="quranSurahField" hidden>
+        <label for="quranSurah">Surah name</label>
+        <input type="text" id="quranSurah" dir="rtl" lang="ur" placeholder="سورة الزمر" maxlength="80" autocomplete="off">
+      </div>
+      <div class="field" id="quranAayatField" hidden>
+        <label for="quranAayat">Aayat number</label>
+        <input type="text" id="quranAayat" placeholder="Aayat (53-54)" maxlength="40" autocomplete="off">
+      </div>
+
+      <div class="field">
+        <label for="quranColour">Text colour</label>
+        <select id="quranColour">
+          <option value="yellow" selected>Yellow Nastaliq</option>
+          <option value="white">White Nastaliq</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="quranReveal">Text style</label>
+        <select id="quranReveal">
+          <option value="word" selected>Word by word (right to left, with voice)</option>
+          <option value="fade">Full line fade in / out</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="quranSize">Video size</label>
+        <select id="quranSize">
+          <option value="vertical" selected>9:16 Vertical 1080x1920</option>
+          <option value="landscape">16:9 Landscape 1920x1080</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="quranBgTopic">Nature background topic</label>
+        <input type="text" id="quranBgTopic" value="nature mountains lake" maxlength="100" autocomplete="off">
+        <p class="hint">Nature stock from your Settings keys, background changes per sentence with slow zoom. No key: peaceful gradient background is used and the result says so.</p>
+      </div>
+      <div class="field">
+        <label for="quranBgFiles">Or upload your own background image / clip</label>
+        <input type="file" id="quranBgFiles" accept="image/*,video/*" multiple>
+      </div>
+
+      <button type="button" class="btn btn-primary" id="quranExportBtn">Export Quran Video</button>
+      <div id="quranResult" hidden>
+        <video id="quranVideo" controls playsinline></video>
+        <p class="download-links"><a id="quranDownloadLink" href="#" download>Download Quran video</a></p>
+      </div>
+    </div>
+  </section>
+  </div>
+
   <!-- Footer -->
   <footer class="card footer-card">
     <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
-    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261214h" alt="" width="31" height="30"> Developed by Haroon Haider</span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261215a" alt="" width="31" height="30"> Developed by Haroon Haider</span>
     <span class="footer-right">Free, local, v1.0 M1</span>
   </footer>
 
 </main>
 
-<script src="islamic.js?v=20261214h"></script>
-<script src="keys.js?v=20261214h"></script>
-<script src="state.js?v=20261214h"></script>
-<script src="sidebar.js?v=20261214h"></script>
+<script src="islamic.js?v=20261215a"></script>
+<script src="keys.js?v=20261215a"></script>
+<script src="state.js?v=20261215a"></script>
+<script src="sidebar.js?v=20261215a"></script>
 </body>
 </html>
