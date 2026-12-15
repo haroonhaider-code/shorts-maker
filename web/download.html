@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shorts Maker — Download Video</title>
 <meta name="description" content="Download a public YouTube, Snapchat Spotlight, TikTok or Pinterest video on its own page. Free, local, no paid API.">
-<link rel="icon" href="favicon.ico?v=20261215e" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261215e">
+<link rel="icon" href="favicon.ico?v=20261215g" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261215g">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- Same typography as the other pages: Outfit for headings/logo,
      Plus Jakarta Sans for body/UI. Google Fonts is progressive
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261215e">
+<link rel="stylesheet" href="style.css?v=20261215g">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
   <div class="header-inner">
     <div class="brand">
       <span class="logo" aria-hidden="true">
-        <img src="logo.png?v=20261215e" alt="" width="41" height="40">
+        <img src="logo.png?v=20261215g" alt="" width="41" height="40">
       </span>
       <span class="brand-text">
         <span class="brand-name">Shorts Maker</span>
@@ -95,18 +95,55 @@
     <p class="hint">Use in Shorts Maker opens the main page with this video ready. Then press Find Hooks.</p>
   </section>
 
+
+  <!-- Bulk: whole public profile -->
+  <section class="card" aria-labelledby="bulk-title">
+    <h2 id="bulk-title">Bulk download - whole profile</h2>
+    <p class="guide">Paste a public TikTok profile link (tiktok.com/@name) or YouTube channel link. First check how many videos there are, then download them one by one without watermark where the site offers a clean copy. Already downloaded videos are skipped, so you can stop and continue later.</p>
+    <div class="field">
+      <label for="bulkUrl">TikTok profile or YouTube channel link</label>
+      <input type="url" id="bulkUrl" placeholder="tiktok.com/@name or youtube.com/@name" autocomplete="off">
+      <p class="hint">Public profiles only, no login. Use your own content or content you have permission to use. Full profile can take a long time and a lot of space.</p>
+    </div>
+    <div class="field">
+      <label for="bulkLimit">How many videos</label>
+      <select id="bulkLimit">
+        <option value="0" selected>All videos (full profile)</option>
+        <option value="20">Latest 20</option>
+        <option value="50">Latest 50</option>
+        <option value="100">Latest 100</option>
+      </select>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-secondary" id="bulkCheckBtn">Check profile</button>
+      <button type="button" class="btn btn-primary" id="bulkBtn" disabled>Download videos</button>
+    </div>
+    <div id="bulkInfo" hidden>
+      <p class="hint" id="bulkSummary"></p>
+      <ul id="bulkList"></ul>
+    </div>
+    <div class="progress-wrap" id="bulkProgressWrap" hidden>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Bulk download progress" id="bulkProgressBar">
+        <div class="progress-fill" id="bulkProgressFill"></div>
+      </div>
+      <p class="progress-stage" id="bulkProgressStage"></p>
+    </div>
+    <div class="status-box" id="bulkStatus" role="status" aria-live="polite"></div>
+    <div id="bulkResults"></div>
+  </section>
+
 </main>
 
 <main class="page footer-only">
   <footer class="card footer-card">
     <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
-    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261215e" alt="" width="31" height="30"> Developed by Haroon Haider</span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261215g" alt="" width="31" height="30"> Developed by Haroon Haider</span>
     <span class="footer-right">Free, local, no paid API, v1.0</span>
   </footer>
 </main>
 
-<script src="download.js?v=20261215e"></script>
-<script src="state.js?v=20261215e"></script>
-<script src="sidebar.js?v=20261215e"></script>
+<script src="download.js?v=20261215g"></script>
+<script src="state.js?v=20261215g"></script>
+<script src="sidebar.js?v=20261215g"></script>
 </body>
 </html>
