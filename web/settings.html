@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Settings — Shorts Maker</title>
 <meta name="description" content="Your saved Shorts Maker projects. Free and local.">
-<link rel="icon" href="favicon.ico?v=20261215c" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261215c">
+<link rel="icon" href="favicon.ico?v=20261215d" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261215d">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- Same typography as the main page: Outfit for headings/logo,
      Plus Jakarta Sans for body/UI. Google Fonts is progressive
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261215c">
+<link rel="stylesheet" href="style.css?v=20261215d">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
   <div class="header-inner">
     <div class="brand">
       <span class="logo" aria-hidden="true">
-        <img src="logo.png?v=20261215c" alt="" width="41" height="40">
+        <img src="logo.png?v=20261215d" alt="" width="41" height="40">
       </span>
       <span class="brand-text">
         <span class="brand-name">Shorts Maker</span>
@@ -66,13 +66,13 @@
     </div>
     <div class="field">
       <label for="cloudflareAccountId">Cloudflare Account ID (free AI images)</label>
-      <input type="text" id="cloudflareAccountId" autocomplete="new-password" placeholder="Paste key here">
-      <p class="hint">Free account: dash.cloudflare.com, Account ID wahan milta hai.</p>
+      <input type="text" id="cloudflareAccountId" autocomplete="off" placeholder="32 characters, sirf 0-9 aur a-f">
+      <p class="hint">Account ID token nahi hota. Ye 32 characters ka hota hai (sirf 0-9 aur a-f). Free account: dash.cloudflare.com, Account ID wahan right side milta hai.</p>
     </div>
     <div class="field">
       <label for="cloudflareToken">Cloudflare API Token (free AI images)</label>
-      <input type="password" id="cloudflareToken" autocomplete="new-password" placeholder="Paste key here">
-      <p class="hint">Cloudflare dashboard se Workers AI token banao.</p>
+      <input type="password" id="cloudflareToken" autocomplete="new-password" placeholder="cfut_ se shuru hota hai">
+      <p class="hint">Token cfut_ se shuru hota hai. Cloudflare dashboard se Workers AI token banao, wo isi box mein dalna hai, Account ID wale box mein nahi.</p>
     </div>
     <div class="field">
       <label for="openaiKey">ChatGPT / OpenAI key (paid AI images)</label>
@@ -136,12 +136,12 @@
   </section>
   <footer class="card footer-card">
     <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
-    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261215c" alt="" width="31" height="30"> Developed by Haroon Haider</span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261215d" alt="" width="31" height="30"> Developed by Haroon Haider</span>
     <span class="footer-right">Free, local, v1.0 M1</span>
   </footer>
 </main>
-<script src="keys.js?v=20261215c"></script>
-<script src="state.js?v=20261215c"></script>
-<script src="sidebar.js?v=20261215c"></script>
+<script src="keys.js?v=20261215d"></script>
+<script src="state.js?v=20261215d"></script>
+<script src="sidebar.js?v=20261215d"></script>
 </body>
 </html>
