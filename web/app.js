@@ -411,10 +411,18 @@
 
   function showJobProgress(data) {
     var stage = data.stage || "";
+    if (typeof data.progress === "number") {
+      stage += " - " + Math.round(data.progress * 100) + "%";
+    }
     if (typeof data.elapsed === "number" && data.elapsed >= 5) {
       var m = Math.floor(data.elapsed / 60);
       var s = data.elapsed % 60;
-      stage += " (" + m + ":" + (s < 10 ? "0" : "") + s + " elapsed)";
+      stage += " (" + m + ":" + (s < 10 ? "0" : "") + s + " elapsed";
+      if (typeof data.eta === "number" && data.eta >= 10) {
+        stage += ", takreeban " + Math.max(1, Math.round(data.eta / 60)) +
+          " min baaki";
+      }
+      stage += ")";
     }
     if (typeof data.progress === "number") {
       showProgress(data.progress, stage);
