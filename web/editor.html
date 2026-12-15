@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Maker — Editor</title>
+<meta name="description" content="Edit your own clip directly: trim, cuts, filter, captions, music, export. Free and local.">
+<link rel="icon" href="favicon.ico?v=20261215e" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261215e">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Same typography as the main page: Outfit for headings/logo,
+     Plus Jakarta Sans for body/UI. Google Fonts is progressive
+     enhancement only — system-ui fallback keeps the page working
+     offline. Only these two font families, nothing else. -->
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=20261215e">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <img src="logo.png?v=20261215e" alt="" width="41" height="40">
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Shorts Maker</span>
+        <span class="brand-tagline">Free, local, no paid API</span>
+      </span>
+      <span class="free-badge">FREE</span>
+    </div>
+    <nav class="page-nav" aria-label="Pages">
+      <a href="/">Dashboard</a>
+      <a href="/main">Main</a>
+      <a href="/download">Download</a>
+      <a href="/create">Create</a>
+      <a href="/islamic">Islamic</a>
+      <a href="/doodle">Doodle</a>
+      <a href="/editor" class="current" aria-current="page">Editor</a>
+      <a href="/batch">Batch</a>
+      <a href="/crop">Crop</a>
+      <a href="/history">History</a>
+      <a href="/settings">Settings</a>
+      <a href="/user-guide.pdf" target="_blank" rel="noopener">User Guide</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page editor-page">
+  <div class="page-intro">
+    <h1>Editor</h1>
+    <p class="hero-sub">Apni clip seedha edit karo — Find Hooks chalaye baghair. Trim, cuts, filter, captions, music, sab yahin.</p>
+  </div>
+
+  <section class="card" aria-labelledby="ed-step1">
+    <h2 id="ed-step1">1. Your clip</h2>
+    <div class="field" id="edDrop">
+      <label for="edFile">Clip file (drag and drop bhi chalega)</label>
+      <input type="file" id="edFile" accept="video/*,.mp4,.mov,.mkv,.webm">
+    </div>
+    <div class="field">
+      <label for="edSaved">Or a saved / downloaded video</label>
+      <select id="edSaved"><option value="">Choose saved video</option></select>
+    </div>
+    <button type="button" class="btn btn-primary" id="edOpenBtn">Open clip in Editor</button>
+    <p class="hint" id="edClipInfo"></p>
+    <video id="edPlayer" controls playsinline preload="metadata" hidden></video>
+    <div class="field">
+      <label>Trim (drag the handles, ya number likho)</label>
+      <input type="range" id="edTrimStart" min="0" max="100" step="0.1" value="0" aria-label="Trim start">
+      <input type="range" id="edTrimEnd" min="0" max="100" step="0.1" value="100" aria-label="Trim end">
+      <p class="hint" id="edTrimLabel">Full clip</p>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="ed-step2">
+    <h2 id="ed-step2">2. Edit</h2>
+    <div class="field"><label for="edFilter">Filter</label>
+      <select id="edFilter">
+        <option value="none" selected>None (original)</option>
+        <option value="vivid">Vivid (rang tez)</option>
+        <option value="warm">Warm</option>
+        <option value="cool">Cool</option>
+        <option value="soft">Soft</option>
+        <option value="bw">Black and white</option>
+      </select></div>
+    <div class="field"><label for="edJumpCuts">Jump cuts</label>
+      <select id="edJumpCuts">
+        <option value="off" selected>Off</option>
+        <option value="normal">Normal (about 5 cuts in 30 sec)</option>
+        <option value="fast">Fast (about 10 cuts in 30 sec)</option>
+      </select></div>
+    <div class="field"><label for="edVoice">Voice</label>
+      <select id="edVoice">
+        <option value="original" selected>Original</option>
+        <option value="slightly_thin">Slightly thin</option>
+        <option value="thin">Thin</option>
+        <option value="slightly_deep">Slightly deep</option>
+        <option value="deep">Deep</option>
+      </select></div>
+    <div class="field check-field"><label class="check-label">
+      <input type="checkbox" id="edCaptionsOn"><span>Captions (burn into video)</span></label>
+      <p class="hint">Pehle neeche se captions banao (awaz sun kar ya text likh kar), phir tick karo.</p></div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-secondary" id="edTranscribeBtn">Make captions from voice</button>
+    </div>
+    <div class="field"><label for="edTranscript">Caption text (edit kar sakte ho)</label>
+      <textarea id="edTranscript" rows="4" placeholder="Caption text yahan aayega, ya khud likh do."></textarea></div>
+    <button type="button" class="btn btn-secondary" id="edSaveTextBtn">Save caption text</button>
+    <div class="field"><label for="edCaptionStyle">Caption style</label>
+      <select id="edCaptionStyle"></select></div>
+    <div class="field"><label for="edCaptionColour">Caption colour</label>
+      <select id="edCaptionColour">
+        <option value="yellow" selected>Yellow</option><option value="white">White</option>
+        <option value="green">Green</option><option value="pink">Pink</option><option value="orange">Orange</option>
+      </select></div>
+    <div class="field"><label for="edCaptionFont">Caption font</label>
+      <select id="edCaptionFont">
+        <option value="Arial" selected>Arial</option><option value="Verdana">Verdana</option>
+        <option value="Georgia">Georgia</option><option value="Impact">Impact</option>
+      </select>
+      <p class="hint">Urdu script captions use the built-in Nastaliq font automatically.</p></div>
+    <div class="field"><label for="edMusic">Background music</label>
+      <select id="edMusic"><option value="" selected>None</option></select></div>
+    <div class="field"><label for="edMusicVolume">Music volume</label>
+      <input type="range" id="edMusicVolume" min="0.05" max="0.30" step="0.01" value="0.15"></div>
+    <div class="field"><label for="edPhoto">Optional photo (one side of frame)</label>
+      <input type="file" id="edPhoto" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+      <p class="hint" id="edPhotoStatus"></p></div>
+    <div class="field check-field"><label class="check-label">
+      <input type="checkbox" id="edMemeTick"><span>Add Meme (meme-storage folder)</span></label></div>
+    <div class="field"><label for="edMeme">Meme video</label>
+      <select id="edMeme"></select></div>
+    <div class="field check-field"><label class="check-label">
+      <input type="checkbox" id="edEndCard"><span>End card (logo + text at the end)</span></label></div>
+    <div class="field"><label for="edEndText">End card text</label>
+      <input type="text" id="edEndText" maxlength="60" placeholder="e.g. Follow for more"></div>
+    <div class="field"><label for="edEndPreset">End card style</label>
+      <select id="edEndPreset">
+        <option value="pop" selected>Pop</option><option value="fade_slide">Fade slide</option>
+        <option value="zoom">Zoom</option><option value="slide">Slide</option>
+      </select></div>
+    <button type="button" class="btn btn-secondary" id="edPreviewBtn">Preview edit</button>
+  </section>
+
+  <section class="card" aria-labelledby="ed-step3">
+    <h2 id="ed-step3">3. Export</h2>
+    <div class="field"><label for="edPlatform">Platform</label>
+      <select id="edPlatform"></select></div>
+    <div class="field"><label for="edSize">Video size</label>
+      <select id="edSize"></select></div>
+    <div class="field check-field"><label class="check-label">
+      <input type="checkbox" id="edCover"><span>Save cover thumbnail (JPG)</span></label></div>
+    <button type="button" class="btn btn-primary" id="edExportBtn">Export edited clip</button>
+    <div class="progress-wrap" id="edProgressWrap" hidden>
+      <div class="progress-track" id="edProgressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="progress-fill" id="edProgressFill"></div></div>
+      <p class="progress-stage" id="edProgressStage"></p>
+    </div>
+    <div class="status-box" id="edStatus" role="status" aria-live="polite"></div>
+    <div id="edResult" hidden>
+      <video id="edResultVideo" controls playsinline></video>
+      <ul class="download-links">
+        <li><a id="edMp4" href="#" download>Download MP4</a></li>
+        <li><a id="edSrt" href="#" download hidden>Download SRT</a></li>
+        <li><a id="edCoverLink" href="#" download hidden>Download cover JPG</a></li>
+      </ul>
+      <div class="field"><label for="edTitles">Titles and hashtags</label>
+        <textarea id="edTitles" rows="6" readonly></textarea></div>
+    </div>
+  </section>
+
+  <footer class="card footer-card">
+    <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261215e" alt="" width="31" height="30"> Developed by Haroon Haider</span>
+    <span class="footer-right">Free, local, v1.0 M1</span>
+  </footer>
+</main>
+<script src="editor.js?v=20261215e"></script>
+<script src="state.js?v=20261215e"></script>
+<script src="sidebar.js?v=20261215e"></script>
+</body>
+</html>
