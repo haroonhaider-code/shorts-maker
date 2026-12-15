@@ -12,6 +12,7 @@
     "/create": "create voiceover script topic stock ai images",
     "/islamic": "islamic hadees quran caption urdu",
     "/doodle": "doodle song lyrics cartoon shayari typography",
+    "/editor": "editor edit clip trim filter captions cuts",
     "/batch": "batch many videos bulk",
     "/crop": "crop trim resize cut parts",
     "/history": "history saved projects recent",
@@ -166,7 +167,7 @@
     profile.className = "sidebar-profile";
     profile.href = "/settings";
     profile.innerHTML =
-      '<img src="logo.png?v=20261215d" alt="" width="38" height="38">' +
+      '<img src="logo.png?v=20261215e" alt="" width="38" height="38">' +
       '<span class="profile-text"><strong>Haroon Haider</strong>' +
       "<small>Developed by Haroon Haider</small></span>" +
       '<span class="profile-chevron" aria-hidden="true">&#8250;</span>';
