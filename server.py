@@ -863,7 +863,7 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             captions_on=captions_on, caption_style=caption_style,
             scene_weights=weights, role_voices=role_voices,
             voice_style=voice_style,
-            caption_words_per_line=6 if islamic_preset else 8,
+            caption_words_per_line=7 if islamic_preset else 8,
             caption_position="middle" if islamic_preset else "bottom",
             # 58 x5 Nastaliq multiplier in captions.py = 290px
             # nominal (~313 after the one-size fit), about 1.65x
