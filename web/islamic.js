@@ -194,3 +194,215 @@
   el("generateHadeesBtn").addEventListener("click", generate);
   el("approveHadeesBtn").addEventListener("click", approve);
 })();
+
+/* Quran Translation style (Haroon 2026-12-15): separate from
+   Hadees, same page, style selector. Step 1 audio->Whisper lines
+   or pasted lines->Islamic voiceover; Step 2 edit lines exactly,
+   header/colour/reveal/size, export. Cancel comes from state.js
+   (progress-wrap), fields persist via state.js, lines+token in
+   sessionStorage so page switch does not lose work. */
+(function () {
+  "use strict";
+  function el(id) { return document.getElementById(id); }
+  if (!el("islamicStyle")) return;
+
+  function applyStyle() {
+    var quran = el("islamicStyle").value === "quran";
+    el("hadeesStyle").hidden = quran;
+    el("quranStyle").hidden = !quran;
+  }
+  el("islamicStyle").addEventListener("change", applyStyle);
+  applyStyle();
+
+  function setStatus(text, kind) {
+    var box = el("quranStatus");
+    box.textContent = text || "";
+    box.className = "status-box" + (kind ? " " + kind : "");
+  }
+  function showProgress(progress, stage) {
+    el("quranProgressWrap").hidden = false;
+    var pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
+    el("quranProgressFill").style.width = pct + "%";
+    el("quranProgressBar").setAttribute("aria-valuenow", String(pct));
+    if (stage) el("quranProgressStage").textContent = stage;
+  }
+  function hideProgress() { el("quranProgressWrap").hidden = true; }
+
+  var token = null;
+  var lines = [];
+  try {
+    var saved = JSON.parse(
+      sessionStorage.getItem("sm-quran-state") || "null");
+    if (saved && saved.token && saved.lines) {
+      token = saved.token; lines = saved.lines;
+    }
+  } catch (e) { /* fresh start */ }
+
+  function saveState() {
+    try {
+      sessionStorage.setItem("sm-quran-state",
+        JSON.stringify({ token: token, lines: lines }));
+    } catch (e) { /* storage unavailable */ }
+  }
+
+  function renderLines() {
+    var box = el("quranLines");
+    box.innerHTML = "";
+    lines.forEach(function (line, i) {
+      var input = document.createElement("input");
+      input.type = "text";
+      input.value = line.text || "";
+      input.dir = "rtl";
+      input.lang = "ur";
+      input.className = "quran-line-input";
+      input.setAttribute("aria-label", "Line " + (i + 1));
+      input.addEventListener("input", function () {
+        lines[i].text = input.value;
+        saveState();
+      });
+      box.appendChild(input);
+    });
+    el("quranStep2").hidden = !lines.length;
+  }
+  if (lines.length) renderLines();
+
+  function listen(jobId, onDone) {
+    var es = new EventSource(
+      "/api/jobs/" + encodeURIComponent(jobId) + "/events");
+    var finished = false;
+    function handle(data) {
+      if (finished) return;
+      if (data.done) {
+        finished = true;
+        es.close();
+        hideProgress();
+        el("quranLinesBtn").disabled = false;
+        el("quranExportBtn").disabled = false;
+        if (data.error) { setStatus(data.error, "error"); return; }
+        onDone(data.result || {});
+        return;
+      }
+      if (typeof data.progress === "number") {
+        showProgress(data.progress, data.stage || "");
+      }
+    }
+    es.onmessage = function (event) {
+      try { handle(JSON.parse(event.data)); } catch (e) { /* skip */ }
+    };
+    es.onerror = function () {
+      es.close();
+      (function poll(tries) {
+        fetch("/api/jobs/" + encodeURIComponent(jobId))
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            handle(data);
+            if (!data.done && !finished) {
+              setTimeout(function () { poll(0); }, 2000);
+            }
+          })
+          .catch(function () {
+            if (tries < 5) {
+              setTimeout(function () { poll(tries + 1); }, 2000);
+            } else if (!finished) {
+              finished = true;
+              hideProgress();
+              el("quranLinesBtn").disabled = false;
+              el("quranExportBtn").disabled = false;
+              setStatus("Lost connection to the server. Try again.",
+                        "error");
+            }
+          });
+      })(0);
+    };
+  }
+
+  function postForm(url, form, onDone) {
+    fetch(url, { method: "POST", body: form })
+      .then(function (res) {
+        if (!res.ok) {
+          return res.json().then(function (data) {
+            throw new Error((data && data.error)
+              || ("Failed (HTTP " + res.status + ")."));
+          });
+        }
+        return res.json();
+      })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+        if (!data.job_id) throw new Error("Failed: no job id.");
+        listen(data.job_id, onDone);
+      })
+      .catch(function (err) {
+        hideProgress();
+        el("quranLinesBtn").disabled = false;
+        el("quranExportBtn").disabled = false;
+        setStatus(err.message || "Failed. Try again.", "error");
+      });
+  }
+
+  el("quranLinesBtn").addEventListener("click", function () {
+    var audio = el("quranAudio").files[0];
+    var text = el("quranText").value.trim();
+    if (!audio && !text) {
+      setStatus("Upload an audio clip, or write the translation "
+                + "lines first.", "error");
+      return;
+    }
+    el("quranLinesBtn").disabled = true;
+    setStatus(audio ? "Listening to your audio..."
+                    : "Generating Islamic voiceover...");
+    showProgress(0.02, "Starting...");
+    var form = new FormData();
+    if (audio) form.append("file", audio);
+    form.append("text", text);
+    form.append("voice", "ur-PK-AsadNeural");
+    postForm("/api/islamic/quran/lines", form, function (result) {
+      token = result.token || null;
+      lines = result.lines || [];
+      saveState();
+      renderLines();
+      setStatus(result.note
+        || "Lines ready. Check every line exactly, then export.",
+        "success");
+    });
+  });
+
+  el("quranHeader").addEventListener("change", function () {
+    var surah = el("quranHeader").value === "surah";
+    el("quranSurahField").hidden = !surah;
+    el("quranAayatField").hidden = !surah;
+  });
+
+  el("quranExportBtn").addEventListener("click", function () {
+    if (!token || !lines.length) {
+      setStatus("Do Step 1 first.", "error");
+      return;
+    }
+    el("quranExportBtn").disabled = true;
+    el("quranResult").hidden = true;
+    setStatus("Making your Quran Translation video...");
+    showProgress(0.02, "Starting...");
+    var form = new FormData();
+    form.append("token", token);
+    form.append("lines", JSON.stringify(lines));
+    form.append("header_mode", el("quranHeader").value);
+    form.append("surah_name", el("quranSurah").value.trim());
+    form.append("aayat", el("quranAayat").value.trim());
+    form.append("colour", el("quranColour").value);
+    form.append("reveal", el("quranReveal").value);
+    form.append("size", el("quranSize").value);
+    form.append("bg_topic", el("quranBgTopic").value.trim());
+    form.append("pixabay_key", el("pixabayKey").value.trim());
+    form.append("coverr_key", el("coverrKey").value.trim());
+    var pexels = el("pexelsKey");
+    form.append("pexels_key", pexels ? pexels.value.trim() : "");
+    Array.prototype.forEach.call(el("quranBgFiles").files,
+      function (file) { form.append("bg_files", file); });
+    postForm("/api/islamic/quran/export", form, function (result) {
+      el("quranVideo").src = result.video_url || "";
+      el("quranDownloadLink").href = result.video_url || "";
+      el("quranResult").hidden = false;
+      setStatus(result.status || "Quran video ready.", "success");
+    });
+  });
+})();
