@@ -61,7 +61,11 @@
     if (data.width && data.height) {
       parts.push(data.width + "x" + data.height);
     }
-    el("resultInfo").textContent = parts.join(" · ");
+    if (data.watermark_possible) {
+      parts.push("This copy may have a watermark - the site " +
+                 "only offered a watermarked format");
+    }
+    el("resultInfo").textContent = parts.join(" \u00b7 ");
     var save = el("saveLink");
     save.textContent = data.is_audio ? "Download MP3"
                                      : "Download MP4";
@@ -286,4 +290,140 @@
     if (e.key === "Enter") runDownload();
   });
   el("useBtn").addEventListener("click", useInShortsMaker);
+
+  /* Bulk profile download */
+  var bulkChecked = false;
+  function bulkStatus(msg, kind) {
+    var box = el("bulkStatus");
+    box.textContent = msg || "";
+    box.classList.remove("error", "success");
+    if (kind) box.classList.add(kind);
+  }
+  function bulkProgress(progress, stage) {
+    var pct = Math.round(Math.max(0, Math.min(1, progress || 0)) * 100);
+    el("bulkProgressWrap").hidden = false;
+    el("bulkProgressFill").style.width = pct + "%";
+    el("bulkProgressBar").setAttribute("aria-valuenow", String(pct));
+    if (stage) el("bulkProgressStage").textContent = stage;
+  }
+  el("bulkCheckBtn").addEventListener("click", function () {
+    var url = el("bulkUrl").value.trim();
+    if (!url) { bulkStatus("Paste a profile link first.", "error"); return; }
+    bulkStatus("Reading profile videos. A big profile can take a while...");
+    el("bulkCheckBtn").disabled = true;
+    fetch("/api/download/bulk/info", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: url })
+    }).then(function (res) {
+      return res.json().then(function (data) {
+        if (!res.ok || data.error) throw new Error(data.error || "Could not read this profile.");
+        return data;
+      });
+    }).then(function (data) {
+      el("bulkCheckBtn").disabled = false;
+      bulkChecked = true;
+      el("bulkBtn").disabled = false;
+      el("bulkInfo").hidden = false;
+      var limit = parseInt(el("bulkLimit").value, 10) || 0;
+      var will = limit ? Math.min(limit, data.count) : data.count;
+      el("bulkSummary").textContent = data.service + " profile @" +
+        data.profile + ": " + data.count + " public videos found. " +
+        "Download will take " + will + " video(s), one by one. " +
+        "Already downloaded ones will be skipped.";
+      var list = el("bulkList"); list.innerHTML = "";
+      (data.videos || []).slice(0, 30).forEach(function (v) {
+        var li = document.createElement("li");
+        li.textContent = v.title || "Video";
+        list.appendChild(li);
+      });
+      if (data.count > 30) {
+        var li = document.createElement("li");
+        li.textContent = "...and " + (data.count - 30) + " more";
+        list.appendChild(li);
+      }
+      bulkStatus("Check the count, then press Download videos.", "success");
+    }).catch(function (err) {
+      el("bulkCheckBtn").disabled = false;
+      bulkStatus(err.message || "Could not read this profile.", "error");
+    });
+  });
+  function bulkPoll(jobId) {
+    fetch("/api/jobs/" + encodeURIComponent(jobId))
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (!data.done) {
+          bulkProgress(data.progress || 0, data.stage || "");
+          setTimeout(function () { bulkPoll(jobId); }, 2000);
+          return;
+        }
+        el("bulkBtn").disabled = false;
+        el("bulkProgressWrap").hidden = true;
+        if (data.error) { bulkStatus(data.error, "error"); return; }
+        var r = data.result || {};
+        bulkStatus("Bulk download finished: " +
+          (r.downloaded || []).length + " downloaded, " +
+          (r.skipped || []).length + " skipped (already had), " +
+          (r.failed || []).length + " failed." +
+          (r.stopped_reason ? " Stopped: " + r.stopped_reason : ""),
+          (r.failed || []).length ? "error" : "success");
+        var box = el("bulkResults"); box.innerHTML = "";
+        (r.downloaded || []).forEach(function (v) {
+          var row = document.createElement("p");
+          row.textContent = (v.title || v.filename) +
+            (v.watermark_possible
+              ? " [may have watermark - only watermarked format was offered]"
+              : " [no watermark]") + " ";
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-secondary";
+          btn.textContent = "Use in Shorts Maker";
+          btn.addEventListener("click", function () {
+            window.location.href = "/main?saved_video=" +
+              encodeURIComponent(v.video_id) + "&name=" +
+              encodeURIComponent(v.filename || "");
+          });
+          row.appendChild(btn);
+          box.appendChild(row);
+        });
+        (r.failed || []).forEach(function (v) {
+          var row = document.createElement("p");
+          row.textContent = "Failed: " + (v.title || v.id) +
+            " - " + (v.error || "");
+          box.appendChild(row);
+        });
+      })
+      .catch(function () {
+        setTimeout(function () { bulkPoll(jobId); }, 3000);
+      });
+  }
+  el("bulkBtn").addEventListener("click", function () {
+    if (!bulkChecked) {
+      bulkStatus("Press Check profile first.", "error"); return;
+    }
+    el("bulkBtn").disabled = true;
+    bulkStatus("Downloading one by one. Keep this page open; " +
+               "Cancel stops safely and you can continue later.");
+    bulkProgress(0.02, "Starting...");
+    fetch("/api/download/bulk", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: el("bulkUrl").value.trim(),
+        limit: parseInt(el("bulkLimit").value, 10) || 0 })
+    }).then(function (res) {
+      return res.json().then(function (data) {
+        if (!res.ok || data.error) throw new Error(data.error || "Bulk download failed.");
+        return data;
+      });
+    }).then(function (data) {
+      /* state.js adds the Cancel button for this job id */
+      try {
+        sessionStorage.setItem("sm-current-job", data.job_id);
+      } catch (e) {}
+      bulkPoll(data.job_id);
+    }).catch(function (err) {
+      el("bulkBtn").disabled = false;
+      el("bulkProgressWrap").hidden = true;
+      bulkStatus(err.message || "Bulk download failed.", "error");
+    });
+  });
 })();
