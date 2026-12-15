@@ -45,6 +45,7 @@ from core import crop as crop_module  # noqa: E402
 from core import doodle as doodle_module  # noqa: E402
 from core import endcard as endcard_module  # noqa: E402
 from core import music as music_module  # noqa: E402
+from core import quran as quran_module  # noqa: E402
 from core import settings as settings_module  # noqa: E402
 from core import topic_video as topic_module  # noqa: E402
 from core import voiceover as voiceover_module  # noqa: E402
@@ -3036,6 +3037,159 @@ def doodle_export(body: DoodleExportRequest):
             cancelled=lambda: False)
         return {"video_url": _media_url(str(out_path)),
                 "status": "Doodle video ready. Download it below."}
+    return _start_job(work)
+
+
+# --- Islamic page second style: Quran Translation (Haroon
+# 2026-12-15, @pakgmail.com0 videos "aisi chahiye"). Hadees style
+# stays separate; this is its own flow on the same page. Reuses
+# Whisper word timing, Islamic voice + WordBoundary timings, stock
+# material, job/SSE/cancel infra. core/quran.py renders.
+QURAN_JOBS = {}
+
+
+@app.post("/api/islamic/quran/lines", status_code=202)
+def quran_lines(file: UploadFile | None = File(None),
+                text: str = Form(""),
+                voice: str = Form("ur-PK-AsadNeural")):
+    """Step 1: upload tilawat/translation audio (Whisper Urdu word
+    timing) OR paste translation lines (Islamic voiceover with
+    real word timing). Returns editable lines; Quran wording must
+    be checked/edited by the user before export."""
+    text = (text or "").strip()
+    has_file = bool(file is not None and file.filename)
+    if not has_file and not text:
+        return JSONResponse(status_code=400, content={
+            "error": "Upload an audio clip, or write the "
+                     "translation lines first."})
+    if voice not in voiceover_module.voice_names():
+        return JSONResponse(status_code=400, content={
+            "error": "Unknown voice: " + str(voice)})
+    saved = _save_upload(file, UPLOADS_DIR) if has_file else None
+    token = _new_token()
+
+    def work(_set):
+        if saved:
+            _set(0.1, "Listening to your audio (Urdu)...")
+            duration = _probe_duration(saved)
+            model = app_module.resolve_model_size(None, duration)
+            result = app_module.core_transcribe.transcribe_video(
+                saved, language="ur", model_size=model)
+            if not result.get("ok") or not result.get("words"):
+                raise ValueError(
+                    "Could not hear clear words in this audio. "
+                    "Try a clearer clip, or paste the lines and "
+                    "use voiceover instead.")
+            _set(0.85, "Splitting into lines...")
+            lines = quran_module.split_audio_lines(result["words"])
+            audio_path = saved
+        else:
+            _set(0.15, "Generating Islamic voiceover...")
+            audio_path = voiceover_module.new_voiceover_path()
+            timings = []
+            import asyncio as _asyncio
+            _asyncio.run(voiceover_module.generate_role_voiceover(
+                text, voice, audio_path, style="islamic",
+                word_timings=timings))
+            duration = _probe_duration(audio_path)
+            _set(0.85, "Splitting into lines...")
+            lines = quran_module.lines_from_text(
+                text, timings, duration)
+        if not lines:
+            raise ValueError("No lines found. Add the translation "
+                             "lines first.")
+        QURAN_JOBS[token] = {"path": audio_path,
+                             "duration": duration}
+        return {"token": token, "lines": lines,
+                "duration": duration,
+                "note": "Check every line carefully and fix the "
+                        "wording exactly before export. Quran "
+                        "text must be exact."}
+    return _start_job(work)
+
+
+@app.post("/api/islamic/quran/export", status_code=202)
+def quran_export(token: str = Form(""),
+                 lines: str = Form("[]"),
+                 header_mode: str = Form("bismillah"),
+                 surah_name: str = Form(""),
+                 aayat: str = Form(""),
+                 colour: str = Form("yellow"),
+                 reveal: str = Form("word"),
+                 size: str = Form("vertical"),
+                 bg_topic: str = Form("nature mountains lake"),
+                 pixabay_key: str = Form(""),
+                 coverr_key: str = Form(""),
+                 pexels_key: str = Form(""),
+                 bg_files: list[UploadFile] | None = File(None)):
+    """Step 2: render edited lines over nature background, header
+    on top, original audio. Background: own image/clip first, then
+    nature stock with Settings keys, then peaceful generated
+    gradient (note says so, stock success never faked)."""
+    entry = QURAN_JOBS.get(token)
+    if entry is None:
+        return JSONResponse(status_code=400, content={
+            "error": "Upload the audio or make the voiceover "
+                     "again first (Step 1)."})
+    if header_mode not in quran_module.HEADER_MODES:
+        return JSONResponse(status_code=400, content={
+            "error": "Unknown header choice."})
+    if reveal not in quran_module.REVEAL_MODES:
+        return JSONResponse(status_code=400, content={
+            "error": "Unknown text style."})
+    if colour not in quran_module.COLOURS:
+        return JSONResponse(status_code=400, content={
+            "error": "Unknown text colour."})
+    if size not in quran_module.SIZES:
+        return JSONResponse(status_code=400, content={
+            "error": "Unknown size."})
+    try:
+        parsed = json.loads(lines or "[]")
+    except ValueError:
+        parsed = []
+    clean = quran_module.retime_lines(
+        [ln for ln in parsed if isinstance(ln, dict)][:200])
+    if not clean:
+        return JSONResponse(status_code=400, content={
+            "error": "No lines to export. Check the lines in "
+                     "Step 1."})
+    own_bg = []
+    for upload in bg_files or []:
+        if upload is not None and upload.filename:
+            own_bg.append(_save_upload(upload, UPLOADS_DIR))
+    out_dir = STORAGE_DIR / "outputs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / ("quran_%s.mp4" % _new_token()[:8])
+
+    def work(_set):
+        _set(0.05, "Finding nature background...")
+        bg_paths, bg_note = [], ""
+        if own_bg:
+            bg_paths = own_bg
+            bg_note = "Your own background used."
+        elif (pixabay_key.strip() or coverr_key.strip()
+              or pexels_key.strip()):
+            bg_paths, bg_note = topic_module.choose_material(
+                bg_topic or "nature mountains lake",
+                stock_source="auto", pexels_key=pexels_key,
+                pixabay_key=pixabay_key, coverr_key=coverr_key,
+                count=max(3, min(8, len(clean))))
+            if not bg_paths:
+                bg_note = (bg_note + " Peaceful gradient "
+                           "background used instead.").strip()
+        _out, note = quran_module.make_quran_video(
+            entry["path"], clean, out_path,
+            header_mode=header_mode, surah_name=surah_name,
+            aayat=aayat, colour=colour, reveal=reveal,
+            size_name=size, bg_paths=bg_paths,
+            progress=lambda p, stage: _set(p, stage),
+            cancelled=lambda: False)
+        status = "Quran Translation video ready. Download it below."
+        extra = " ".join(x for x in (bg_note, note) if x)
+        if extra:
+            status += " " + extra
+        return {"video_url": _media_url(str(out_path)),
+                "status": status}
     return _start_job(work)
 
 
