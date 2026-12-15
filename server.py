@@ -47,6 +47,7 @@ from core import endcard as endcard_module  # noqa: E402
 from core import music as music_module  # noqa: E402
 from core import quran as quran_module  # noqa: E402
 from core import settings as settings_module  # noqa: E402
+from core import tasks as tasks_module  # noqa: E402
 from core import topic_video as topic_module  # noqa: E402
 from core import voiceover as voiceover_module  # noqa: E402
 
@@ -2566,6 +2567,64 @@ def activity():
         recent.append({"kind": "video",
                        "label": "Saved video: " + f.name, "when": ""})
     return {"running": running, "recent": recent[:10]}
+
+
+# ---------------------------------------------------------------------------
+# Daily tasks on the Dashboard (Haroon 2026-12-15): add a task for a
+# day, it shows on that day. Local JSON in storage only, no cloud.
+# ---------------------------------------------------------------------------
+def _task_store():
+    return tasks_module.TaskStore(STORAGE_DIR / "daily_tasks.json")
+
+
+def _tasks_payload():
+    from datetime import date as _date
+    today = _date.today().isoformat()
+    grouped = tasks_module.group_tasks(_task_store().load(), today)
+    grouped["today_date"] = today
+    return grouped
+
+
+@app.get("/api/tasks")
+def list_tasks():
+    return _tasks_payload()
+
+
+@app.post("/api/tasks")
+async def add_task(request: Request):
+    body = await request.json()
+    try:
+        task = _task_store().add(
+            body.get("text"), body.get("date"),
+            body.get("time") or "", body.get("note") or "")
+    except ValueError as exc:
+        return JSONResponse(status_code=400,
+                            content={"error": str(exc)})
+    return {"task": task, **_tasks_payload()}
+
+
+@app.patch("/api/tasks/{task_id}")
+async def update_task(task_id: str, request: Request):
+    body = await request.json()
+    fields = {k: body[k] for k in
+              ("done", "text", "date", "time", "note") if k in body}
+    try:
+        task = _task_store().update(task_id, **fields)
+    except ValueError as exc:
+        return JSONResponse(status_code=400,
+                            content={"error": str(exc)})
+    if task is None:
+        return JSONResponse(status_code=404,
+                            content={"error": "Task not found."})
+    return {"task": task, **_tasks_payload()}
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_task(task_id: str):
+    if not _task_store().delete(task_id):
+        return JSONResponse(status_code=404,
+                            content={"error": "Task not found."})
+    return _tasks_payload()
 
 
 @app.get("/api/projects")
