@@ -863,12 +863,13 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             captions_on=captions_on, caption_style=caption_style,
             scene_weights=weights, role_voices=role_voices,
             voice_style=voice_style,
-            caption_words_per_line=5 if islamic_preset else 8,
+            caption_words_per_line=6 if islamic_preset else 8,
             caption_position="middle" if islamic_preset else "bottom",
-            # 72 x5 Nastaliq multiplier in captions.py = 360px
-            # effective, tutorial-size hadees captions (verified
-            # on rendered frames).
-            caption_font_size=72 if islamic_preset else 48,
+            # 58 x5 Nastaliq multiplier in captions.py = 290px
+            # nominal (~313 after the one-size fit), about 1.65x
+            # the gold reference footer Haroon called perfect.
+            # 72 was giant/thin/scattered (his photo 2026-12-15).
+            caption_font_size=58 if islamic_preset else 48,
             reference=reference if islamic_preset else None)
         # Clip speed + fade (second page controls): same post-process
         # as the batch export, on the draft, so the preview shows
