@@ -277,3 +277,30 @@
   call("GET", "/api/tasks").then(render)
     .catch(function () { /* dashboard stays usable */ });
 })();
+
+/* Clear activity (Haroon 2026-12-15): empties only the list,
+   never deletes projects/videos/files. */
+(function () {
+  "use strict";
+  var btn = document.getElementById("activityClear");
+  if (!btn) return;
+  btn.addEventListener("click", function () {
+    if (!window.confirm(
+        "Clear the activity list?\n\n" +
+        "Only this list will empty. Saved projects and " +
+        "videos will stay safe.")) return;
+    fetch("/api/activity/clear", { method: "POST" })
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        var list = document.getElementById("activityList");
+        if (list) {
+          list.innerHTML = "";
+          var li = document.createElement("li");
+          li.className = "activity-empty";
+          li.textContent = "Activity cleared. New work will " +
+            "show here.";
+          list.appendChild(li);
+        }
+      }).catch(function () { /* keep list as it is */ });
+  });
+})();
