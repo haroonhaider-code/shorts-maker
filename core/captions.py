@@ -343,16 +343,93 @@ def _urdu_word_width(word, font_size):
 # edge with letters colliding (Haroon's exported video).
 URDU_RENDER_FACTOR = 0.34
 URDU_MAX_LINE_WIDTH = 950  # 88% of 1080, margin both sides
+# Professional polish (Haroon 2026-12-15: timing + gold reference
+# footer perfect, upper caption "professional nahi lag raha"):
+# balanced 1-2 line block on a subtle dark rounded band, one
+# consistent font size for the whole video, elegant gold
+# highlight matching the reference footer, soft outline/shadow.
+URDU_TARGET_LINE_WIDTH = 850
+URDU_BAND_WIDTH = 960
+URDU_GOLD = "&H0000D7FF"  # #FFD700, same gold as the reference
+# Words a line/chunk should not END on (prepositions etc. read
+# awkwardly stranded at the end of a visual line).
+_URDU_WEAK_END = {"کو", "کا", "کی", "کے", "پر", "سے", "نے", "اور",
+                  "ہی", "تک", "لیے", "میں", "بھی", "تو", "جو"}
+
+
+_URDU_FONT_CACHE = {}
+
+
+def _urdu_pil_font(font_size):
+    """PIL Nastaliq font (bold weight when bundled) for measuring."""
+    size = int(font_size)
+    if size not in _URDU_FONT_CACHE:
+        font = None
+        try:
+            from PIL import ImageFont
+            folder = fonts_dir()
+            for name in ("NotoNastaliqUrdu-Bold.ttf",
+                         "NotoNastaliqUrdu.ttf"):
+                if folder and (folder / name).is_file():
+                    font = ImageFont.truetype(
+                        str(folder / name), size)
+                    break
+        except Exception:
+            font = None
+        _URDU_FONT_CACHE[size] = font
+    return _URDU_FONT_CACHE[size]
+
+
+def _urdu_ink_metrics(word, font_size):
+    """(rendered ink width, centre correction) for one word.
+
+    Measured on rendered frames 2026-12-15 (Haroon photo:
+    "زبان اور نظر / کی بھی" scattered edge to edge): libass ink
+    width = PIL glyph bbox width x ~0.29 for every word, while
+    advance x 0.34 overestimated most words by 15-25% (huge
+    floating gaps) and underestimated کی/کو/کسی. Ink also sits
+    ~35px left of the advance centre at fs360, except words
+    whose bbox is wider than their advance (کی/کو/کسی), which
+    sit right; the correction recentres the ink.
+    """
+    font = _urdu_pil_font(font_size)
+    if font is None:
+        return (_urdu_word_width(word, font_size)
+                * URDU_RENDER_FACTOR, 0.0)
+    try:
+        bbox = font.getbbox(word)
+        advance = float(font.getlength(word))
+    except Exception:
+        return (_urdu_word_width(word, font_size)
+                * URDU_RENDER_FACTOR, 0.0)
+    bbox_w = max(1.0, float(bbox[2] - bbox[0]))
+    width = bbox_w * 0.295
+    over = max(0.0, bbox_w - advance)
+    correction = (35.0 - over * 0.42) * float(font_size) / 360.0
+    return width, correction
 
 
 def _urdu_rendered_width(word, font_size):
-    return _urdu_word_width(word, font_size) * URDU_RENDER_FACTOR
+    return _urdu_ink_metrics(word, font_size)[0]
+
+
+def _urdu_gap(size):
+    return max(22.0, size * 0.062)
+
+
+def _urdu_line_width(words, size, gap=None):
+    if not words:
+        return 0.0
+    gap = _urdu_gap(size) if gap is None else gap
+    return (sum(_urdu_rendered_width(_clean_word(w["text"]), size)
+                for w in words) + gap * (len(words) - 1))
 
 
 def _urdu_rows(words, size, max_words):
     """Wrap words into rows fitting URDU_MAX_LINE_WIDTH with a
-    real gap between words; never squeeze."""
-    gap = max(30.0, size * 0.10)
+    real gap between words; never squeeze. (Kept for callers /
+    tests; the caption layout below uses balanced chunks.)"""
+    gap = _urdu_gap(size)
     rows, row, row_w = [], [], 0.0
     for w in words:
         width = _urdu_rendered_width(_clean_word(w["text"]), size)
@@ -368,11 +445,144 @@ def _urdu_rows(words, size, max_words):
     return rows, gap
 
 
+def _urdu_weak_end(word):
+    text = str(word["text"]).strip().rstrip("،۔؟?!؛:")
+    return text in _URDU_WEAK_END
+
+
+def _urdu_best_split(chunk, size, max_words):
+    """Best 1- or 2-row split of one display chunk.
+
+    Balanced row widths, no orphan single-word row (the old
+    greedy wrap left "ہے۔" alone on line 2), no row ending on a
+    weak preposition when a better split exists. Returns
+    (rows, cost) or (None, inf) when nothing fits the margins.
+    """
+    gap = _urdu_gap(size)
+    n = len(chunk)
+    best, best_cost = None, float("inf")
+    width = _urdu_line_width(chunk, size, gap)
+    if n <= max_words and width <= URDU_MAX_LINE_WIDTH:
+        # One line suits short chunks; longer chunks read better
+        # as a balanced two-line block.
+        cost = abs(width - 640) * 0.25
+        if n >= 6:
+            cost += 420
+        if _urdu_weak_end(chunk[-1]):
+            cost += 60
+        best, best_cost = [list(chunk)], cost
+    for k in range(1, n):
+        first, second = chunk[:k], chunk[k:]
+        if len(first) > max_words or len(second) > max_words:
+            continue
+        w1 = _urdu_line_width(first, size, gap)
+        w2 = _urdu_line_width(second, size, gap)
+        if max(w1, w2) > URDU_MAX_LINE_WIDTH:
+            continue
+        cost = abs(w1 - w2) * 0.9 + max(w1, w2) * 0.08
+        if min(len(first), len(second)) == 1:
+            cost += 340  # orphan word row
+        if min(w1, w2) < 240:
+            cost += 160
+        if _urdu_weak_end(first[-1]):
+            cost += 120
+        if _urdu_weak_end(second[0]) or str(
+                second[0]["text"]).strip() in ("کی", "کا", "کے"):
+            cost += 240  # line 2 must not open with کی/کا/کے
+        if n <= 3:
+            cost += 200  # short chunk: one line preferred
+        if cost < best_cost:
+            best, best_cost = [first, second], cost
+    return best, best_cost
+
+
+def _urdu_chunks(sentence, size, max_words, single_line=False):
+    """Partition a sentence into display chunks (each 1-2 rows).
+
+    Dynamic programming over the whole sentence, so chunk sizes
+    stay even (7+7, never 8+1) and breaks prefer clause
+    punctuation. Each chunk is shown while its words are spoken.
+    """
+    n = len(sentence)
+    if n == 0:
+        return []
+    max_chunk = (max_words if single_line
+                 else max(4, min(10, 2 * max_words)))
+    # dp[i] = (cost, next_index, rows) for sentence[i:]
+    dp = [None] * (n + 1)
+    dp[n] = (0.0, n, None)
+    for i in range(n - 1, -1, -1):
+        best = None
+        for j in range(i + 1, min(n, i + max_chunk) + 1):
+            if dp[j] is None:
+                continue
+            chunk = sentence[i:j]
+            rows, split_cost = _urdu_best_split(
+                chunk, size, max_words)
+            if single_line and (rows is None or len(rows) > 1):
+                continue
+            if rows is None:
+                continue
+            cost = split_cost + dp[j][0]
+            cost += abs(len(chunk) - (6 if single_line else 8)) * (95 if single_line else 42)
+            if len(chunk) <= 2 and j < n:
+                cost += 320  # tiny chunk mid-sentence
+            last = str(chunk[-1]["text"]).rstrip()
+            if j < n and last.endswith(("،", "؛")):
+                cost -= 460  # natural clause break
+            if j < n and _urdu_weak_end(chunk[-1]):
+                cost += 170
+            if i > 0 and str(chunk[0]["text"]).strip().rstrip(
+                    "،۔") in ("ہے", "ہیں", "تھا", "تھی"):
+                cost += 300  # chunk must not open with auxiliary
+            if best is None or cost < best[0]:
+                best = (cost, j, rows)
+        dp[i] = best
+    if dp[0] is None:  # very long words: one word per chunk
+        return [[[w]] for w in sentence]
+    chunks, i = [], 0
+    while i < n:
+        _cost, j, rows = dp[i]
+        chunks.append(rows)
+        i = j
+    return chunks
+
+
+def _urdu_band_event(start, end, centre_y, height=452,
+                     width=URDU_BAND_WIDTH, layer=0):
+    """Subtle dark rounded band behind the caption block.
+
+    Semi-transparent deep green-navy with a thin gold edge, so
+    white Nastaliq stays readable on bright nature backgrounds
+    without a heavy box. Fixed width/height per video: the block
+    never jumps around between sentences.
+    """
+    x = round((1080 - width) / 2) if width <= 1080 else 60
+    y = round(centre_y - height / 2)
+    r = 56
+    w, h = int(width), int(height)
+    q = r // 2
+    path = ("m {r} 0 l {wr} 0 b {wq} 0 {w} {q} {w} {r} "
+            "l {w} {hr} b {w} {hq} {wq} {h} {wr} {h} "
+            "l {r} {h} b {q} {h} 0 {hq} 0 {hr} "
+            "l 0 {r} b 0 {q} {q} 0 {r} 0").format(
+                r=r, q=q, w=w, h=h, wr=w - r, wq=w - q,
+                hr=h - r, hq=h - q)
+    return ("Dialogue: %d,%s,%s,Default,,0,0,0,,"
+            "{\\an7\\pos(%d,%d)\\p1\\1c&H0017110B\\1a&H66&"
+            "\\3c%s\\3a&H8C&\\bord2\\shad0\\blur1.2\\fad(150,150)}%s"
+            % (layer, _ass_time(start), _ass_time(end), x, y,
+               URDU_GOLD, path))
+
+
 def _urdu_full_line_events(words, style, position, words_per_line=8):
-    """Full Urdu line on screen, spoken word yellow (Haroon
-    2026-12-14), wrapped to at most 2 rows with proper spacing
-    and margins (Haroon 2026-12-15 caption fix). Absolute RTL
-    positions keep libass bidi from scrambling word order."""
+    """Full Urdu line on screen, spoken word gold (Haroon
+    2026-12-14/15), as a balanced 1-2 line block centred on a
+    subtle dark band. One font size computed once from the
+    widest chunk of the whole video, so the size never jumps
+    between sentences. Absolute RTL positions keep libass bidi
+    from scrambling word order. The reference footer is a
+    separate event and is not touched here."""
     sentences, current = [], []
     for w in words:
         current.append(w)
@@ -382,53 +592,95 @@ def _urdu_full_line_events(words, style, position, words_per_line=8):
             current = []
     if current:
         sentences.append(current)
-    base_y = {"middle": 960, "bottom": 1620}.get(position, 1620)
-    if position == "top":
-        base_y = 300
-    size = int(style["font_size"])
+    centre_y, band_h = {"middle": (950, 400),
+                        "bottom": (1420, 380),
+                        "top": (430, 380)}.get(
+                            position, (1420, 380))
+    base_size = int(style["font_size"])
     max_words = max(2, min(int(words_per_line or 8), 6))
+
+    single_line = position == "middle"
+    def layout(size):
+        return [_urdu_chunks(s, size, max_words,
+                             single_line=single_line)
+                for s in sentences]
+
+    def widest(all_chunks, size):
+        return max((_urdu_line_width(row, size)
+                    for chunks in all_chunks
+                    for rows in chunks for row in rows),
+                   default=0.0)
+
+    # Consistent size: scale once so the widest line of the
+    # whole video sits near the target width (bigger when the
+    # script allows, smaller only when it must fit margins).
+    all_chunks = layout(base_size)
+    wide = widest(all_chunks, base_size)
+    if wide > 0:
+        scale = min(1.08, max(0.80,
+                              URDU_TARGET_LINE_WIDTH / wide))
+        size = max(60, int(base_size * scale))
+    else:
+        size = base_size
+    if size != base_size:
+        all_chunks = layout(size)
+        wide = widest(all_chunks, size)
+        if wide > 920:  # re-layout grew a line: shrink to fit
+            size = max(60, int(size * 900 / wide))
+    gap = _urdu_gap(size)
+    line_spacing = max(190, int(size * 0.62))
+    # Elegant gold highlight, matching the reference footer;
+    # an explicitly chosen non-yellow colour is respected.
+    highlight = style["secondary_colour"]
+    if highlight == "&H0000FFFF":
+        highlight = URDU_GOLD
     events = []
-    for sentence in sentences:
-        rows, gap = _urdu_rows(sentence, size, max_words)
-        # Display at most 2 rows at a time, chunk by chunk.
-        for chunk_start in range(0, len(rows), 2):
-            chunk = rows[chunk_start:chunk_start + 2]
-            placed = []  # (word, centre_x, y, font_size)
-            for row_index, row in enumerate(chunk):
-                widths = [_urdu_rendered_width(
+    for chunks in all_chunks:
+        for rows in chunks:
+            chunk_words = [w for row in rows for w in row]
+            # Band hugs the natural text width (never stretched
+            # to the edges for a short line), centred.
+            natural = max(_urdu_line_width(row, size, gap)
+                          for row in rows)
+            band_w = max(540, min(URDU_BAND_WIDTH,
+                                  int(natural) + 130))
+            events.append(_urdu_band_event(
+                float(chunk_words[0]["start"]),
+                float(chunk_words[-1]["end"]),
+                centre_y,
+                height=band_h if len(rows) > 1 else 290,
+                width=band_w))
+            placed = []  # (word, centre_x, y)
+            for row_index, row in enumerate(rows):
+                metrics = [_urdu_ink_metrics(
                     _clean_word(w["text"]), size) for w in row]
+                widths = [m[0] for m in metrics]
                 total = sum(widths) + gap * (len(row) - 1)
-                # Auto-fit: shrink font (and positions together)
-                # if a row still exceeds the margin budget.
-                scale = min(1.0, URDU_MAX_LINE_WIDTH / total) \
-                    if total > URDU_MAX_LINE_WIDTH else 1.0
-                row_size = max(60, int(size * scale))
-                if len(chunk) == 1:
-                    y = base_y
-                elif position == "bottom":
-                    y = base_y + (row_index - 1) * 190
-                elif position == "top":
-                    y = base_y + row_index * 190
+                if len(rows) == 1:
+                    y = centre_y + 16
                 else:
-                    y = base_y + (row_index * 2 - 1) * 105
-                cursor = 540 + total * scale / 2
-                for w, width in zip(row, widths):
-                    placed.append((w, cursor - width * scale / 2,
-                                   y, row_size))
-                    cursor -= width * scale + gap * scale
-            chunk_words = [w for row in chunk for w in row]
+                    y = centre_y + 16 + (row_index * 2 - 1) \
+                        * line_spacing // 2
+                cursor = 540 + total / 2
+                for w, (width, fix) in zip(row, metrics):
+                    placed.append(
+                        (w, cursor - width / 2 + fix, y))
+                    cursor -= width + gap
             for spoken in chunk_words:
                 start = _ass_time(spoken["start"])
                 end = _ass_time(spoken["end"])
-                for w, centre, y, row_size in placed:
-                    colour = (style["secondary_colour"]
-                              if w is spoken
+                for w, centre, y in placed:
+                    colour = (highlight if w is spoken
                               else style["primary_colour"])
                     events.append(
-                        "Dialogue: 0,%s,%s,Default,,0,0,0,,"
-                        "{\\an5\\pos(%d,%d)\\fs%d\\1c%s}%s"
-                        % (start, end, round(centre), y, row_size,
-                           colour, _clean_word(w["text"])))
+                        "Dialogue: 1,%s,%s,Default,,0,0,0,,"
+                        "{\\an5\\pos(%d,%d)\\fs%d\\1c%s"
+                        "\\bord1.6\\3c%s\\3a&H30&"
+                        "\\shad2\\4c&H00000000\\4a&H80&"
+                        "\\blur0.5}%s"
+                        % (start, end, round(centre), y, size,
+                           colour, colour,
+                           _clean_word(w["text"])))
     return events
 
 
