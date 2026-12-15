@@ -536,6 +536,36 @@ def _apply_speed_and_fade(video_path, speed=1.0, fade_seconds=0.0):
     return video_path
 
 
+
+COLOUR_FILTERS = {
+    "none": None,
+    "vivid": "eq=saturation=1.35:contrast=1.08",
+    "warm": "eq=saturation=1.15:gamma_r=1.08:gamma_b=0.92",
+    "cool": "eq=saturation=1.05:gamma_r=0.94:gamma_b=1.10",
+    "soft": "eq=saturation=0.85:contrast=0.95:brightness=0.03",
+    "bw": "hue=s=0,eq=contrast=1.10",
+}
+
+
+def _apply_colour_filter(path, preset):
+    """Editor/Main colour filter preset, applied in place (temp +
+    replace). Unknown/none = no-op. Raises RuntimeError plainly."""
+    vf = COLOUR_FILTERS.get(str(preset or "none").strip().lower())
+    if not vf:
+        return False
+    src = Path(str(path))
+    tmp = src.with_name(src.stem + "_filter_%s.mp4" % uuid.uuid4().hex[:8])
+    cmd = [shutil.which("ffmpeg") or "ffmpeg", "-y", "-i", str(src), "-vf", vf,
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-c:a", "copy", str(tmp)]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0 or not tmp.is_file():
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError("Colour filter failed. Try None filter.")
+    os.replace(str(tmp), str(src))
+    return True
+
+
 def _burn_word_by_word_captions(video_path, state, clip,
                                 caption_colour="", caption_font=""):
     """Burn word-by-word captions onto an exported clip.
@@ -1014,6 +1044,7 @@ class PreviewRequest(BaseModel):
     end_card_text: str = ""
     end_card_preset: str = "pop"
     end_card_duration: float = 2.0
+    colour_filter: str = "none"
 
 
 class CoverPreviewRequest(BaseModel):
@@ -1065,6 +1096,7 @@ class ExportRequest(BaseModel):
     end_card_text: str = ""
     end_card_preset: str = "pop"
     end_card_duration: float = 2.0
+    colour_filter: str = "none"
 
 
 class DownloadRequest(BaseModel):
@@ -2231,6 +2263,10 @@ def preview(body: PreviewRequest):
         return JSONResponse(status_code=200,
                             content={"error": note or "Preview failed."})
     path = _unwrap(shown)
+    try:
+        _apply_colour_filter(path, body.colour_filter)
+    except RuntimeError as exc:
+        return JSONResponse(status_code=200, content={"error": str(exc)})
     url = _media_url(path)
     if url is None:
         return JSONResponse(status_code=200,
@@ -2501,6 +2537,12 @@ def export(body: ExportRequest):
                 r"Captions [^.]*\.",
                 "Captions burned in (Word by word).",
                 status or "", count=1)
+    if exports and str(body.colour_filter or "none").lower() != "none":
+        for item in exports:
+            try:
+                _apply_colour_filter(str(item["video"]), body.colour_filter)
+            except RuntimeError as exc:
+                return {"error": str(exc)}
     if exports and (clip_speed != 1.0 or fade_seconds > 0):
         scaled_any = False
         for item in exports:
@@ -2546,6 +2588,78 @@ def export(body: ExportRequest):
         "status": status,
         "titles": _unwrap(titles) or "",
     }
+
+
+
+# --- Editor page (Haroon 2026-12-15): his own clips, edited
+# directly with the same Step 2/3 pipeline, no Find Hooks. The
+# clip becomes a one-candidate state so /api/preview, /api/export,
+# /api/transcript, photo/meme/music/end-card all reuse unchanged.
+@app.post("/api/editor/open")
+def editor_open(file: UploadFile | None = File(None),
+                saved_video: str = Form("")):
+    if file is not None and file.filename:
+        path = _save_upload(file, UPLOADS_DIR)
+    elif saved_video.strip():
+        saved = _crop_video_path(saved_video)
+        if saved is None:
+            return JSONResponse(status_code=400, content={
+                "error": "That saved video was not found."})
+        path = str(saved)
+    else:
+        return JSONResponse(status_code=400, content={
+            "error": "Choose a clip first."})
+    duration = _probe_duration(path)
+    if not duration or duration <= 0:
+        return JSONResponse(status_code=400, content={
+            "error": "Could not read this clip. Try an MP4 video."})
+    token = _new_token()
+    STATES[token] = {
+        "video": str(path), "words": [], "transcript": "",
+        "candidates": [{"start": 0.0, "end": float(duration),
+                        "score": 100, "reason": "Your clip"}],
+    }
+    return {"token": token, "duration": float(duration),
+            "video_url": _media_url(path),
+            "name": Path(str(path)).name}
+
+
+@app.post("/api/editor/transcribe", status_code=202)
+def editor_transcribe(token: str = Form(""),
+                      language: str = Form("auto")):
+    """Transcribe the editor clip for captions/SRT/titles. Paste
+    text path uses /api/transcript instead."""
+    state = STATES.get(token)
+    if state is None:
+        return JSONResponse(status_code=404, content={
+            "error": "Clip not found. Upload it again."})
+
+    def work(_set):
+        _set(0.1, "Listening to your clip...")
+        duration = _probe_duration(state["video"])
+        model = app_module.resolve_model_size(None, duration)
+        result = app_module.core_transcribe.transcribe_video(
+            state["video"], language=language or "auto",
+            model_size=model)
+        if not result.get("ok"):
+            raise ValueError(result.get("error")
+                             or "Could not hear words in this clip.")
+        words = [{"start": float(w["start"]), "end": float(w["end"]),
+                  "text": str(w["word"])}
+                 for w in result.get("words", [])]
+        state["words"] = words
+        state["transcript"] = " ".join(w["text"] for w in words)
+        return {"transcript": state["transcript"],
+                "words": len(words)}
+    return _start_job(work)
+
+
+@app.get("/api/editor/saved-videos")
+def editor_saved_videos():
+    VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+    names = sorted(p.name for p in VIDEOS_DIR.iterdir()
+                   if p.is_file())
+    return {"videos": names}
 
 
 def _activity_cleared_at():
@@ -3312,6 +3426,14 @@ def quran_export(token: str = Form(""),
                 "status": status}
     return _start_job(work)
 
+
+
+@app.get("/editor")
+def editor_page():
+    page = WEB_DIR / "editor.html"
+    if page.is_file():
+        return FileResponse(str(page), media_type="text/html")
+    return PlainTextResponse("Editor page not built yet.", status_code=200)
 
 @app.get("/doodle")
 def doodle_page():
