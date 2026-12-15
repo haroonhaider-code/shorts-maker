@@ -2530,10 +2530,35 @@ def export(body: ExportRequest):
     }
 
 
+def _activity_cleared_at():
+    """Watermark for Clear activity (Haroon 2026-12-15): entries at
+    or before this time are hidden. Nothing is ever deleted -
+    saved projects, exports and videos stay exactly as they are."""
+    try:
+        data = json.loads((STORAGE_DIR / "activity_cleared.json")
+                          .read_text(encoding="utf-8"))
+        return float(data.get("cleared_at") or 0)
+    except (OSError, ValueError, AttributeError):
+        return 0.0
+
+
+@app.post("/api/activity/clear")
+def clear_activity():
+    """Hide current activity entries. Only the list is cleared;
+    projects/videos/files are never touched. New activity after
+    this moment shows again."""
+    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    (STORAGE_DIR / "activity_cleared.json").write_text(
+        json.dumps({"cleared_at": time.time()}), encoding="utf-8")
+    return {"message": "Activity cleared. Saved projects and "
+                       "videos are safe."}
+
+
 @app.get("/api/activity")
 def activity():
     """Dashboard activity (Haroon 2026-12-14): what is running now
-    and what happened recently, from real local data only."""
+    and what happened recently, from real local data only.
+    Entries older than the clear watermark are hidden."""
     running = []
     with _JOBS_LOCK:
         for job in JOBS.values():
@@ -2542,8 +2567,17 @@ def activity():
                     "stage": job.get("stage") or "Working...",
                     "progress": job.get("progress") or 0,
                 })
+    cleared_at = _activity_cleared_at()
     recent = []
     for project in _projects_list()[:5]:
+        try:
+            from datetime import datetime as _dt
+            stamp = _dt.fromisoformat(
+                str(project.get("saved_at"))).timestamp()
+        except (ValueError, TypeError):
+            stamp = 0
+        if stamp <= cleared_at:
+            continue
         recent.append({"kind": "project",
                        "label": "Saved project: " + project["name"],
                        "when": project.get("saved_at") or ""})
@@ -2554,9 +2588,13 @@ def activity():
     except OSError:
         outputs = []
     for f in outputs:
+        try:
+            if f.stat().st_mtime <= cleared_at:
+                continue
+        except OSError:
+            continue
         recent.append({"kind": "export",
-                       "label": "Exported video: " + f.name,
-                       "when": ""})
+                       "label": "Exported video: " + f.name, "when": ""})
     try:
         videos = sorted(app_module.VIDEOS_DIR.glob("*.mp4"),
                         key=lambda f: f.stat().st_mtime,
@@ -2564,6 +2602,11 @@ def activity():
     except OSError:
         videos = []
     for f in videos:
+        try:
+            if f.stat().st_mtime <= cleared_at:
+                continue
+        except OSError:
+            continue
         recent.append({"kind": "video",
                        "label": "Saved video: " + f.name, "when": ""})
     return {"running": running, "recent": recent[:10]}
