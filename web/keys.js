@@ -124,6 +124,21 @@
     }
     saveBtn.addEventListener("click", function () {
       var value = input.value.trim();
+      if (id === "cloudflareAccountId" && value &&
+          !/^[0-9a-fA-F]{32}$/.test(value)) {
+        showResult("✗ Ye Token lag raha hai, Account ID " +
+          "alag hota hai. Account ID 32 characters ka hota " +
+          "hai (sirf 0-9 aur a-f). Token neeche wale API " +
+          "Token box mein dalo.", "bad");
+        return;
+      }
+      if (id === "cloudflareToken" &&
+          /^[0-9a-fA-F]{32}$/.test(value)) {
+        showResult("✗ Ye Account ID lag raha hai. Token " +
+          "cfut_ se shuru hota hai; Account ID upar wale " +
+          "box mein dalo.", "bad");
+        return;
+      }
       if (!value) {
         note.textContent = "Paste the key first, then press Save.";
         return;
