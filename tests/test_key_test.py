@@ -80,6 +80,25 @@ def test_cloudflare_working_needs_both(captured):
     assert len(captured) == 1
 
 
+def test_cloudflare_token_in_account_id_field_guidance(captured):
+    # Haroon pasted the token into the Account ID box: plain
+    # guidance, no provider call, token never echoed.
+    token_shaped = "cfut_" + "x" * 40
+    out = topic_video.test_api_key(
+        "cloudflare", token_shaped, account_id=token_shaped)
+    assert out["ok"] is False and out["status"] == "wrong"
+    assert "Ye Token lag raha hai" in out["message"]
+    assert "32" in out["message"]
+    assert token_shaped not in out["message"]
+    assert len(captured) == 0
+    # Swapped the other way: account id in the token box.
+    out = topic_video.test_api_key(
+        "cloudflare", "a" * 32, account_id="b" * 32)
+    assert out["ok"] is False
+    assert "Account ID lag raha hai" in out["message"]
+    assert len(captured) == 0
+
+
 def test_key_travels_in_header_not_url(captured):
     for provider in ("coverr", "pexels", "openai", "gemini",
                      "groq"):
@@ -180,7 +199,7 @@ def test_endpoint_and_guard(monkeypatch):
 def test_settings_ui_wiring():
     html = (WEB / "settings.html").read_text(encoding="utf-8")
     assert "khud test karke bata dega" in html
-    assert 'src="keys.js?v=20261215c"' in html
+    assert 'src="keys.js?v=20261215d"' in html
     js = (WEB / "keys.js").read_text(encoding="utf-8")
     assert "Test key" in js
     assert "/api/settings/test-key" in js
