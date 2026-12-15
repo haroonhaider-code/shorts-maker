@@ -67,7 +67,7 @@ def test_nav_and_logo_on_all_pages():
                      'href="/user-guide.pdf"'):
             assert href in html, (page, href)
         # HM logo + favicon on every page.
-        assert html.count('src="logo.png?v=20261215e"') >= 2, page  # header + footer
+        assert html.count('src="logo.png?v=20261215g"') >= 2, page  # header + footer
         assert 'rel="icon"' in html, page
         assert "favicon.ico" in html, page
     # Active state follows the page.
@@ -162,10 +162,10 @@ def test_download_success_with_mocked_engine(monkeypatch):
     def fake_download(url, progress=None, format_choice=None):
         dest = STORAGE_DIR / fake_name
         shutil.copyfile(TEST_VIDEO, dest)
-        return str(dest)
+        return str(dest), {"watermark_possible": False}
 
-    monkeypatch.setattr(server.app_module, "download_video_url",
-                        fake_download)
+    monkeypatch.setattr(server.app_module,
+                        "download_video_url_info", fake_download)
     response = client.post(
         "/api/download",
         json={"url": "https://www.tiktok.com/@user/video/123"})
@@ -195,8 +195,8 @@ def test_download_engine_error_passes_through(monkeypatch):
         raise ValueError("TikTok download failed. Use your own "
                          "or permitted videos only.")
 
-    monkeypatch.setattr(server.app_module, "download_video_url",
-                        failing_download)
+    monkeypatch.setattr(server.app_module,
+                        "download_video_url_info", failing_download)
     response = client.post(
         "/api/download",
         json={"url": "https://vm.tiktok.com/abc123/"})
