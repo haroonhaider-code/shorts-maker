@@ -133,3 +133,147 @@
       chart.hidden = false;
     }).catch(function () { /* chart omitted */ });
 })();
+
+/* Daily Tasks (Haroon 2026-12-15): add a task for a day, it
+   shows on that day. Saved on this laptop via /api/tasks. */
+(function () {
+  "use strict";
+  var form = document.getElementById("taskForm");
+  if (!form) return;
+  var textEl = document.getElementById("taskText");
+  var dateEl = document.getElementById("taskDate");
+  var timeEl = document.getElementById("taskTime");
+  var errEl = document.getElementById("taskError");
+  var badge = document.getElementById("tasksBadge");
+
+  function todayStr() {
+    var d = new Date();
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" +
+      p(d.getDate());
+  }
+  dateEl.value = todayStr();
+
+  function showError(msg) {
+    errEl.textContent = msg || "";
+    errEl.hidden = !msg;
+  }
+  function fmtDate(iso) {
+    var d = new Date(iso + "T00:00:00");
+    if (isNaN(d)) return iso;
+    var names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    var mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
+      "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return names[d.getDay()] + " " + d.getDate() + " " +
+      mon[d.getMonth()];
+  }
+  function call(method, url, body) {
+    return fetch(url, {
+      method: method,
+      headers: { "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) throw new Error(d.error || "Something went wrong.");
+        return d;
+      });
+    });
+  }
+  function taskRow(task, overdue) {
+    var li = document.createElement("li");
+    li.className = "task-row" + (task.done ? " task-done" : "") +
+      (overdue ? " task-row-overdue" : "");
+    var tick = document.createElement("input");
+    tick.type = "checkbox";
+    tick.checked = !!task.done;
+    tick.setAttribute("aria-label", "Done: " + task.text);
+    tick.addEventListener("change", function () {
+      call("PATCH", "/api/tasks/" + task.id, { done: tick.checked })
+        .then(render).catch(function (e) { showError(e.message); });
+    });
+    var main = document.createElement("span");
+    main.className = "task-main";
+    var label = document.createElement("span");
+    label.className = "task-text";
+    label.textContent = task.text;
+    main.appendChild(label);
+    var meta = [];
+    if (task.date !== todayStr()) meta.push(fmtDate(task.date));
+    if (task.time) meta.push(task.time);
+    if (task.note) meta.push(task.note);
+    if (meta.length) {
+      var small = document.createElement("small");
+      small.className = "task-meta";
+      small.textContent = meta.join(" · ");
+      main.appendChild(small);
+    }
+    var edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "task-btn";
+    edit.textContent = "Edit";
+    edit.addEventListener("click", function () {
+      var next = window.prompt("Edit task", task.text);
+      if (next === null) return;
+      call("PATCH", "/api/tasks/" + task.id, { text: next })
+        .then(render).catch(function (e) { showError(e.message); });
+    });
+    var del = document.createElement("button");
+    del.type = "button";
+    del.className = "task-btn task-btn-del";
+    del.textContent = "Delete";
+    del.addEventListener("click", function () {
+      call("DELETE", "/api/tasks/" + task.id)
+        .then(render).catch(function (e) { showError(e.message); });
+    });
+    li.appendChild(tick);
+    li.appendChild(main);
+    li.appendChild(edit);
+    li.appendChild(del);
+    return li;
+  }
+  function fill(id, wrapId, tasks, overdue) {
+    var list = document.getElementById(id);
+    list.innerHTML = "";
+    (tasks || []).forEach(function (t) {
+      list.appendChild(taskRow(t, overdue));
+    });
+    if (wrapId) {
+      document.getElementById(wrapId).hidden = !(tasks || []).length;
+    }
+    return (tasks || []).length;
+  }
+  function render(d) {
+    showError("");
+    fill("taskOverdue", "taskOverdueWrap", d.overdue, true);
+    var todayCount = fill("taskToday", null, d.today, false);
+    document.getElementById("taskTodayEmpty").hidden = todayCount > 0;
+    fill("taskUpcoming", "taskUpcomingWrap", d.upcoming, false);
+    var left = d.today_remaining || 0;
+    var over = d.overdue_count || 0;
+    if (left || over) {
+      badge.hidden = false;
+      badge.textContent = left + " left today" +
+        (over ? " · " + over + " overdue" : "");
+    } else {
+      badge.hidden = true;
+    }
+  }
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var text = textEl.value.trim();
+    if (!text) { showError("Write the task first."); return; }
+    call("POST", "/api/tasks", {
+      text: text,
+      date: dateEl.value || todayStr(),
+      time: timeEl.value || ""
+    }).then(function (d) {
+      textEl.value = "";
+      timeEl.value = "";
+      dateEl.value = todayStr();
+      render(d);
+      textEl.focus();
+    }).catch(function (e2) { showError(e2.message); });
+  });
+  call("GET", "/api/tasks").then(render)
+    .catch(function () { /* dashboard stays usable */ });
+})();
