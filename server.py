@@ -2045,6 +2045,24 @@ async def export_settings_current(request: Request):
                  'attachment; filename="shorts-maker-settings.json"'})
 
 
+class KeyTestRequest(BaseModel):
+    provider: str = ""
+    key: str = ""
+    account_id: str = ""
+
+
+@app.post("/api/settings/test-key")
+def test_settings_key(body: KeyTestRequest):
+    """Test one API key from the Settings page (Haroon
+    2026-12-15: test karke batao sai hai ya nahi). The key is
+    used only inside this one validation call to its own
+    provider, never stored, logged, or echoed back. The
+    Host/Origin guard middleware covers this POST like every
+    other write."""
+    return topic_module.test_api_key(
+        body.provider, body.key, account_id=body.account_id)
+
+
 @app.post("/api/settings/import")
 async def import_settings(request: Request):
     """Apply an imported settings file. Accepts the flat export
