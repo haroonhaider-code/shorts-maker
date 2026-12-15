@@ -2464,7 +2464,9 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                     clip["start"] = max(0.0, start_val)
                 if end_val is not None:
                     clip["end"] = min(end_val, clip["end"] + 90)
-            if clip["end"] - clip["start"] < 5:
+            # Editor clips can be short (Haroon 2026-12-15):
+            # 1s minimum, same as preview, not the old 5s.
+            if clip["end"] - clip["start"] < 1:
                 continue
             size_w, size_h = VIDEO_SIZES.get(video_size, (1080, 1920))
             out_name = "%s_clip%d_%dx%d.mp4" % (stem, idx + 1, size_w, size_h)
