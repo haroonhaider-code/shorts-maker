@@ -28,7 +28,8 @@ BISMILLAH = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِ
 SIZES = {"vertical": (1080, 1920), "landscape": (1920, 1080)}
 HEADER_MODES = ("bismillah", "surah", "none")
 REVEAL_MODES = ("word", "fade")
-COLOURS = {"yellow": "&H0000FFFF", "white": "&H00FFFFFF"}
+# Yellow = elegant gold #FFD700, same as hadees highlight
+COLOURS = {"yellow": "&H0000D7FF", "white": "&H00FFFFFF"}
 GOLD = "&H0000C8FF"  # #FFC800 in ASS &HBBGGRR
 
 # Peaceful gradient palettes (top, bottom, glow) when no stock key
@@ -125,10 +126,10 @@ def retime_lines(lines):
 
 def _word_width(word, size, urdu):
     if urdu:
-        # PIL advance at nominal size is ~3.2x the rendered glyph
-        # width (Nastaliq metrics; verified on frames 2026-12-15:
-        # Bismillah clipped, every word wrapped to its own row).
-        return captions_module._urdu_word_width(word, size) * 0.34
+        # Shared measured ink width (captions._urdu_ink_metrics,
+        # frame-verified 2026-12-15): natural spacing, no
+        # scattered floating words.
+        return captions_module._urdu_rendered_width(word, size)
     try:
         from PIL import ImageFont
         font = ImageFont.truetype("DejaVuSans-Bold.ttf", int(size))
@@ -149,17 +150,41 @@ def _layout_line(words, width, nominal):
     budget = width - 140
     widths = [_word_width(captions_module._clean_word(w["word"]),
                            nominal, urdu) for w in words]
-    space = max(_word_width(" ", nominal, urdu), nominal * 0.09)
-    rows, row, row_w = [], [], 0.0
-    for word, w in zip(words, widths):
-        extra = w if not row else space + w
-        if row and row_w + extra > budget:
-            rows.append((row, row_w))
-            row, row_w, extra = [], 0.0, w
-        row.append((word, w))
-        row_w += extra
-    if row:
-        rows.append((row, row_w))
+    space = max(22.0, nominal * 0.062) if urdu else max(_word_width(" ", nominal, urdu), nominal * 0.09)
+    # Balanced rows (never a greedy orphan row): choose the
+    # row count the width needs, then partition to minimise
+    # the widest row.
+    total_w = sum(widths) + space * max(0, len(words) - 1)
+    n_rows = max(1, -(-int(total_w) // int(budget)))
+    n_rows = min(n_rows, len(words))
+    # dp[i][r] = (widest row width, next index) for words[i:]
+    import math as _math
+    dp = {}
+    def solve(i, r):
+        if (i, r) in dp:
+            return dp[(i, r)]
+        if r == 1:
+            row = list(zip(words[i:], widths[i:]))
+            wsum = sum(widths[i:]) + space * max(
+                0, len(words) - i - 1)
+            dp[(i, r)] = (wsum, len(words))
+            return dp[(i, r)]
+        best = (_math.inf, i + 1)
+        for j in range(i + 1, len(words) - r + 2):
+            wsum = sum(widths[i:j]) + space * (j - i - 1)
+            rest, _n = solve(j, r - 1)
+            cand = (max(wsum, rest), j)
+            if cand[0] < best[0]:
+                best = cand
+        dp[(i, r)] = best
+        return best
+    rows, i = [], 0
+    for r in range(n_rows, 0, -1):
+        _w, j = solve(i, r)
+        row = list(zip(words[i:j], widths[i:j]))
+        rows.append((row, sum(widths[i:j])
+                     + space * max(0, j - i - 1)))
+        i = j
     widest = max((rw for _r, rw in rows), default=0) or 1
     scale = min(1.0, budget / widest)
     font_size = max(40, int(nominal * scale))
@@ -198,14 +223,15 @@ def generate_quran_ass(lines, duration, header_mode="bismillah",
     # Nastaliq nominal sizes (glyphs render ~1/5 nominal, see
     # captions.style_for): header ~96px glyph, line ~68px.
     header_fs = 400 if width <= 1080 else 360
-    line_fs = 340 if width <= 1080 else 300
+    line_fs = 320 if width <= 1080 else 290
     header_y = 300 if height > width else 185
     centre_y = int(height * 0.55)
     events = []
 
-    def ev(start, end, style, tags, text):
+    def ev(start, end, style, tags, text, layer=1):
         events.append(
-            "Dialogue: 0,%s,%s,%s,,0,0,0,,{%s}%s" % (
+            "Dialogue: %d,%s,%s,%s,,0,0,0,,{%s}%s" % (
+                layer,
                 captions_module._ass_time(start),
                 captions_module._ass_time(end), style, tags,
                 captions_module._clean_word(text)))
@@ -233,6 +259,11 @@ def generate_quran_ass(lines, duration, header_mode="bismillah",
                str(aayat).strip())
 
     lines = retime_lines(lines)
+    # One consistent line size for the whole video (smallest
+    # fitted size wins), same polish as the hadees caption.
+    if lines:
+        line_fs = min(_layout_line(ln["words"], width, line_fs)[1]
+                      for ln in lines)
     for index, line in enumerate(lines):
         words = line["words"]
         start = float(line["start"])
@@ -242,17 +273,38 @@ def generate_quran_ass(lines, duration, header_mode="bismillah",
                       float(lines[index + 1]["start"]) + 0.05)
         end = max(end, start + 0.4)
         rows, font_size, urdu = _layout_line(words, width, line_fs)
-        row_gap = int(font_size * (0.52 if urdu else 1.25))
+        row_gap = int(font_size * (0.62 if urdu else 1.25))
         first_y = centre_y - row_gap * (len(rows) - 1) // 2
         placed = []  # (word, x, y) in spoken order
         for r, row in enumerate(rows):
             for word, x in row:
                 placed.append((word, x, first_y + r * row_gap))
+        if urdu:
+            natural = max(
+                (sum(_word_width(
+                    captions_module._clean_word(w["word"]),
+                    font_size, True) for w, _x in row)
+                 + max(22.0, font_size * 0.062)
+                 * max(0, len(row) - 1))
+                for row in rows)
+            band_w = max(540, min(width - 120,
+                                  int(natural) + 130))
+            band = captions_module._urdu_band_event(
+                start, end, centre_y + 16,
+                height=400 if len(rows) > 1 else 290,
+                width=band_w, layer=0)
+            # Band helper centres on a 1080 canvas; recentre
+            # for landscape.
+            if width != 1080:
+                band = band.replace(
+                    "\\pos(%d," % round((1080 - band_w) / 2),
+                    "\\pos(%d," % round((width - band_w) / 2), 1)
+            events.append(band)
         if reveal == "fade":
             for word, x, y in placed:
                 ev(start, end, "Line",
-                   "\\an5\\pos(%d,%d)\\fs%d\\1c%s\\fad(350,350)"
-                   % (x, y, font_size, colour), word["word"])
+                   "\\an5\\pos(%d,%d)\\fs%d\\1c%s\\bord1.6\\3c%s\\3a&H30&\\shad2\\4a&H80&\\blur0.5\\fad(350,350)"
+                   % (x, y, font_size, colour, colour), word["word"])
         else:
             for k, (word, _x, _y) in enumerate(placed):
                 step_start = max(start, float(word["start"]))
@@ -261,8 +313,8 @@ def generate_quran_ass(lines, duration, header_mode="bismillah",
                 step_end = max(step_end, step_start + 0.08)
                 for shown, x, y in placed[:k + 1]:
                     ev(step_start, step_end, "Line",
-                       "\\an5\\pos(%d,%d)\\fs%d\\1c%s"
-                       % (x, y, font_size, colour), shown["word"])
+                       "\\an5\\pos(%d,%d)\\fs%d\\1c%s\\bord1.6\\3c%s\\3a&H30&\\shad2\\4a&H80&\\blur0.5"
+                       % (x, y, font_size, colour, colour), shown["word"])
 
     header = (
         "[Script Info]\nScriptType: v4.00+\n"
@@ -274,13 +326,16 @@ def generate_quran_ass(lines, duration, header_mode="bismillah",
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, "
         "MarginV, Encoding\n"
         "Style: Header,%s,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,"
-        "&H80000000,-1,0,0,0,100,100,0,0,1,5,2,5,20,20,20,1\n"
+        "&H80000000,-1,0,0,0,100,100,0,0,1,3,2,5,20,20,20,1\n"
+        "Style: Default,%s,%d,%s,%s,&H00000000,&H80000000,-1,0,0,0,"
+        "100,100,0,0,1,2,2,5,20,20,20,1\n"
         "Style: Line,%s,%d,%s,%s,&H00000000,&H80000000,-1,0,0,0,"
-        "100,100,0,0,1,5,2,5,20,20,20,1\n\n"
+        "100,100,0,0,1,2,2,5,20,20,20,1\n\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
         "MarginV, Effect, Text\n"
         % (width, height, captions_module.URDU_FONT, header_fs,
+           captions_module.URDU_FONT, line_fs, colour, colour,
            captions_module.URDU_FONT, line_fs, colour, colour))
     return header + "\n".join(events) + "\n"
 
