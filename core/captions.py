@@ -336,62 +336,131 @@ def _urdu_word_width(word, font_size):
     return len(word) * font_size * 0.22
 
 
-def _urdu_full_line_events(words, style, position):
-    """Full Urdu line on screen, spoken word yellow (Haroon
-    2026-12-14: "puri line aye, jo word bola wo highlight ho").
+# libass renders Nastaliq ink at ~0.28-0.34x the PIL advance
+# (measured on rendered frames 2026-12-15, same factor quran.py
+# uses). Positioning with the raw PIL advance and scaling only
+# the positions (old code) squeezed 8 unscaled words edge to
+# edge with letters colliding (Haroon's exported video).
+URDU_RENDER_FACTOR = 0.34
+URDU_MAX_LINE_WIDTH = 950  # 88% of 1080, margin both sides
 
-    libass bidi scrambles Urdu word order when karaoke/colour
-    tags split the line into runs (verified on rendered frames:
-    plain line correct, tagged line scrambled). So each word is
-    placed at an absolute RTL position measured with the bundled
-    Nastaliq font; one event per word per highlight step keeps
-    order and highlight correct."""
-    # Group into lines: sentence end or 8 words.
-    lines, current = [], []
+
+def _urdu_rendered_width(word, font_size):
+    return _urdu_word_width(word, font_size) * URDU_RENDER_FACTOR
+
+
+def _urdu_rows(words, size, max_words):
+    """Wrap words into rows fitting URDU_MAX_LINE_WIDTH with a
+    real gap between words; never squeeze."""
+    gap = max(30.0, size * 0.10)
+    rows, row, row_w = [], [], 0.0
+    for w in words:
+        width = _urdu_rendered_width(_clean_word(w["text"]), size)
+        extra = width if not row else gap + width
+        if row and (row_w + extra > URDU_MAX_LINE_WIDTH
+                    or len(row) >= max_words):
+            rows.append(row)
+            row, row_w, extra = [], 0.0, width
+        row.append(w)
+        row_w += extra
+    if row:
+        rows.append(row)
+    return rows, gap
+
+
+def _urdu_full_line_events(words, style, position, words_per_line=8):
+    """Full Urdu line on screen, spoken word yellow (Haroon
+    2026-12-14), wrapped to at most 2 rows with proper spacing
+    and margins (Haroon 2026-12-15 caption fix). Absolute RTL
+    positions keep libass bidi from scrambling word order."""
+    sentences, current = [], []
     for w in words:
         current.append(w)
-        if len(current) >= 8 or str(w["text"]).rstrip().endswith(
+        if str(w["text"]).rstrip().endswith(
                 ("۔", ".", "؟", "?", "!")):
-            lines.append(current)
+            sentences.append(current)
             current = []
     if current:
-        lines.append(current)
-    y = {"middle": 960, "bottom": 1680}.get(position, 1680)
+        sentences.append(current)
+    base_y = {"middle": 960, "bottom": 1620}.get(position, 1620)
     if position == "top":
-        y = 240
+        base_y = 300
     size = int(style["font_size"])
-    space = _urdu_word_width(" ", size) or size * 0.08
+    max_words = max(2, min(int(words_per_line or 8), 6))
     events = []
-    for line in lines:
-        widths = [_urdu_word_width(_clean_word(w["text"]), size) * 1.18
-                  for w in line]
-        total = sum(widths) + space * (len(line) - 1)
-        scale = min(1.0, 1000.0 / total) if total > 1000 else 1.0
-        # Right edge of the centred line; words go right-to-left.
-        cursor = 540 + total * scale / 2
-        centres = []
-        for width in widths:
-            w_scaled = width * scale
-            centres.append(cursor - w_scaled / 2)
-            cursor -= w_scaled + space * scale
-        for spoken_index, spoken in enumerate(line):
-            start = _ass_time(spoken["start"])
-            end = _ass_time(spoken["end"])
-            for j, w in enumerate(line):
-                colour = (style["secondary_colour"]
-                          if j == spoken_index
-                          else style["primary_colour"])
-                events.append(
-                    "Dialogue: 0,%s,%s,Default,,0,0,0,,"
-                    "{\\an5\\pos(%d,%d)\\1c%s}%s"
-                    % (start, end, round(centres[j]), y, colour,
-                       _clean_word(w["text"])))
+    for sentence in sentences:
+        rows, gap = _urdu_rows(sentence, size, max_words)
+        # Display at most 2 rows at a time, chunk by chunk.
+        for chunk_start in range(0, len(rows), 2):
+            chunk = rows[chunk_start:chunk_start + 2]
+            placed = []  # (word, centre_x, y, font_size)
+            for row_index, row in enumerate(chunk):
+                widths = [_urdu_rendered_width(
+                    _clean_word(w["text"]), size) for w in row]
+                total = sum(widths) + gap * (len(row) - 1)
+                # Auto-fit: shrink font (and positions together)
+                # if a row still exceeds the margin budget.
+                scale = min(1.0, URDU_MAX_LINE_WIDTH / total) \
+                    if total > URDU_MAX_LINE_WIDTH else 1.0
+                row_size = max(60, int(size * scale))
+                if len(chunk) == 1:
+                    y = base_y
+                elif position == "bottom":
+                    y = base_y + (row_index - 1) * 190
+                elif position == "top":
+                    y = base_y + row_index * 190
+                else:
+                    y = base_y + (row_index * 2 - 1) * 105
+                cursor = 540 + total * scale / 2
+                for w, width in zip(row, widths):
+                    placed.append((w, cursor - width * scale / 2,
+                                   y, row_size))
+                    cursor -= width * scale + gap * scale
+            chunk_words = [w for row in chunk for w in row]
+            for spoken in chunk_words:
+                start = _ass_time(spoken["start"])
+                end = _ass_time(spoken["end"])
+                for w, centre, y, row_size in placed:
+                    colour = (style["secondary_colour"]
+                              if w is spoken
+                              else style["primary_colour"])
+                    events.append(
+                        "Dialogue: 0,%s,%s,Default,,0,0,0,,"
+                        "{\\an5\\pos(%d,%d)\\fs%d\\1c%s}%s"
+                        % (start, end, round(centre), y, row_size,
+                           colour, _clean_word(w["text"])))
     return events
+
+
+def _reference_event(reference, duration):
+    """Hadees reference as its own small centred footer line,
+    whole video, never mixed into the caption stream (the old
+    'Reference: ...' script line scrambled and cut off)."""
+    text = " ".join(str(reference or "").split()).strip()
+    if not text or not duration:
+        return None
+    if contains_urdu_script(text):
+        size = 190
+        width = _urdu_rendered_width(text, size)
+        if width > URDU_MAX_LINE_WIDTH:
+            size = max(60, int(size * URDU_MAX_LINE_WIDTH / width))
+        tag = "{\\an5\\pos(540,1780)\\fs%d\\1c&H0000D7FF}" % size
+    else:
+        size = 42
+        if len(text) * size * 0.55 > URDU_MAX_LINE_WIDTH:
+            size = max(24, int(URDU_MAX_LINE_WIDTH
+                               / (len(text) * 0.55)))
+        tag = ("{\\an5\\pos(540,1780)\\fnArial\\fs%d"
+               "\\1c&H0000D7FF}" % size)
+    return ("Dialogue: 1,%s,%s,Default,,0,0,0,,%s%s"
+            % (_ass_time(0), _ass_time(duration), tag,
+               _clean_word(text)))
 
 
 def generate_ass(words, preset="yellow_highlight", font_size=48,
                  position="bottom", language=None, colour=None,
-                 font=None, words_per_line=8):
+                 font=None, words_per_line=8, reference=None,
+                 duration=None):
     """Build an ASS string with word-by-word highlight.
 
     words: list of dicts {"text": str, "start": float, "end": float}.
@@ -433,7 +502,13 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
         return header
 
     if contains_urdu_script(all_text):
-        events = _urdu_full_line_events(words, style, position)
+        events = _urdu_full_line_events(words, style, position,
+                                        words_per_line)
+        ref = _reference_event(
+            reference,
+            duration or max(float(w["end"]) for w in words))
+        if ref:
+            events.append(ref)
         return header + "\n".join(events) + "\n"
 
     # Group words into lines: break after 2.5 seconds or 8 words,
@@ -474,6 +549,11 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
         events.append(
             f"Dialogue: 0,{start},{end},Default,,0,0,0,,{''.join(parts)}"
         )
+    ref = _reference_event(
+        reference,
+        duration or max(float(w["end"]) for w in words))
+    if ref:
+        events.append(ref)
     return header + "\n".join(events) + "\n"
 
 
