@@ -25,7 +25,7 @@ def _words(script=SCRIPT, step=0.55):
 def _ass(script=SCRIPT):
     words = _words(script)
     return C.generate_ass(words, font_size=58, position="middle",
-                          words_per_line=6, reference=REF,
+                          words_per_line=7, reference=REF,
                           duration=words[-1]["end"])
 
 def test_rows_fit_margin_and_gap():
@@ -38,8 +38,11 @@ def test_rows_fit_margin_and_gap():
         assert len(row) <= 6
 
 def test_positions_inside_margins():
-    for x in re.findall(r"\\pos\((\d+),", _ass()):
-        assert 40 <= int(x) <= 1040
+    for line in _ass().splitlines():
+        if r"\p1" in line:
+            continue  # band/overlay drawings, not word centres
+        for x in re.findall(r"\\pos\((\d+),", line):
+            assert 40 <= int(x) <= 1040
 
 def test_reference_separate_footer_unchanged():
     ass = _ass()
@@ -69,11 +72,12 @@ def test_gold_highlight_one_per_step():
         assert "&H0000FFFF" not in "".join(lines)  # no harsh yellow
 
 def test_band_behind_block_natural_width():
-    bands = [l for l in _ass().splitlines() if r"\p1" in l]
+    bands = [l for l in _ass().splitlines()
+             if r"\p1" in l and r"\fad(200,200)" in l]
     assert len(bands) >= 5
     for band in bands:
         assert band.startswith("Dialogue: 0,")  # under the words
-        assert r"\1a&H66&" in band              # semi-transparent
+        assert r"\1a&HA6&" in band              # semi-transparent
 
 def test_no_orphan_or_weak_line_breaks():
     words = _words()
@@ -83,7 +87,7 @@ def test_no_orphan_or_weak_line_breaks():
         if w["text"].endswith("۔"):
             sentences.append(cur); cur = []
     for sentence in sentences:
-        for rows in C._urdu_chunks(sentence, 307, 6,
+        for rows in C._urdu_chunks(sentence, 307, 7,
                                    single_line=True):
             assert len(rows) == 1  # ONE line (Haroon voice)
             assert len(rows[0]) >= 3
@@ -112,4 +116,11 @@ def test_server_hadees_size_and_words():
     server = (Path(__file__).resolve().parents[1]
               / "server.py").read_text(encoding="utf-8")
     assert "caption_font_size=58 if islamic_preset" in server
-    assert "caption_words_per_line=6 if islamic_preset" in server
+    assert "caption_words_per_line=7 if islamic_preset" in server
+
+def test_phrase_fade_and_centre_position():
+    ass = _ass()
+    assert r"\fad(200,0)" in ass and r"\fad(0,200)" in ass
+    ys = {int(y) for y in re.findall(r"\\pos\(\d+,(\d+)\)", ass)}
+    # Caption centre ~43% of 1920, footer stays at 1780.
+    assert 830 + 16 in ys and 1780 in ys
