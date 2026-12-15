@@ -1371,3 +1371,11 @@ input[type="file"] { width: auto; }
   .task-form { grid-template-columns: 1fr 1fr; }
   .task-form #taskText { grid-column: 1 / -1; }
 }
+
+/* API key test result (Haroon 2026-12-15): sai hai green,
+   ghalat red, limit amber. Dark shades for AA on white. */
+.key-test-note { font-weight: 700; min-height: 1.2em; }
+.key-test-ok { color: #15803D; }
+.key-test-bad { color: #B91C1C; }
+.key-test-warn { color: #B45309; }
+.key-test-btn:disabled { opacity: 0.55; cursor: wait; }
