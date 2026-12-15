@@ -73,3 +73,16 @@ def test_dashboard_markup_and_api_wiring():
     assert "daily_tasks.json" in server
     css = (CODE / "web" / "style.css").read_text(encoding="utf-8")
     assert ".task-row" in css and ".tasks-badge" in css
+
+
+def test_activity_clear_watermark_never_deletes():
+    server = (CODE / "server.py").read_text(encoding="utf-8")
+    assert '"/api/activity/clear"' in server
+    assert "activity_cleared.json" in server
+    assert "cleared_at" in server
+    html = (CODE / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'id="activityClear"' in html
+    assert "Saved projects and videos stay safe" in html
+    js = (CODE / "web" / "dashboard.js").read_text(encoding="utf-8")
+    assert "/api/activity/clear" in js
+    assert "window.confirm" in js
