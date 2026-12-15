@@ -25,17 +25,48 @@ TEST_VIDEO = CODE / "storage" / "test_video.mp4"
 # --- Auto smart model -------------------------------------------------
 
 def test_auto_model_short_video_uses_small():
+    # Haroon 2026-12-15: 23-minute video on small was very slow.
+    # Auto keeps small only up to 10 minutes now.
+    assert app_module.resolve_model_size(
+        app_module.AUTO_MODEL_LABEL, 5 * 60) == "small"
     assert app_module.resolve_model_size(
         app_module.AUTO_MODEL_LABEL, 10 * 60) == "small"
-    assert app_module.resolve_model_size(
-        app_module.AUTO_MODEL_LABEL, 30 * 60) == "small"
 
 
 def test_auto_model_long_video_uses_base():
     assert app_module.resolve_model_size(
-        app_module.AUTO_MODEL_LABEL, 31 * 60) == "base"
+        app_module.AUTO_MODEL_LABEL, 11 * 60) == "base"
+    # The exact reported case: 23 minutes must be fast (base).
+    assert app_module.resolve_model_size(
+        app_module.AUTO_MODEL_LABEL, 23 * 60) == "base"
+    assert app_module.resolve_model_size(
+        app_module.AUTO_MODEL_LABEL, 30 * 60) == "base"
     assert app_module.resolve_model_size(
         app_module.AUTO_MODEL_LABEL, 2 * 3600) == "base"
+
+
+def test_eta_seconds_from_measured_rate():
+    # Half done in 60s -> about 60s left.
+    assert server._eta_seconds(0.5, 60) == 60
+    # Too early / too late / bad input -> no estimate, never a guess.
+    assert server._eta_seconds(0.02, 60) is None
+    assert server._eta_seconds(0.995, 600) is None
+    assert server._eta_seconds(None, 60) is None
+    assert server._eta_seconds(0.5, 1) is None
+
+
+def test_progress_ui_shows_percent_elapsed_and_eta():
+    for name in ("app.js", "batch.js"):
+        js = (CODE / "web" / name).read_text(encoding="utf-8")
+        assert "data.eta" in js
+        assert "min baaki" in js
+        assert "elapsed" in js
+
+
+def test_cache_reuse_and_remaining_time_are_visible():
+    source = (CODE / "app.py").read_text(encoding="utf-8")
+    assert "Saved transcript mil gaya (cache)" in source
+    assert "takreeban %d min baaki" in source
 
 
 def test_explicit_model_choice_is_respected():
