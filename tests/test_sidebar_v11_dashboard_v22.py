@@ -15,8 +15,8 @@ def read(name):
 def test_every_page_loads_sidebar_and_versioned_assets():
     for page in PAGES:
         html = read(page + ".html")
-        assert "sidebar.js?v=20261215e" in html, page
-        assert "style.css?v=20261215e" in html, page
+        assert "sidebar.js?v=20261215g" in html, page
+        assert "style.css?v=20261215g" in html, page
         for href in NAV:
             assert f'href="{href}"' in html, (page, href)
 
