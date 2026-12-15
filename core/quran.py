@@ -149,7 +149,7 @@ def _layout_line(words, width, nominal):
     budget = width - 140
     widths = [_word_width(captions_module._clean_word(w["word"]),
                            nominal, urdu) for w in words]
-    space = _word_width(" ", nominal, urdu) or nominal * 0.1
+    space = max(_word_width(" ", nominal, urdu), nominal * 0.09)
     rows, row, row_w = [], [], 0.0
     for word, w in zip(words, widths):
         extra = w if not row else space + w
