@@ -1109,12 +1109,6 @@ class DownloadRequest(BaseModel):
     format_choice: str = "best"
 
 
-class BulkDownloadRequest(BaseModel):
-    # Bulk mode only: public TikTok profile / YouTube channel.
-    url: str = ""
-    limit: int = 0  # 0 = all (Haroon chose FULL), else cap
-
-
 class CropRequest(BaseModel):
     video_id: str = ""
     x: int = 0
@@ -1402,11 +1396,10 @@ def _run_download(job_id, url, service, format_choice="best"):
 
     try:
         _set(0.1, "Downloading from %s..." % service)
-        dl_path, dl_info = app_module.download_video_url_info(
+        downloaded = Path(app_module.download_video_url(
             url, format_choice=format_choice,
             progress=lambda frac, stage: _set(
-                0.1 + 0.8 * frac, stage))
-        downloaded = Path(dl_path)
+                0.1 + 0.8 * frac, stage)))
         videos_dir = app_module.VIDEOS_DIR
         videos_dir.mkdir(parents=True, exist_ok=True)
         dest = videos_dir / downloaded.name
@@ -1434,8 +1427,6 @@ def _run_download(job_id, url, service, format_choice="best"):
             "url": _media_url(str(dest)),
             "download_url": _media_url(str(dest)),
             "is_audio": dest.suffix.lower() == ".mp3",
-            "watermark_possible": bool(
-                dl_info.get("watermark_possible")),
         }
     except _JobCancelled:
         _fail(CANCEL_MESSAGE)
@@ -1530,199 +1521,6 @@ def download_video(body: DownloadRequest):
                               daemon=True)
     thread.start()
     return {"job_id": job_id, "service": service}
-
-
-
-def _bulk_folder(service, profile):
-    safe = "".join(c for c in str(profile)
-                   if c.isalnum() or c in ("-", "_")) or "profile"
-    folder = app_module.VIDEOS_DIR / ("%s-%s" % (
-        service.lower(), safe))
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
-
-
-def _run_bulk_download(job_id, url, limit):
-    """Sequential bulk download. Skip by video id (resume),
-    stop plainly on rate limit, per-video failures collected."""
-    def _set(progress, stage):
-        if _is_cancelled(job_id):
-            raise _JobCancelled()
-        with _JOBS_LOCK:
-            job = JOBS.get(job_id)
-            if job is not None:
-                job["progress"] = progress
-                job["stage"] = stage
-
-    def _finish(result=None, error=None):
-        with _JOBS_LOCK:
-            job = JOBS.get(job_id)
-            if job is not None:
-                job["done"] = True
-                job["progress"] = 1.0
-                job["result"] = result
-                job["error"] = error
-
-    try:
-        _set(0.02, "Reading profile videos...")
-        listing = app_module.fetch_profile_videos(url)
-        videos = listing["videos"]
-        if limit and limit > 0:
-            videos = videos[:limit]
-        folder = _bulk_folder(listing["service"],
-                              listing["profile"])
-        manifest_path = folder / "downloaded.json"
-        manifest = {}
-        if manifest_path.is_file():
-            try:
-                manifest = json.loads(
-                    manifest_path.read_text(encoding="utf-8"))
-            except (ValueError, OSError):
-                manifest = {}
-        downloaded, skipped, failed = [], [], []
-        total = len(videos)
-        stopped = None
-        for index, video in enumerate(videos):
-            if _is_cancelled(job_id):
-                raise _JobCancelled()
-            vid = str(video.get("id") or "")
-            existing = manifest.get(vid) if vid else None
-            if existing and (folder / existing).is_file():
-                skipped.append({"id": vid,
-                                "title": video.get("title"),
-                                "filename": existing})
-                _set((index + 1) / max(total, 1),
-                     "Video %d of %d: already downloaded, "
-                     "skipped." % (index + 1, total))
-                continue
-            _set(index / max(total, 1),
-                 "Downloading video %d of %d: %s" % (
-                     index + 1, total,
-                     (video.get("title") or "Video")[:60]))
-            try:
-                dl_path, dl_info = \
-                    app_module.download_video_url_info(
-                        video["url"], format_choice="best",
-                        progress=lambda frac, stage, i=index:
-                        _set((i + min(frac, 1.0)) / max(total, 1),
-                             "Video %d of %d: %s" % (
-                                 i + 1, total, stage)))
-            except ValueError as exc:
-                message = str(exc)
-                failed.append({"id": vid,
-                               "title": video.get("title"),
-                               "error": message})
-                if "limiting downloads" in message:
-                    stopped = message
-                    break
-                continue
-            src = Path(dl_path)
-            safe_title = "".join(
-                c for c in str(video.get("title") or "video")
-                if c.isalnum() or c in (" ", "-", "_")).strip()
-            safe_title = (safe_title[:60].strip() or "video")
-            dest = folder / ("%s_%s%s" % (
-                vid or uuid.uuid4().hex[:8], safe_title,
-                src.suffix or ".mp4"))
-            if dest.exists():
-                dest = folder / ("%s_%s_%s%s" % (
-                    vid or "video", safe_title,
-                    uuid.uuid4().hex[:6], src.suffix or ".mp4"))
-            shutil.move(str(src), str(dest))
-            if vid:
-                manifest[vid] = dest.name
-                try:
-                    manifest_path.write_text(
-                        json.dumps(manifest),
-                        encoding="utf-8")
-                except OSError:
-                    pass
-            downloaded.append({
-                "id": vid, "title": video.get("title"),
-                "filename": dest.name,
-                "video_id": "%s/%s" % (folder.name, dest.name),
-                "size_bytes": dest.stat().st_size,
-                "url": _media_url(str(dest)),
-                "watermark_possible": bool(
-                    dl_info.get("watermark_possible")),
-            })
-        result = {
-            "service": listing["service"],
-            "profile": listing["profile"],
-            "folder": folder.name,
-            "total": total,
-            "downloaded": downloaded,
-            "skipped": skipped,
-            "failed": failed,
-            "stopped_reason": stopped,
-            "remaining": total - len(downloaded) - len(skipped)
-            - len(failed),
-        }
-        _finish(result=result)
-    except _JobCancelled:
-        _finish(error=("Cancelled. Videos downloaded so far are "
-                       "saved in the profile folder. Press Bulk "
-                       "download again to continue where it "
-                       "stopped."))
-    except ValueError as exc:
-        _finish(error=str(exc))
-    except Exception:  # noqa: BLE001
-        _finish(error="Bulk download failed. Try again.")
-
-
-@app.post("/api/download/bulk/info")
-def bulk_download_info(body: BulkDownloadRequest):
-    """Step 1: count + titles, confirm before downloading."""
-    url = (body.url or "").strip()
-    if app_module.bulk_profile_service(url) is None:
-        return JSONResponse(
-            status_code=400,
-            content={"error": app_module.BULK_LINK_ERROR})
-    result = {}
-
-    def _fetch():
-        try:
-            result["info"] = app_module.fetch_profile_videos(url)
-        except ValueError as exc:
-            result["error"] = str(exc)
-        except Exception:  # noqa: BLE001
-            result["error"] = ("Could not read this profile. "
-                               "Check the link and internet.")
-
-    thread = threading.Thread(target=_fetch, daemon=True)
-    thread.start()
-    thread.join(timeout=180)
-    if thread.is_alive():
-        return JSONResponse(
-            status_code=504,
-            content={"error": "The site is taking too long to "
-                              "list this profile. Try again."})
-    if "error" in result:
-        return JSONResponse(status_code=400,
-                            content={"error": result["error"]})
-    return result["info"]
-
-
-@app.post("/api/download/bulk", status_code=202)
-def bulk_download(body: BulkDownloadRequest):
-    url = (body.url or "").strip()
-    if app_module.bulk_profile_service(url) is None:
-        return JSONResponse(
-            status_code=400,
-            content={"error": app_module.BULK_LINK_ERROR})
-    limit = int(body.limit or 0)
-    if limit not in (0, 20, 50, 100):
-        limit = 0
-    job_id = _new_token()
-    with _JOBS_LOCK:
-        JOBS[job_id] = {"progress": 0.0, "stage": "Starting...",
-                        "done": False, "result": None,
-                        "error": None, "started_at": time.time()}
-    thread = threading.Thread(target=_run_bulk_download,
-                              args=(job_id, url, limit),
-                              daemon=True)
-    thread.start()
-    return {"job_id": job_id}
 
 
 # ---------------------------------------------------------------------------
@@ -3078,14 +2876,10 @@ def _crop_video_path(video_id):
     """A video_id is a plain filename inside storage/videos/ only.
     Anything with a slash or .. is rejected (no path traversal)."""
     name = (video_id or "").strip()
-    if not name or "\\" in name or ".." in name:
+    if not name or "/" in name or "\\" in name or ".." in name:
         return None
-    parts = [p for p in name.split("/") if p]
-    # Plain filename, or bulk profile folder/file (one level).
-    if len(parts) not in (1, 2):
-        return None
-    path = VIDEOS_DIR.joinpath(*parts).resolve()
-    if VIDEOS_DIR.resolve() not in path.parents:
+    path = (VIDEOS_DIR / name).resolve()
+    if path.parent != VIDEOS_DIR.resolve():
         return None
     return path if path.is_file() else None
 
