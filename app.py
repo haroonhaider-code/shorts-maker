@@ -500,11 +500,14 @@ def rms_per_second(wav_path):
 
 
 # Transcription models: tiny is fastest but less accurate, small
-# is best for Urdu / Roman Urdu. Default is Auto (Haroon
-# 2026-12-14, Find Hooks bohat slow): short videos keep small
-# quality, long videos switch to base so a 1-2 hour video
-# finishes in a sane time. Accurate stays available for anyone
-# who wants small on a long video and accepts the wait.
+# is best for Urdu / Roman Urdu. Default is Auto. Haroon
+# 2026-12-15: a 23-minute video was still very slow because the
+# old 30-minute switch kept it on small (~3x slower than base on
+# the VM profile: small 30.0s vs base 9.9s for 300s of audio).
+# Auto now keeps small only up to 10 minutes and uses base
+# above that, so 10-30 minute videos are genuinely fast.
+# Accurate (small) stays an explicit choice with a time warning
+# in the UI for anyone who wants best Urdu and accepts the wait.
 AUTO_MODEL_LABEL = "Auto - smart (recommended)"
 TRANSCRIBE_MODELS = {
     AUTO_MODEL_LABEL: "auto",
@@ -512,8 +515,8 @@ TRANSCRIBE_MODELS = {
     "Balanced - base (fast)": "base",
     "Accurate - small (best for Urdu, slowest)": "small",
 }
-# Auto switch point: up to 30 minutes small, longer than that base.
-AUTO_SMALL_MAX_SECONDS = 30 * 60
+# Auto switch point: up to 10 minutes small, longer than that base.
+AUTO_SMALL_MAX_SECONDS = 10 * 60
 
 
 def resolve_model_size(transcribe_model, duration_seconds=None):
@@ -1387,6 +1390,11 @@ def _plain_download_reason(service, exc):
         return ("%s download failed: could not make a secure "
                 "connection to the site. Check your internet "
                 "connection and try again." % service)
+    if "429" in text or "too many requests" in text or \
+            "rate limit" in text or "rate-limit" in text:
+        return ("%s download failed: the site is limiting "
+                "downloads right now. Wait a while and try again."
+                % service)
     if "private" in text:
         return ("%s download failed: this video is private. "
                 "Use a public video link." % service)
@@ -1460,6 +1468,16 @@ def _format_selectors(service, format_choice):
     choice = str(format_choice or "best").strip().lower()
     if choice == "mp3":
         return ["ba/b"]
+    if service == "TikTok":
+        # No watermark (Haroon 2026-12-15): TikTok's watermarked
+        # format id contains "download"; prefer clean formats
+        # first, plain best only as last fallback (the caller
+        # marks that case watermark_possible, never silent).
+        return [
+            "b[ext=mp4][format_id!~=(?i)(download|watermark)]",
+            "b[format_id!~=(?i)(download|watermark)]",
+            "b[ext=mp4]/b",
+        ]
     if service != "YouTube":
         return ["b[ext=mp4]/b", "b"]
     if choice.isdigit():
@@ -1572,6 +1590,12 @@ def fetch_video_info(url):
 
 
 def download_video_url(url, progress=None, format_choice=None):
+    path, _info = download_video_url_info(
+        url, progress=progress, format_choice=format_choice)
+    return path
+
+
+def download_video_url_info(url, progress=None, format_choice=None):
     """Download a YouTube / Snapchat Spotlight / TikTok / Pinterest
     URL with yt-dlp, only for own / permitted videos. Returns the
     local path, or raises ValueError with a clear message.
@@ -1683,7 +1707,10 @@ def download_video_url(url, progress=None, format_choice=None):
                     ydl.download([url])
                 found = _found()
                 if found:
-                    return found
+                    # TikTok last fallback may carry watermark.
+                    wm = service == "TikTok" and index >= 2
+                    return found, {"service": service,
+                                   "watermark_possible": wm}
                 raise RuntimeError("no video file was found")
             except Exception as exc:  # noqa: BLE001 - fallback chain
                 last_exc = exc
@@ -1714,6 +1741,121 @@ def _clean_partials(token):
             path.unlink(missing_ok=True)
     except OSError:
         pass
+
+
+
+# ---------------------------------------------------------------------------
+# Bulk profile download (Haroon 2026-12-15: TikTok profile, FULL).
+# Explicit Bulk mode only; single-video allowlist above unchanged.
+# Public profiles only, no login/cookies.
+# ---------------------------------------------------------------------------
+BULK_LINK_ERROR = (
+    "Bulk download works with a public TikTok profile link "
+    "(tiktok.com/@name) or a YouTube channel link "
+    "(youtube.com/@name). Snapchat and Pinterest profiles are "
+    "not supported for bulk download.")
+
+
+def bulk_profile_service(url):
+    """(service, profile_name) for a bulk profile link, or None."""
+    from urllib.parse import urlparse
+    parsed = urlparse(str(url or "").strip())
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if parsed.username or parsed.password:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port not in (None, 80, 443):
+        return None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    host = host.removeprefix("www.")
+    parts = [part for part in parsed.path.split("/") if part]
+    if host == "tiktok.com":
+        if len(parts) == 1 and parts[0].startswith("@") \
+                and len(parts[0]) > 1:
+            return "TikTok", parts[0][1:]
+        return None
+    if host in ("youtube.com", "m.youtube.com"):
+        if len(parts) == 1 and parts[0].startswith("@") \
+                and len(parts[0]) > 1:
+            return "YouTube", parts[0][1:]
+        if len(parts) == 2 and parts[0] in ("channel", "c", "user"):
+            return "YouTube", parts[1]
+        if len(parts) == 2 and parts[0].startswith("@") \
+                and parts[1] in ("videos", "shorts"):
+            return "YouTube", parts[0][1:]
+        return None
+    return None
+
+
+def fetch_profile_videos(url):
+    """List a public profile's videos (flat, no download yet).
+    Returns {service, profile, count, videos:[{id,title,url,
+    thumbnail,duration}]}. Raises ValueError plain reason."""
+    url = (url or "").strip()
+    found = bulk_profile_service(url)
+    if found is None:
+        raise ValueError(BULK_LINK_ERROR)
+    service, profile = found
+    try:
+        import yt_dlp
+    except Exception:
+        raise ValueError("Video download is not available in "
+                         "this build. Upload a video file instead.")
+    opts = {"quiet": True, "no_warnings": True,
+            "socket_timeout": 30, "skip_download": True,
+            "extract_flat": "in_playlist", "ignoreerrors": True}
+    if service == "YouTube":
+        js_runtime = _find_js_runtime()
+        if js_runtime is not None:
+            opts["js_runtimes"] = {js_runtime[0]:
+                                   {"path": js_runtime[1]}}
+        if "/videos" not in url and "/shorts" not in url:
+            url = url.rstrip("/") + "/videos"
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:  # noqa: BLE001 - plain reason
+        raise ValueError(_plain_download_reason(service, exc))
+    entries = (info or {}).get("entries") or []
+    videos = []
+    seen = set()
+    for entry in entries:
+        if not entry:
+            continue
+        vid = str(entry.get("id") or "")
+        link = entry.get("url") or entry.get("webpage_url") or ""
+        if service == "TikTok" and vid and "/video/" not in link:
+            link = "https://www.tiktok.com/@%s/video/%s" % (
+                profile, vid)
+        if service == "YouTube" and vid and "watch" not in link:
+            link = "https://www.youtube.com/watch?v=%s" % vid
+        if not link or (vid and vid in seen):
+            continue
+        if _download_service(link) is None:
+            continue
+        seen.add(vid)
+        thumbs = entry.get("thumbnails") or []
+        videos.append({
+            "id": vid,
+            "title": entry.get("title") or "Video",
+            "url": link,
+            "thumbnail": entry.get("thumbnail") or (
+                thumbs[-1].get("url") if thumbs else None),
+            "duration": entry.get("duration"),
+        })
+    if not videos:
+        raise ValueError(
+            "%s profile: no public videos found. The profile "
+            "may be private, empty, or the site is blocking "
+            "the list. Check the link and try again." % service)
+    return {"service": service, "profile": profile,
+            "count": len(videos), "videos": videos,
+            "total_duration": sum(v["duration"] or 0
+                                  for v in videos) or None}
 
 
 def download_youtube(url):
@@ -1954,16 +2096,40 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
             # Whisper does not report per-second progress.
             est = estimate_time(video_path, transcribe_model, False,
                                 clip_duration, custom_duration)
-            _progress(progress, 0.25,
-                      "Transcription chal rahi hai... " + est)
+            if _transcript_cache_file(
+                    video_path, language, model_size).exists():
+                # Cache reuse must be visible, not silent: the user
+                # should see why this run is fast (Haroon
+                # 2026-12-15 speed round).
+                _progress(progress, 0.65,
+                          "Saved transcript mil gaya (cache) - "
+                          "dobara transcription nahi hogi, "
+                          "seedha hooks score honge.")
+            else:
+                _progress(progress, 0.25,
+                          "Transcription chal rahi hai (%s model)... %s"
+                          % (model_size, est))
             # Live transcription progress (Haroon 2026-12-13): the
             # bar used to sit at 25% for the whole transcription,
             # so a long video looked stuck. Map segment progress
             # onto 25% -> 70% with the position in the video.
+            _transcribe_started = [time.time()]
+
             def _transcribe_progress(frac):
-                _progress(progress, 0.25 + 0.45 * frac,
-                          "Transcription chal rahi hai... %d%%"
-                          % int(frac * 100))
+                # Rough remaining time from the measured rate so
+                # far, not a guess: elapsed / done * left.
+                stage = ("Transcription chal rahi hai (%s model)... "
+                         "%d%%" % (model_size, int(frac * 100)))
+                if frac >= 0.03:
+                    elapsed = time.time() - _transcribe_started[0]
+                    eta = elapsed / frac * (1.0 - frac)
+                    if eta >= 20:
+                        stage += (" - takreeban %d min baaki"
+                                  % max(1, round(eta / 60)))
+                    elif eta >= 3:
+                        stage += (" - takreeban %d sec baaki"
+                                  % int(eta))
+                _progress(progress, 0.25 + 0.45 * frac, stage)
             words, note = transcribe_cached(
                 video_path, language, model_size,
                 progress=_transcribe_progress, wav_path=wav_path)
