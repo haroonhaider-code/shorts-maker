@@ -1331,3 +1331,43 @@ input[type="file"] { width: auto; }
 /* Quran Translation lines: editable Urdu, right-to-left. */
 .quran-line-input { width: 100%; margin-bottom: 8px; text-align: right; font-size: 1.15rem; line-height: 2; }
 #quranVideo { width: 100%; max-height: 70vh; border-radius: 12px; background: #000; }
+
+/* Daily Tasks on Dashboard (Haroon 2026-12-15) */
+.tasks-head { display: flex; align-items: center; gap: 12px;
+  flex-wrap: wrap; }
+.tasks-badge { background: #EC4899; color: #fff; font-weight: 700;
+  font-size: .85rem; border-radius: 999px; padding: 4px 12px; }
+.task-form { display: grid; gap: 10px; margin-bottom: 8px;
+  grid-template-columns: 1fr 170px 130px auto; }
+.task-form input { min-height: 44px; }
+.task-form .btn { min-height: 44px; white-space: nowrap; }
+.task-error { color: #B91C1C; font-weight: 600; margin: 6px 0; }
+.task-group-title { margin: 18px 0 8px; font-size: 1rem;
+  color: #0B2A5B; }
+.task-overdue-title { color: #B91C1C; }
+.task-list { list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 8px; }
+.task-row { display: flex; align-items: center; gap: 12px;
+  background: #F8FAFC; border: 1px solid #E2E8F0;
+  border-radius: 14px; padding: 10px 14px; min-height: 44px; }
+.task-row-overdue { background: #FEF2F2; border-color: #FECACA; }
+.task-row input[type="checkbox"] { width: 22px; height: 22px;
+  flex: none; accent-color: #EC4899; cursor: pointer; }
+.task-main { flex: 1; min-width: 0; display: flex;
+  flex-direction: column; }
+.task-text { font-weight: 600; color: #0F172A;
+  overflow-wrap: anywhere; }
+.task-done .task-text { text-decoration: line-through;
+  color: #64748B; }
+.task-meta { color: #475569; }
+.task-row-overdue .task-meta { color: #B91C1C; font-weight: 600; }
+.task-btn { border: 1px solid #CBD5E1; background: #fff;
+  color: #0B2A5B; border-radius: 999px; padding: 6px 14px;
+  font-weight: 600; cursor: pointer; min-height: 36px; }
+.task-btn:hover { border-color: #EC4899; color: #DB2777; }
+.task-btn-del:hover { border-color: #EF4444; color: #B91C1C; }
+.task-empty { color: #475569; margin: 4px 0 0; }
+@media (max-width: 760px) {
+  .task-form { grid-template-columns: 1fr 1fr; }
+  .task-form #taskText { grid-column: 1 / -1; }
+}
