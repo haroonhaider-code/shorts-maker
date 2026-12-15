@@ -1290,6 +1290,166 @@ def generate_ai_images(provider, prompts, cloudflare_account_id="",
 
 
 # ---------------------------------------------------------------------------
+# API key test (Haroon 2026-12-15: "jo API add kro us ko test kr ka
+# bi byta da k yha sai hai yha nhi"). One lightweight validation
+# call per provider: a models/search list, never a generation, so
+# testing costs nothing. The key travels in a header only, except
+# Pixabay whose API accepts the key only as a query parameter (the
+# same way fetch_pixabay already calls it); either way the key is
+# never put in a message, error, or log, and is used only inside
+# this one call.
+# ---------------------------------------------------------------------------
+
+KEY_TEST_LABELS = {
+    "pixabay": "Pixabay",
+    "coverr": "Coverr",
+    "pexels": "Pexels",
+    "cloudflare": "Cloudflare",
+    "openai": "ChatGPT (OpenAI)",
+    "gemini": "Gemini",
+    "groq": "Groq",
+    "llm": "Script AI",
+}
+
+
+def _key_test_request(provider, key, account_id=""):
+    """(request, label) for one provider's validation call, or
+    (None, plain_reason) when the input cannot be tested."""
+    if provider == "pixabay":
+        # Pixabay accepts the key only as a query parameter.
+        url = ("https://pixabay.com/api/videos/?key="
+               + urllib.parse.quote(key)
+               + "&q=nature&per_page=3&safesearch=true")
+        return _request(url), "Pixabay"
+    if provider == "coverr":
+        return _request(
+            "https://api.coverr.co/videos?query=nature&urls=true",
+            headers={"x-api-key": key}), "Coverr"
+    if provider == "pexels":
+        return _request(
+            "https://api.pexels.com/videos/search"
+            "?query=nature&per_page=1",
+            headers={"Authorization": key}), "Pexels"
+    if provider == "cloudflare":
+        account = (account_id or "").strip()
+        if not account:
+            return None, ("Cloudflare Account ID bhi paste karo, "
+                          "phir Test dabao. Dono saath test hote "
+                          "hain.")
+        if not re.fullmatch(r"[A-Za-z0-9]{16,64}", account):
+            return None, ("Cloudflare Account ID looks wrong. "
+                          "Copy the full Account ID from your "
+                          "Cloudflare account and paste it again.")
+        return _request(
+            "https://api.cloudflare.com/client/v4/accounts/"
+            + account + "/ai/models?per_page=1",
+            headers={"Authorization": "Bearer " + key}), "Cloudflare"
+    if provider == "openai":
+        return _request(
+            "https://api.openai.com/v1/models",
+            headers={"Authorization": "Bearer " + key}), \
+            "ChatGPT (OpenAI)"
+    if provider == "gemini":
+        return _request(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": key}), "Gemini"
+    if provider == "groq":
+        return _request(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": "Bearer " + key}), "Groq"
+    return None, "Unknown provider."
+
+
+def test_api_key(provider, key="", account_id="", timeout=15):
+    """Test one API key with a lightweight real call.
+
+    Returns {"ok", "status", "provider", "message"} where status
+    is working / wrong / limit / network / down / empty /
+    unknown. The message is plain words for Haroon and never
+    contains the key. A 429 means the provider accepted the key
+    but the limit/quota is finished, so it is reported as its
+    own status, not as a wrong key.
+    """
+    provider = (provider or "").strip().lower()
+    key = (key or "").strip()
+    label = KEY_TEST_LABELS.get(provider, "API")
+    if provider == "llm":
+        # Script AI key: Groq keys start with gsk_, Gemini keys
+        # with AIza. Detect instead of sending the key to both.
+        if key.startswith("gsk_"):
+            provider = "groq"
+        elif key.startswith("AIza"):
+            provider = "gemini"
+        elif key:
+            return {"ok": False, "status": "unknown",
+                    "provider": "llm",
+                    "message": ("Ye key pehchani nahi gayi. Groq "
+                                "key gsk_ se aur Gemini key AIza "
+                                "se shuru hoti hai. Poori key copy "
+                                "karke dobara paste karo.")}
+    if provider not in KEY_TEST_LABELS or provider == "llm":
+        return {"ok": False, "status": "unknown",
+                "provider": provider,
+                "message": "Unknown provider."}
+    label = KEY_TEST_LABELS[provider]
+    if not key:
+        return {"ok": False, "status": "empty",
+                "provider": provider,
+                "message": ("Pehle %s key paste karo, phir Test "
+                            "dabao." % label)}
+    request, info = _key_test_request(provider, key, account_id)
+    if request is None:
+        return {"ok": False, "status": "wrong",
+                "provider": provider, "message": info}
+    try:
+        with _open(request, timeout=timeout) as response:
+            response.read(65536)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (400, 401, 403):
+            if provider == "cloudflare":
+                message = ("Cloudflare Account ID ya API token "
+                           "ghalat lag raha hai. Dono dobara copy "
+                           "karke paste karo.")
+            else:
+                message = ("%s key ghalat lag rahi hai (sai nahi "
+                           "hai). Poori key dobara copy karke "
+                           "paste karo." % label)
+            return {"ok": False, "status": "wrong",
+                    "provider": provider, "message": message}
+        if exc.code == 404 and provider == "cloudflare":
+            return {"ok": False, "status": "wrong",
+                    "provider": provider,
+                    "message": ("Cloudflare Account ID ghalat lag "
+                                "raha hai. Poora Account ID dobara "
+                                "copy karke paste karo.")}
+        if exc.code == 429:
+            return {"ok": False, "status": "limit",
+                    "provider": provider,
+                    "message": ("%s key sai hai, lekin abhi limit "
+                                "ya quota khatam hai. Thori dair "
+                                "baad dobara try karo." % label)}
+        return {"ok": False, "status": "down",
+                "provider": provider,
+                "message": ("%s abhi jawab nahi de raha (error "
+                            "%d). Key ka masla nahi lagta, thori "
+                            "dair baad dobara Test karo."
+                            % (label, exc.code))}
+    except (urllib.error.URLError, OSError):
+        return {"ok": False, "status": "network",
+                "provider": provider,
+                "message": ("Internet se %s tak nahi pohncha. "
+                            "Internet check karke dobara Test "
+                            "karo." % label)}
+    except Exception:
+        return {"ok": False, "status": "down",
+                "provider": provider,
+                "message": ("%s se ajeeb jawab aaya. Thori dair "
+                            "baad dobara Test karo." % label)}
+    return {"ok": True, "status": "working", "provider": provider,
+            "message": "%s key sai hai, kaam kar rahi hai." % label}
+
+
+# ---------------------------------------------------------------------------
 # Material assembly + full pipeline.
 # ---------------------------------------------------------------------------
 
