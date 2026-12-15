@@ -103,10 +103,10 @@
       return;
     }
     var reference = el("hadeesReference").value.trim();
+    // Reference is a separate footer line in the video, never
+    // part of the spoken script / caption stream (it scrambled
+    // and cut off when mixed into Urdu captions).
     var script = text;
-    if (reference) {
-      script += "\n[Narrator] Reference: " + reference + ".";
-    }
     var clips = el("hadeesClips").files;
     if (!clips.length
         && !el("pixabayKey").value.trim()
@@ -134,6 +134,7 @@
     form.append("voice", "ur-PK-AsadNeural");
     form.append("voice_style", "islamic");
     form.append("preset", "islamic_hadees");
+    form.append("reference", reference);
     form.append("material_mode", clips.length ? "own" : "stock");
     form.append("stock_source", "auto");
     form.append("pixabay_key", el("pixabayKey").value.trim());
