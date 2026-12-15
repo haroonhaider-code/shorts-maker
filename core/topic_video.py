@@ -1332,14 +1332,32 @@ def _key_test_request(provider, key, account_id=""):
             headers={"Authorization": key}), "Pexels"
     if provider == "cloudflare":
         account = (account_id or "").strip()
+        if re.fullmatch(r"[0-9a-fA-F]{32}", key or ""):
+            return None, ("API Token wale box mein Account ID "
+                          "lag raha hai. Token cfut_ se shuru "
+                          "hota hai aur neeche wale box mein "
+                          "jata hai; 32 characters wala Account "
+                          "ID upar wale box mein dalo.")
         if not account:
             return None, ("Cloudflare Account ID bhi paste karo, "
                           "phir Test dabao. Dono saath test hote "
                           "hain.")
-        if not re.fullmatch(r"[A-Za-z0-9]{16,64}", account):
+        if account.startswith("cfut_") or "_" in account:
+            return None, ("Ye Token lag raha hai, Account ID "
+                          "alag hota hai. Account ID 32 "
+                          "characters ka hota hai (sirf 0-9 aur "
+                          "a-f), dash.cloudflare.com par milta "
+                          "hai. Token neeche wale API Token box "
+                          "mein dalo, Account ID upar wale box "
+                          "mein.")
+        if not re.fullmatch(r"[0-9a-fA-F]{32}", account):
             return None, ("Cloudflare Account ID looks wrong. "
-                          "Copy the full Account ID from your "
-                          "Cloudflare account and paste it again.")
+                          "Account ID 32 characters ka hota "
+                          "hai (sirf 0-9 aur a-f). Poora "
+                          "Account ID dash.cloudflare.com se "
+                          "copy karke paste karo. Token "
+                          "(cfut_ se shuru) neeche wale API "
+                          "Token box mein jata hai.")
         return _request(
             "https://api.cloudflare.com/client/v4/accounts/"
             + account + "/ai/models?per_page=1",
