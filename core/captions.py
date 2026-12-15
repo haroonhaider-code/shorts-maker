@@ -569,8 +569,8 @@ def _urdu_band_event(start, end, centre_y, height=452,
                 r=r, q=q, w=w, h=h, wr=w - r, wq=w - q,
                 hr=h - r, hq=h - q)
     return ("Dialogue: %d,%s,%s,Default,,0,0,0,,"
-            "{\\an7\\pos(%d,%d)\\p1\\1c&H0017110B\\1a&H66&"
-            "\\3c%s\\3a&H8C&\\bord2\\shad0\\blur1.2\\fad(150,150)}%s"
+            "{\\an7\\pos(%d,%d)\\p1\\1c&H0017110B\\1a&HA6&"
+            "\\3c%s\\3a&HE6&\\bord1\\shad0\\blur3\\fad(200,200)}%s"
             % (layer, _ass_time(start), _ass_time(end), x, y,
                URDU_GOLD, path))
 
@@ -592,12 +592,12 @@ def _urdu_full_line_events(words, style, position, words_per_line=8):
             current = []
     if current:
         sentences.append(current)
-    centre_y, band_h = {"middle": (950, 400),
+    centre_y, band_h = {"middle": (830, 400),
                         "bottom": (1420, 380),
                         "top": (430, 380)}.get(
                             position, (1420, 380))
     base_size = int(style["font_size"])
-    max_words = max(2, min(int(words_per_line or 8), 6))
+    max_words = max(2, min(int(words_per_line or 8), 7))
 
     single_line = position == "middle"
     def layout(size):
@@ -635,6 +635,16 @@ def _urdu_full_line_events(words, style, position, words_per_line=8):
     if highlight == "&H0000FFFF":
         highlight = URDU_GOLD
     events = []
+    if single_line and words:
+        # Dark blurred-nature look: gentle full-frame darkening
+        # under the caption (layer 0; words + gold footer above).
+        events.append(
+            "Dialogue: 0,%s,%s,Default,,0,0,0,,"
+            "{\\an7\\pos(0,0)\\p1\\1c&H00000000\\1a&HD1&"
+            "\\bord0\\shad0}m 0 0 l 1080 0 l 1080 1920 "
+            "l 0 1920"
+            % (_ass_time(float(words[0]["start"])),
+               _ass_time(float(words[-1]["end"]))))
     for chunks in all_chunks:
         for rows in chunks:
             chunk_words = [w for row in rows for w in row]
@@ -666,9 +676,16 @@ def _urdu_full_line_events(words, style, position, words_per_line=8):
                     placed.append(
                         (w, cursor - width / 2 + fix, y))
                     cursor -= width + gap
-            for spoken in chunk_words:
+            for step, spoken in enumerate(chunk_words):
                 start = _ass_time(spoken["start"])
                 end = _ass_time(spoken["end"])
+                # Soft phrase fade in/out (reference style);
+                # middle steps have no fade, so no flicker.
+                fade = ""
+                if single_line and step == 0:
+                    fade = "\\fad(200,0)"
+                if single_line and step == len(chunk_words) - 1:
+                    fade = "\\fad(0,200)"
                 for w, centre, y in placed:
                     colour = (highlight if w is spoken
                               else style["primary_colour"])
@@ -677,9 +694,9 @@ def _urdu_full_line_events(words, style, position, words_per_line=8):
                         "{\\an5\\pos(%d,%d)\\fs%d\\1c%s"
                         "\\bord1.6\\3c%s\\3a&H30&"
                         "\\shad2\\4c&H00000000\\4a&H80&"
-                        "\\blur0.5}%s"
+                        "\\blur0.5%s}%s"
                         % (start, end, round(centre), y, size,
-                           colour, colour,
+                           colour, colour, fade,
                            _clean_word(w["text"])))
     return events
 
