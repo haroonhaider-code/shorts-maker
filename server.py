@@ -569,6 +569,27 @@ def _apply_colour_filter(path, preset):
     return True
 
 
+def _burn_captions_remapped(path, state, clip, keeps, caption_style,
+                            caption_colour, caption_font, word_by_word=False):
+    """Silence removal ke BAAD captions burn karo, remapped timing par.
+    Pehle burn karne se caption purani timing par reh jata tha aur
+    voice se sync bigad jata tha (Haroon 2026-12-16)."""
+    words = effects_module.remap_words_to_keeps(
+        state.get("words", []), keeps, clip_start=float(clip["start"]))
+    if not words:
+        return False
+    new_dur = sum(max(0.0, e - s) for s, e in keeps)
+    new_clip = {"start": 0.0, "end": new_dur}
+    if word_by_word:
+        return _burn_word_by_word_captions(
+            path, {"words": words}, new_clip,
+            caption_colour=caption_colour, caption_font=caption_font)
+    app_module._burn_preview_captions(
+        path, new_clip, words, caption_style, caption_colour,
+        caption_font)
+    return True
+
+
 def _burn_word_by_word_captions(video_path, state, clip,
                                 caption_colour="", caption_font=""):
     """Burn word-by-word captions onto an exported clip.
@@ -588,7 +609,7 @@ def _burn_word_by_word_captions(video_path, state, clip,
     words = state.get("words") or []
     start = float(clip["start"])
     end = float(clip["end"])
-    clip_words = [{"start": float(w["start"]) - start,
+    clip_words = [{"start": max(0.0, float(w["start"]) - start),
                    "end": float(w["end"]) - start,
                    "text": str(w["text"])}
                   for w in words
@@ -2568,7 +2589,7 @@ def preview(body: PreviewRequest):
     shown, note = app_module.handle_preview_clip(
         state, [label], body.start_adj, body.end_adj,
         voice_preset=body.voice_preset, jump_cuts=body.jump_cuts,
-        captions_on=body.captions_on and blur_mode == "off",
+        captions_on=body.captions_on and blur_mode == "off" and not body.silence_removal,
         caption_style=body.caption_style,
         caption_colour=body.caption_colour,
         caption_font=body.caption_font,
@@ -2584,7 +2605,7 @@ def preview(body: PreviewRequest):
         _apply_colour_filter(path, body.colour_filter)
         if blur_mode != "off":
             text_blur_module.apply_text_blur(path, blur_mode)
-            if body.captions_on:
+            if body.captions_on and not body.silence_removal:
                 clip = dict(candidates[body.clip_index])
                 for key, adj in (("start", body.start_adj),
                                  ("end", body.end_adj)):
@@ -2597,7 +2618,20 @@ def preview(body: PreviewRequest):
                     body.caption_style, body.caption_colour,
                     body.caption_font)
         if body.silence_removal:
-            effects_module.remove_silences(path)
+            _removed, keeps = effects_module.remove_silences_with_map(path)
+            if body.captions_on:
+                clip = dict(candidates[body.clip_index])
+                for key, adj in (("start", body.start_adj),
+                                 ("end", body.end_adj)):
+                    try:
+                        clip[key] = float(adj)
+                    except (TypeError, ValueError):
+                        pass
+                _burn_captions_remapped(
+                    path, state, clip, keeps, body.caption_style,
+                    body.caption_colour, body.caption_font,
+                    word_by_word=("word by word" in str(
+                        body.caption_style or "").lower()))
         effects_module.apply_hook_effect(path, body.hook_effect)
     except RuntimeError as exc:
         return JSONResponse(status_code=200, content={"error": str(exc)})
@@ -2823,7 +2857,7 @@ def export(body: ExportRequest):
     exports = []
     (video, srt, status, titles, cover) = app_module.handle_export(
         state, selected, body.start_adj, body.end_adj,
-        body.captions_on and not word_by_word and blur_mode == "off",
+        body.captions_on and not word_by_word and blur_mode == "off" and not body.silence_removal,
         body.caption_style,
         body.platform,
         photo_path, body.photo_side, body.meme_tick, body.meme_choice,
@@ -2853,7 +2887,7 @@ def export(body: ExportRequest):
                     if body.clip_indexes else 0,
                     "video": _unwrap(video), "srt": _unwrap(srt),
                     "cover": _unwrap(cover)}]
-    if word_by_word and exports and blur_mode == "off":
+    if word_by_word and exports and blur_mode == "off" and not body.silence_removal:
         burned_any = False
         for item in exports:
             idx = item.get("clip_index")
@@ -2887,7 +2921,7 @@ def export(body: ExportRequest):
                     str(item["video"]), blur_mode)
             except RuntimeError as exc:
                 return {"error": str(exc)}
-            if body.captions_on:
+            if body.captions_on and not body.silence_removal:
                 idx = item.get("clip_index")
                 if idx is None or not (0 <= idx < len(candidates)):
                     continue
@@ -2920,12 +2954,25 @@ def export(body: ExportRequest):
         for item in exports:
             try:
                 if body.silence_removal:
-                    effects_module.remove_silences(str(item["video"]))
+                    _removed, keeps = effects_module.remove_silences_with_map(
+                        str(item["video"]))
+                    if body.captions_on:
+                        idx = item.get("clip_index")
+                        if idx is not None and 0 <= idx < len(candidates):
+                            clip = dict(candidates[idx])
+                            if item.get("start") is not None:
+                                clip["start"] = item["start"]
+                                clip["end"] = item["end"]
+                            _burn_captions_remapped(
+                                str(item["video"]), state, clip, keeps,
+                                body.caption_style, body.caption_colour,
+                                body.caption_font,
+                                word_by_word=word_by_word)
                 effects_module.apply_hook_effect(str(item["video"]), body.hook_effect)
             except RuntimeError as exc:
                 return {"error": str(exc)}
         if body.silence_removal and body.captions_on:
-            status = ((status or "") + " Note: silence removal shortens the video, caption timing may shift.")
+            status = ((status or "") + " Silence removed, captions re-synced to the voice.")
     if exports and (clip_speed != 1.0 or fade_seconds > 0):
         scaled_any = False
         for item in exports:
