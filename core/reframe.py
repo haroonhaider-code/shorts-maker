@@ -79,7 +79,7 @@ def build_filter(mode):
     raise ValueError("Unknown reframe mode: " + str(mode) + " (use scale, blur or crop)")
 
 
-def reframe_video(input_path, output_path, mode="blur"):
+def reframe_video(input_path, output_path, mode="blur", max_seconds=None):
     """Convert input_path to 1080x1920 and write output_path.
 
     If the source is already vertical 9:16, mode is forced to "scale"
@@ -95,15 +95,21 @@ def reframe_video(input_path, output_path, mode="blur"):
             "ffmpeg", "-y", "-i", str(input_path),
             "-filter_complex", filt + "[v]",
             "-map", "[v]",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast",
+            "-pix_fmt", "yuv420p",
             "-an", str(output_path),
         ]
     else:
         cmd = [
             "ffmpeg", "-y", "-i", str(input_path),
             "-vf", filt,
-            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast",
+            "-pix_fmt", "yuv420p",
             "-an", str(output_path),
         ]
+    if max_seconds:
+        # Only the needed share is encoded, not the whole stock
+        # clip (speed, Haroon 2026-12-16 Islamic generate slow).
+        cmd[2:2] = ["-t", str(float(max_seconds))]
     _run(cmd)
     return str(output_path)
