@@ -418,8 +418,9 @@ def hook_effect_filter(effect, width, height):
         return ("crop=iw-24:ih-24:'12+10*sin(40*t)*exp(-3*t)'"
                 ":'12+8*cos(47*t)*exp(-3*t)',scale=%d:%d" % (width, height))
     if effect == "glitch":
-        return ("rgbashift=rh='if(lt(t,0.6),8,0)':bh='if(lt(t,0.6),-8,0)'"
-                ":eval=frame")
+        # rgbashift rh/bh are int options: expression values fail
+        # ("Undefined constant t"). Timeline enable does the timing.
+        return "rgbashift=rh=8:bh=-8:enable='lt(t,0.6)'"
     return ""
 
 
