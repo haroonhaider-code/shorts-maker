@@ -400,7 +400,22 @@ def _urdu_pil_font(font_size):
     return _URDU_FONT_CACHE[size]
 
 
+_URDU_METRICS_CACHE = {}
+
+
 def _urdu_ink_metrics(word, font_size):
+    # Cache: Nastaliq getbbox shaping is very expensive and the
+    # layout search asks for the same word/size hundreds of times
+    # (Islamic generate took minutes, Haroon 2026-12-16).
+    key = (str(word), int(font_size))
+    if key in _URDU_METRICS_CACHE:
+        return _URDU_METRICS_CACHE[key]
+    result = _urdu_ink_metrics_uncached(word, font_size)
+    _URDU_METRICS_CACHE[key] = result
+    return result
+
+
+def _urdu_ink_metrics_uncached(word, font_size):
     """(rendered ink width, centre correction) for one word.
 
     Measured on rendered frames 2026-12-15 (Haroon photo:
@@ -1088,7 +1103,8 @@ def urdu_caption_steps(words, reference=None, width=1080,
 
 
 def burn_urdu_captions_image(input_path, words, output_path,
-                             reference=None, position="middle"):
+                             reference=None, position="middle",
+                             soft_filter=False):
     """Burn Urdu captions as PIL image overlays (platform-proof).
 
     Resolution comes from the input video, so 720/1080 exports
@@ -1122,7 +1138,9 @@ def burn_urdu_captions_image(input_path, words, output_path,
            "-s", "%dx%d" % (width, height), "-r", str(fps),
            "-i", "-",
            "-filter_complex",
-           "[0:v][1:v]overlay=0:0:eof_action=pass[v]",
+           "[0:v][1:v]overlay=0:0:eof_action=pass%s[v]" % (
+               ",eq=saturation=1.15:contrast=1.05:brightness=0.02"
+               if soft_filter else ""),
            "-map", "[v]", "-map", "0:a?",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
            "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest",
