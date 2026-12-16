@@ -39,4 +39,4 @@ def test_topic_video_routes_urdu_to_image_burn():
 def test_version_stamp_visible():
     import pathlib
     html = pathlib.Path("web/islamic.html").read_text()
-    assert "v2026.12.16j" in html
+    assert "v2026.12.16k" in html
