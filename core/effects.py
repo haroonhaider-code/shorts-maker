@@ -367,10 +367,43 @@ def plan_silence_removal(duration, silences, keep_pad=0.12, min_keep=0.25):
     return keeps or [(0.0, duration)]
 
 
+def remap_words_to_keeps(words, keeps, clip_start=0.0):
+    """Absolute transcript words -> nayi (silence-removed) timeline.
+
+    keeps clip-relative [(s,e),...] hain. Har word ka jo hissa keep
+    segment mein padta hai wahi naye time par aata hai, is liye
+    caption voice ke saath sync rehta hai. Returns clip-relative
+    words (nayi video ke 0 se)."""
+    out, offset = [], 0.0
+    for ks, ke in keeps or []:
+        for w in words or []:
+            try:
+                ws = float(w["start"]) - float(clip_start)
+                we = float(w["end"]) - float(clip_start)
+            except (KeyError, TypeError, ValueError):
+                continue
+            s, e = max(ws, ks), min(we, ke)
+            if e > s:
+                out.append({"start": round(offset + (s - ks), 3),
+                            "end": round(offset + (e - ks), 3),
+                            "text": str(w.get("text", ""))})
+        offset += max(0.0, ke - ks)
+    return sorted(out, key=lambda w: w["start"])
+
+
 def remove_silences(path, ffmpeg="ffmpeg", noise_db=-35, min_silence=0.45):
-    """Remove silent gaps in place. Returns seconds removed (0 if
-    none / no audio). Captions burned before this would desync, so
-    callers apply it before caption burn or warn."""
+    """Remove silent gaps in place. Returns seconds removed."""
+    removed, _keeps = remove_silences_with_map(
+        path, ffmpeg=ffmpeg, noise_db=noise_db,
+        min_silence=min_silence)
+    return removed
+
+
+def remove_silences_with_map(path, ffmpeg="ffmpeg", noise_db=-35,
+                             min_silence=0.45):
+    """Remove silences, return (removed_seconds, keep_segments).
+    keep_segments clip-relative hain; caption timing in se remap
+    hoti hai (remap_words_to_keeps) taake sync na bigde."""
     import subprocess as _sp
     from pathlib import Path as _P
     src = _P(path)
@@ -379,14 +412,15 @@ def remove_silences(path, ffmpeg="ffmpeg", noise_db=-35, min_silence=0.45):
                      "-f", "null", "-"], capture_output=True, text=True)
     silences = parse_silences(probe.stderr)
     if not silences:
-        return 0.0
+        d0 = _probe(str(src)).get("duration") or 0
+        return 0.0, [(0.0, d0)] if d0 else []
     duration = _probe(str(src)).get("duration") or 0
     if not duration:
-        return 0.0
+        return 0.0, [(0.0, duration)] if duration else []
     keeps = plan_silence_removal(duration, silences)
     removed = duration - sum(e - s for s, e in keeps)
     if removed < 0.3 or len(keeps) == 1 and keeps[0] == (0.0, duration):
-        return 0.0
+        return 0.0, [(0.0, duration)] if duration else []
     parts, labels = [], []
     for i, (s, e) in enumerate(keeps):
         parts.append("[0:v]trim=%s:%s,setpts=PTS-STARTPTS[v%d];"
@@ -401,7 +435,7 @@ def remove_silences(path, ffmpeg="ffmpeg", noise_db=-35, min_silence=0.45):
           "-pix_fmt", "yuv420p", "-crf", "24", "-preset", "veryfast",
           "-c:a", "aac", str(tmp)])
     tmp.replace(src)
-    return round(removed, 2)
+    return round(removed, 2), keeps
 
 
 def hook_effect_filter(effect, width, height):
