@@ -823,7 +823,43 @@ def _llm_image_prompts(topic, scenes, provider, api_key, timeout=30):
     return prompts
 
 
-def build_image_prompts(topic, script, llm_provider="", api_key=""):
+# ClipCut-inspired visual style presets (2026-12-16): niche-tagged
+# prompt styles for AI images. Free: only prompt text changes.
+IMAGE_STYLE_PRESETS = {
+    "": ("Auto (no style)", ""),
+    "cinematic": ("Cinematic film", "cinematic film still, dramatic lighting, shallow depth of field, film grain"),
+    "photorealistic": ("Photorealistic", "photorealistic, ultra detailed, natural light, 85mm photo"),
+    "dark_moody": ("Dark and moody (Islamic/horror)", "dark moody atmosphere, deep shadows, soft rim light, peaceful and cinematic"),
+    "islamic_nature": ("Islamic nature", "serene Islamic nature scene, mosque silhouette at dawn, golden light, peaceful, no people faces"),
+    "storybook": ("Storybook (kids/stories)", "warm storybook illustration, soft colours, gentle painterly style"),
+    "anime": ("Anime", "anime style illustration, vibrant colours, clean line art"),
+    "cartoon_3d": ("3D cartoon", "3D animated movie style, Pixar-like render, soft studio lighting"),
+    "editorial": ("Editorial collage (finance/news)", "editorial magazine collage, bold shapes, halftone texture, modern layout"),
+    "pixel_art": ("Pixel art (gaming)", "detailed pixel art, retro game style, vibrant palette"),
+    "oil_painting": ("Oil painting (history/art)", "classical oil painting, visible brushstrokes, rich colours"),
+    "watercolour": ("Watercolour", "soft watercolour painting, gentle washes, paper texture"),
+    "neon_cyberpunk": ("Neon cyberpunk (tech)", "neon cyberpunk city, glowing signs, futuristic, high contrast"),
+    "minimal_flat": ("Minimal flat (education)", "minimal flat vector illustration, clean shapes, lots of empty space"),
+    "vintage_film": ("Vintage film (history)", "vintage 1970s film photo, warm faded colours, grain"),
+    "luxury_gold": ("Luxury gold (business)", "luxury black and gold, premium product photography, dramatic spotlight"),
+    "fitness_bold": ("Fitness bold", "bold fitness photography, high contrast, energetic, gym atmosphere"),
+    "food_closeup": ("Food close-up", "appetising food photography close-up, steam, warm light, shallow depth"),
+    "travel_drone": ("Travel drone", "aerial drone travel photography, stunning landscape, golden hour"),
+    "horror_dark": ("Horror dark", "dark horror atmosphere, fog, eerie light, suspenseful"),
+    "comic_pop": ("Comic pop art", "comic book pop art, bold outlines, halftone dots, bright colours"),
+}
+
+
+def apply_image_style(prompts, style):
+    """Append the chosen visual style to every image prompt."""
+    entry = IMAGE_STYLE_PRESETS.get(str(style or "").strip().lower())
+    if not entry or not entry[1]:
+        return list(prompts or [])
+    return ["%s Style: %s." % (str(p).rstrip(), entry[1])
+            for p in (prompts or [])]
+
+
+def build_image_prompts(topic, script, llm_provider="", api_key="", style=""):
     """One copyable English image prompt per scene.
 
     Returns (scenes, prompts, note). Template-based and free by
@@ -841,11 +877,11 @@ def build_image_prompts(topic, script, llm_provider="", api_key=""):
     if provider in ("groq", "gemini") and key:
         try:
             prompts = _llm_image_prompts(topic, scenes, provider, key)
-            return scenes, prompts, ("Image prompts written by %s "
+            return scenes, apply_image_style(prompts, style), ("Image prompts written by %s "
                                      "(free model)." % provider)
         except Exception:
             pass  # generic fallback; str(exc) can contain a URL/key
-    return (scenes, _template_image_prompts(topic, scenes),
+    return (scenes, apply_image_style(_template_image_prompts(topic, scenes), style),
             "Image prompts ready. Copy one prompt per image.")
 
 
@@ -1545,6 +1581,8 @@ def _words_from_script(script, duration):
 
 
 def _preset_for_caption_style(label):
+    if "punchy" in str(label or "").lower():
+        return "punchy"
     """UI caption label ("Word by word", "yellow highlight", ...)
     -> core/captions.py preset key. Unknown labels, and a captions
     module without that preset, fall back to "yellow_highlight".
