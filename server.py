@@ -750,6 +750,8 @@ def _safe_topic_error(exc, stage=""):
         advice = ""
         if "stock" in stage.lower() or "material" in stage.lower():
             advice = " Dobara try karo, ya apni background clip upload karo."
+        elif "caption" in stage.lower():
+            advice = " Dobara try karo."
         elif "voiceover" in stage.lower():
             advice = (" Internet check karo, laptop ki date/time "
                       "automatic rakho.")
@@ -921,7 +923,7 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             # 72 was giant/thin/scattered (his photo 2026-12-15).
             caption_font_size=58 if islamic_preset else 48,
             reference=reference if islamic_preset else None,
-            soft_filter=islamic_preset)
+            soft_filter=islamic_preset, progress=_set)
         # Clip speed + fade (second page controls): same post-process
         # as the batch export, on the draft, so the preview shows
         # exactly what approval will export. Video + audio speed up
