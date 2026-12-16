@@ -14,6 +14,7 @@
     "/doodle": "doodle song lyrics cartoon shayari typography",
     "/editor": "editor edit clip trim filter captions cuts",
     "/auto-editor": "auto editor clipcut silence hook punchy pill captions automatic",
+    "/motion": "motion graphics numbered cards kinetic reference style preset",
     "/batch": "batch many videos bulk",
     "/crop": "crop trim resize cut parts",
     "/history": "history saved projects recent",
