@@ -1675,8 +1675,9 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
             raise
         except Exception as exc:  # noqa: BLE001 - clear message, not a crash
             raise RuntimeError(
-                "Voiceover failed - check your internet connection. "
-                "Edge TTS needs internet. (%s)" % exc)
+                "Voiceover failed [%s: %s]. Diagnostic log: "
+                "storage/voiceover-diagnostic.log"
+                % (type(exc).__name__, str(exc)[:220]))
     duration = get_duration(vo_path)
     if duration <= 0:
         raise RuntimeError("Voiceover has no duration, cannot build video.")
