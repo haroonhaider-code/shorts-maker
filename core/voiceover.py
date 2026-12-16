@@ -39,6 +39,7 @@ rest of the app).
 """
 
 import asyncio
+import datetime
 import os
 import re
 import ssl
@@ -97,6 +98,134 @@ def voiceover_storage_dir():
     folder = Path(override) if override else _DEFAULT_STORAGE
     folder.mkdir(parents=True, exist_ok=True)
     return folder
+
+
+LAST_VOICE_NOTE = ""
+
+
+def diagnostic_log_path():
+    return voiceover_storage_dir().parent / "voiceover-diagnostic.log"
+
+
+def _sanitize_detail(detail):
+    text = str(detail or "")
+    text = re.sub(r"https?://\S+", "[url]", text)
+    text = re.sub(r"[A-Za-z]:\\[^\s)]+", "[path]", text)
+    text = re.sub(r"/(?:home|Users|tmp|var)/[^\s)]+", "[path]", text)
+    text = re.sub(r"\b[A-Za-z0-9_\-]{32,}\b", "[redacted]", text)
+    return " ".join(text.split())[:220]
+
+
+def exact_error(exc):
+    return "[%s: %s]" % (type(exc).__name__,
+                          _sanitize_detail(exc) or "no detail")
+
+
+def _diagnostic(event, detail=""):
+    try:
+        path = diagnostic_log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().isoformat(timespec="seconds")
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write("%s %s %s\n" % (stamp, event,
+                                      _sanitize_detail(detail)))
+    except Exception:
+        pass
+
+
+def _offline_voiceover(text, voice, out_path, rate="+0%"):
+    """Windows System.Speech (PowerShell) / espeak offline TTS.
+
+    No internet, no key, no new package. Urdu voice if Windows
+    has one, else Hindi/English/default, noted in LAST_VOICE_NOTE.
+    Raises RuntimeError with exact detail on failure.
+    """
+    global LAST_VOICE_NOTE
+    import shutil as _sh
+    import subprocess as _sp
+    import tempfile as _tf
+    lang = str(voice or "")[:2].lower()
+    wav_path = str(out_path) + ".offline.wav"
+    used = ""
+    with _tf.TemporaryDirectory() as tmp:
+        text_file = Path(tmp) / "text.txt"
+        text_file.write_text(str(text), encoding="utf-8")
+        ps = _sh.which("powershell.exe") or _sh.which("powershell")
+        if ps:
+            script = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                "$want = $env:SM_TTS_LANG; $picked = $null; "
+                "foreach ($c in @($want,'ur','hi','en')) { "
+                "foreach ($v in $s.GetInstalledVoices()) { "
+                "if ($v.VoiceInfo.Culture.Name -like ($c + '*')) "
+                "{ $picked = $v.VoiceInfo.Name; break } } "
+                "if ($picked) { break } } "
+                "if ($picked) { $s.SelectVoice($picked) }; "
+                "Write-Output $picked; "
+                "$s.Rate = [int]$env:SM_TTS_RATE; "
+                "$s.SetOutputToWaveFile($env:SM_TTS_WAV); "
+                "$s.Speak([IO.File]::ReadAllText($env:SM_TTS_TEXT, "
+                "[Text.Encoding]::UTF8)); $s.Dispose()")
+            try:
+                rate_val = int(str(rate).replace("%", "").replace("+", ""))
+            except ValueError:
+                rate_val = 0
+            env = dict(os.environ, SM_TTS_LANG=lang or "en",
+                       SM_TTS_WAV=wav_path,
+                       SM_TTS_TEXT=str(text_file),
+                       SM_TTS_RATE=str(max(-10, min(10, rate_val // 10))))
+            proc = _sp.run([ps, "-NoProfile", "-ExecutionPolicy",
+                            "Bypass", "-Command", script],
+                           capture_output=True, text=True,
+                           timeout=180, env=env)
+            used = (proc.stdout or "").strip().splitlines()[-1] \
+                if (proc.stdout or "").strip() else "Windows default voice"
+            if proc.returncode != 0 or not Path(wav_path).is_file() \
+                    or Path(wav_path).stat().st_size == 0:
+                raise RuntimeError(
+                    "Windows offline voice failed %s"
+                    % _sanitize_detail(proc.stderr or proc.stdout))
+        else:
+            exe = _sh.which("espeak-ng") or _sh.which("espeak") \
+                or _sh.which("flite")
+            if not exe:
+                raise RuntimeError(
+                    "No offline voice on this computer "
+                    "(Windows System.Speech / espeak not found)")
+            voice_arg = {"ur": "ur", "hi": "hi"}.get(lang, "en")
+            if "flite" in Path(exe).name:
+                cmd = [exe, "-f", str(text_file), "-o", wav_path]
+            else:
+                cmd = [exe, "-v", voice_arg, "-f", str(text_file),
+                       "-w", wav_path]
+            proc = _sp.run(cmd, capture_output=True, text=True,
+                            timeout=180)
+            used = Path(exe).name + " " + voice_arg
+            if proc.returncode != 0 or not Path(wav_path).is_file() \
+                    or Path(wav_path).stat().st_size == 0:
+                raise RuntimeError(
+                    "Offline voice failed %s"
+                    % _sanitize_detail(proc.stderr or proc.stdout))
+    ffmpeg = _sh.which("ffmpeg")
+    if ffmpeg:
+        proc = _sp.run([ffmpeg, "-y", "-v", "error", "-i", wav_path,
+                        "-c:a", "libmp3lame", str(out_path)],
+                       capture_output=True, text=True, timeout=120)
+        Path(wav_path).unlink(missing_ok=True)
+        if proc.returncode != 0:
+            raise RuntimeError("Offline voice convert failed %s"
+                               % _sanitize_detail(proc.stderr))
+    else:
+        Path(wav_path).replace(out_path)
+    if not Path(out_path).is_file() or Path(out_path).stat().st_size == 0:
+        raise RuntimeError("Offline voice produced no audio")
+    LAST_VOICE_NOTE = (
+        "Edge voice nahi chali, laptop ki offline awaz use hui "
+        "(%s). Urdu awaz na ho to ye awaz mukhtalif lag sakti hai."
+        % used)
+    _diagnostic("offline-fallback-ok", used)
+    return str(out_path)
 
 
 def list_voices():
@@ -218,13 +347,20 @@ async def generate_voiceover(text, voice, out_path, timeout=120,
         raise ValueError(error)
     if voice not in voice_names():
         raise ValueError("Unknown voice: " + str(voice))
+    out_path = str(out_path)
     try:
         import edge_tts
-    except ImportError:
-        raise RuntimeError(
-            "Edge TTS is not installed. Install the latest "
-            "Shorts Maker update, then try again.")
-    out_path = str(out_path)
+    except ImportError as exc:
+        _diagnostic("edge-import-failed", exact_error(exc))
+        try:
+            return _offline_voiceover(text, voice, out_path,
+                                      rate=rate)
+        except Exception as off_exc:
+            raise RuntimeError(
+                "Edge TTS is not installed %s. Offline awaz bhi "
+                "nahi chali %s. Diagnostic log: "
+                "storage/voiceover-diagnostic.log"
+                % (exact_error(exc), exact_error(off_exc)))
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     proxy = (os.environ.get("https_proxy")
              or os.environ.get("HTTPS_PROXY") or None)
@@ -245,11 +381,11 @@ async def generate_voiceover(text, voice, out_path, timeout=120,
     last_exc = None
     for index, (try_voice, try_pitch, try_rate, ssl_mode,
                 try_proxy) in enumerate(attempts):
-        _set_ssl_context(ssl_mode)
-        communicate = edge_tts.Communicate(
-            str(text), try_voice, proxy=try_proxy,
-            pitch=try_pitch, rate=try_rate)
         try:
+            _set_ssl_context(ssl_mode)
+            communicate = edge_tts.Communicate(
+                str(text), try_voice, proxy=try_proxy,
+                pitch=try_pitch, rate=try_rate)
             async def _collect():
                 chunks = []
                 bounds = []
@@ -273,8 +409,18 @@ async def generate_voiceover(text, voice, out_path, timeout=120,
             if index < len(attempts) - 1:
                 await asyncio.sleep(1.0)
     if last_exc is not None:
-        raise RuntimeError(_plain_tts_error(last_exc, voice,
-                                            per_attempt))
+        _diagnostic("edge-failed voice=%s" % voice,
+                    exact_error(last_exc))
+        try:
+            return _offline_voiceover(text, voice, out_path,
+                                      rate=rate)
+        except Exception as off_exc:
+            _diagnostic("offline-failed", exact_error(off_exc))
+            raise RuntimeError(
+                "%s Offline awaz bhi nahi chali %s. "
+                "Diagnostic log: storage/voiceover-diagnostic.log"
+                % (_plain_tts_error(last_exc, voice, per_attempt),
+                   exact_error(off_exc)))
     if not Path(out_path).is_file() or Path(out_path).stat().st_size == 0:
         raise RuntimeError(
             "Voiceover failed - no audio was produced. Check your "
@@ -307,30 +453,53 @@ def _plain_tts_error(exc, voice, timeout):
     if isinstance(exc, asyncio.TimeoutError) or "Timeout" in name:
         return ("Voiceover timed out after %d seconds. The free "
                 "voice service is slow right now - press the "
-                "button again." % timeout)
+                "button again. %s" % (timeout, exact_error(exc)))
     if "403" in detail or "Forbidden" in detail:
         return ("The free voice service refused the request "
                 "(403). Laptop ki date/time check karo - Settings "
                 "mein automatic time ON hona chahiye, ghalat time "
                 "par ye service mana kar deti hai. Phir dobara "
-                "try karo.")
+                "try karo. " + exact_error(exc))
     if "NoAudio" in name or "no audio" in detail.lower():
         return ("No audio came back for voice %s. Try a "
-                "different voice or shorter script lines."
-                % voice)
+                "different voice or shorter script lines. %s"
+                % (voice, exact_error(exc)))
     if any(word in name or word in detail for word in
            ("Connector", "DNS", "NameResolution", "SSLError",
             "Certificate", "Connection", "gaierror")):
         return ("Voiceover could not connect to the free voice "
                 "service. Check your internet connection, then "
                 "press the button again. Edge TTS needs "
-                "internet.")
+                "internet. " + exact_error(exc))
     safe_detail = re.sub(r"https?://\S+", "", detail)
     safe_detail = re.sub(r"[A-Za-z]:\\[^\s)]+", "", safe_detail)
     safe_detail = " ".join(safe_detail.split())[:120]
     return ("Voiceover failed (%s%s). Internet check karke "
             "dobara try karo."
             % (name, (": " + safe_detail) if safe_detail else ""))
+
+
+async def test_voice(voice="ur-PK-AsadNeural"):
+    """2-second sample; exact result dict, never generic."""
+    global LAST_VOICE_NOTE
+    LAST_VOICE_NOTE = ""
+    out = new_voiceover_path()
+    sample = ("Assalam o alaikum, ye awaz ka test hai."
+              if str(voice).startswith("ur") else
+              "Hello, this is a voice test.")
+    try:
+        await generate_voiceover(sample, voice, out, timeout=45)
+        note = LAST_VOICE_NOTE
+        _diagnostic("test-voice-ok voice=%s" % voice, note or "edge")
+        return {"ok": True, "audio_path": out,
+                "message": ("Awaz chal gayi. " + note).strip(),
+                "log": "storage/voiceover-diagnostic.log"}
+    except Exception as exc:
+        _diagnostic("test-voice-failed voice=%s" % voice,
+                    exact_error(exc))
+        return {"ok": False, "audio_path": "",
+                "message": str(exc),
+                "log": "storage/voiceover-diagnostic.log"}
 
 
 def new_voiceover_path():
