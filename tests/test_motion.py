@@ -46,4 +46,4 @@ def test_motion_page_wiring():
     assert "Numbered cards" in html and "/motion" in html
     assert "/api/motion/reference" in server
     assert "/api/motion/export" in server
-    assert "v2026.12.16h" in html
+    assert "v2026.12.16j" in html
