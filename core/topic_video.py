@@ -641,6 +641,68 @@ def fetch_coverr(topic, coverr_key="", count=3):
     return paths, None
 
 
+
+# Urdu / Roman-Urdu topic -> English stock keywords (Haroon
+# 2026-12-16: "Pixabay has no videos for this topic" dead-end).
+_STOCK_WORD_MAP = {
+    "قدرت": "nature", "qudrat": "nature", "nature": "nature",
+    "اسلام": "islamic mosque", "islam": "islamic mosque",
+    "مسجد": "mosque", "masjid": "mosque", "قرآن": "quran",
+    "quran": "quran", "نماز": "prayer mosque", "namaz": "prayer",
+    "محبت": "love couple", "mohabbat": "love", "love": "love",
+    "خاندان": "family", "khandan": "family", "family": "family",
+    "ماں": "mother family", "maa": "mother", "mother": "mother",
+    "بچہ": "child", "bacha": "child", "child": "child",
+    "بارش": "rain", "barish": "rain", "rain": "rain",
+    "سمندر": "ocean", "samandar": "ocean", "ocean": "ocean",
+    "پہاڑ": "mountains", "pahar": "mountains",
+    "شہر": "city", "shehar": "city", "city": "city",
+    "کھانا": "food", "khana": "food", "food": "food",
+    "صحت": "health", "sehat": "health", "health": "health",
+    "پیسہ": "money business", "paisa": "money",
+    "کاروبار": "business", "karobar": "business",
+    "سفر": "travel", "safar": "travel", "travel": "travel",
+    "رات": "night sky", "raat": "night", "صبح": "sunrise",
+    "subah": "sunrise", "sunrise": "sunrise", "sunset": "sunset",
+    "درخت": "forest trees", "jangal": "forest", "forest": "forest",
+    "پانی": "water river", "pani": "water", "river": "river",
+}
+_STOCK_STOP = {"the","a","an","of","and","or","to","in","on","for",
+               "ka","ki","ke","hai","hain","aur","mein","par","se",
+               "ko","yeh","woh","ek","bhi","kya","kyun","kaise"}
+
+
+def stock_query_variants(topic):
+    """Topic -> search queries, best first, never empty.
+    Urdu/Roman alfaaz English mein, phir chhoti query, aakhir
+    mein nature/islamic fallback taake video rukay nahi."""
+    raw = " ".join(str(topic or "").split()).strip()
+    words = [w.strip(".,!?;:()[]{}\"'") for w in raw.split()]
+    mapped = []
+    for w in words:
+        lw = w.lower()
+        if lw in _STOCK_WORD_MAP:
+            mapped.extend(_STOCK_WORD_MAP[lw].split())
+        elif lw.isascii() and lw not in _STOCK_STOP and len(lw) > 2:
+            mapped.append(lw)
+    variants = []
+    def add(q):
+        q = " ".join(str(q or "").split()).strip()
+        if q and q.lower() not in [v.lower() for v in variants]:
+            variants.append(q)
+    if raw.isascii():
+        add(raw[:100])
+    if mapped:
+        add(" ".join(mapped[:4]))
+        add(" ".join(mapped[:2]))
+        add(mapped[0])
+    joined = " ".join(mapped)
+    if any(k in joined for k in ("mosque", "quran", "islamic", "prayer")):
+        add("islamic mosque"); add("mosque sunset")
+    add("nature"); add("beautiful nature landscape")
+    return variants
+
+
 def choose_material(topic, stock_source="auto", pexels_key="",
                     pixabay_key="", coverr_key="", own_paths=None,
                     count=3):
@@ -671,18 +733,26 @@ def choose_material(topic, stock_source="auto", pexels_key="",
         ("pexels", "Pexels", pexels_key, fetch_stock),
     )
     reasons = []
+    queries = stock_query_variants(topic)
     for name, label, key, fetch in stock_plan:
         if source not in ("auto", name):
             continue
         if not (key or "").strip():
             continue
-        paths, reason = fetch(topic, key, count=count)
-        if paths:
-            return paths, ("Stock video from %s (%d clip%s)."
-                           % (label, len(paths),
-                              "s" if len(paths) != 1 else ""))
-        if reason:
-            reasons.append(reason)
+        for query in queries:
+            paths, reason = fetch(query, key, count=count)
+            if paths:
+                note = ("Stock video from %s (%d clip%s), "
+                        "searched: %s."
+                        % (label, len(paths),
+                           "s" if len(paths) != 1 else "", query))
+                return paths, note
+            if reason and "key looks wrong" in reason:
+                reasons.append(reason)
+                break
+            if reason and "has no videos" not in reason:
+                reasons.append(reason)
+                break
     if own:
         if reasons:
             return own, (" ".join(reasons)
