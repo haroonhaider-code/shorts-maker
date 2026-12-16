@@ -199,7 +199,7 @@ def test_endpoint_and_guard(monkeypatch):
 def test_settings_ui_wiring():
     html = (WEB / "settings.html").read_text(encoding="utf-8")
     assert "khud test karke bata dega" in html
-    assert 'src="keys.js?v=20261216c"' in html
+    assert 'src="keys.js?v=20261216d"' in html
     js = (WEB / "keys.js").read_text(encoding="utf-8")
     assert "Test key" in js
     assert "/api/settings/test-key" in js
