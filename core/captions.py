@@ -38,6 +38,11 @@ import re
 import subprocess
 from pathlib import Path
 
+try:
+    from core import rtl_text as _rtl
+except Exception:  # direct module import (tests)
+    import rtl_text as _rtl
+
 # ASS colours are &HBBGGRR (blue, green, red, reversed from HTML).
 STYLE_PRESETS = {
     "yellow_highlight": {
@@ -388,11 +393,21 @@ def _urdu_pil_font(font_size):
         try:
             from PIL import ImageFont
             folder = fonts_dir()
-            for name in ("NotoNastaliqUrdu-Bold.ttf",
-                         "NotoNastaliqUrdu.ttf"):
+            # No libraqm (Haroon Windows): reshaped presentation
+            # forms need Naskh; Nastaliq lacks them (tofu).
+            names = (("NotoNastaliqUrdu-Bold.ttf",
+                      "NotoNastaliqUrdu.ttf") if _rtl.has_raqm()
+                     else ("NotoNaskhArabic.ttf",
+                           "NotoNastaliqUrdu.ttf"))
+            for name in names:
                 if folder and (folder / name).is_file():
-                    font = ImageFont.truetype(
-                        str(folder / name), size)
+                    if _rtl.has_raqm():
+                        font = ImageFont.truetype(
+                            str(folder / name), size)
+                    else:
+                        font = ImageFont.truetype(
+                            str(folder / name), size,
+                            layout_engine=ImageFont.Layout.BASIC)
                     break
         except Exception:
             font = None
@@ -1009,7 +1024,7 @@ def _urdu_phrases(words, max_words=7):
 
 
 def _pil_word_width(font, word):
-    return float(font.getlength(word))
+    return _rtl.text_width(font, word)
 
 
 def render_urdu_caption_png(phrase, spoken_index, reference,
@@ -1044,10 +1059,10 @@ def render_urdu_caption_png(phrase, spoken_index, reference,
         cx = cursor - wdt / 2
         colour = (255, 215, 0, 255) if idx == spoken_index \
             else (255, 255, 255, 255)
-        draw.text((cx, centre_y), text, font=font, fill=colour,
-                  anchor="mm", direction="rtl", language="ur",
-                  stroke_width=max(1, int(2 * scale)),
-                  stroke_fill=(0, 0, 0, 160))
+        _rtl.draw_text(draw, (cx, centre_y), text, font, colour,
+                       anchor="mm",
+                       stroke_width=max(1, int(2 * scale)),
+                       stroke_fill=(0, 0, 0, 160))
         cursor -= wdt + gap
     ref = " ".join(str(reference or "").split()).strip()
     if ref:
@@ -1058,11 +1073,11 @@ def render_urdu_caption_png(phrase, spoken_index, reference,
             ref_size -= 2
             ref_font = _urdu_pil_font(ref_size)
         if ref_font:
-            draw.text((width / 2, height - 140 * scale), ref,
-                      font=ref_font, fill=(255, 215, 0, 255),
-                      anchor="mm", direction="rtl", language="ur",
-                      stroke_width=max(1, int(2 * scale)),
-                      stroke_fill=(0, 0, 0, 170))
+            _rtl.draw_text(draw, (width / 2, height - 140 * scale),
+                           ref, ref_font, (255, 215, 0, 255),
+                           anchor="mm",
+                           stroke_width=max(1, int(2 * scale)),
+                           stroke_fill=(0, 0, 0, 170))
     return img
 
 
@@ -1189,11 +1204,13 @@ def render_pill_caption_png(phrase, spoken_index, width=1080,
     from PIL import Image, ImageDraw
     scale = width / 1080.0
     texts = [str(w["text"]).strip().lower() for w in phrase]
+    urdu = contains_urdu_script(" ".join(texts))
     size = int(54 * scale)
     while size > 14:
-        font = _pill_font(size)
+        font = _urdu_pil_font(size) if urdu else _pill_font(size)
         pad_x, gap = int(size * 0.55), int(size * 0.28)
-        widths = [font.getlength(t) + pad_x * 2 for t in texts]
+        widths = [_rtl.text_width(font, t) + pad_x * 2
+                  for t in texts]
         total = sum(widths) + gap * (len(texts) - 1)
         if total <= width * 0.88:
             break
@@ -1202,16 +1219,20 @@ def render_pill_caption_png(phrase, spoken_index, width=1080,
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     cy = int(height * centre_y_ratio)
+    order = list(range(len(texts)))
+    if urdu:
+        order.reverse()  # first spoken word rightmost
     x = (width - total) / 2
-    for idx, (text, wdt) in enumerate(zip(texts, widths)):
+    for idx in order:
+        text, wdt = texts[idx], widths[idx]
         active = idx == spoken_index
         fill = (37, 99, 235, 255) if active else (255, 255, 255, 235)
         draw.rounded_rectangle([x, cy - pill_h / 2, x + wdt,
                                 cy + pill_h / 2],
                                radius=pill_h // 2, fill=fill)
-        draw.text((x + wdt / 2, cy), text, font=font,
-                  fill=(255, 255, 255, 255) if active
-                  else (15, 23, 42, 255), anchor="mm")
+        _rtl.draw_text(draw, (x + wdt / 2, cy), text, font,
+                       (255, 255, 255, 255) if active
+                       else (15, 23, 42, 255), anchor="mm")
         x += wdt + gap
     return img
 
