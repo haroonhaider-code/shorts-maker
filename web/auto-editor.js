@@ -103,7 +103,8 @@
       end_card_preset: el("edEndPreset").value,
       colour_filter: el("edFilter").value,
       silence_removal: el("edSilence").checked,
-      hook_effect: el("edHookEffect").value
+      hook_effect: el("edHookEffect").value,
+      blur_text: el("edBlurText").value
     };
   }
   function needClip() {
