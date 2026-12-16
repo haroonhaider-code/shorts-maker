@@ -1539,7 +1539,9 @@ def assemble_material(material_paths, duration, out_path,
             dest = tmp / ("clip%d.mp4" % i)
             # Crop mode: full-bleed 9:16, nothing blurred. Vertical
             # sources are scaled only (reframe_video forces that).
-            reframe_video(src, dest, mode="crop")
+            share = duration / max(1, len(paths)) + 2.0
+            reframe_video(src, dest, mode="crop",
+                          max_seconds=share)
             reframed.append(dest)
         concat_list = tmp / "concat.txt"
         concat_list.write_text(
@@ -1548,17 +1550,30 @@ def assemble_material(material_paths, duration, out_path,
         combined = tmp / "combined.mp4"
         _run([
             "ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
-            "-i", str(concat_list), "-c:v", "libx264", "-pix_fmt",
-            "yuv420p", "-preset", "veryfast", "-an", str(combined),
+            "-i", str(concat_list), "-c:v", "copy",
+            "-an", str(combined),
         ])
         # Loop the combined material so a short clip covers a long
         # voiceover, and trim it to exactly the voiceover length.
-        _run([
-            "ffmpeg", "-y", "-v", "error", "-stream_loop", "-1",
-            "-i", str(combined), "-t", str(duration),
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset",
-            "veryfast", "-an", str(out_path),
-        ])
+        # Fast path: enough material already -> stream copy trim,
+        # no third full re-encode (speed 2026-12-16).
+        try:
+            combined_dur = get_duration(str(combined))
+        except Exception:
+            combined_dur = 0
+        if combined_dur >= duration:
+            _run([
+                "ffmpeg", "-y", "-v", "error", "-i", str(combined),
+                "-t", str(duration), "-c:v", "copy",
+                "-an", str(out_path),
+            ])
+        else:
+            _run([
+                "ffmpeg", "-y", "-v", "error", "-stream_loop", "-1",
+                "-i", str(combined), "-t", str(duration),
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset",
+                "veryfast", "-an", str(out_path),
+            ])
     return str(out_path)
 
 
@@ -1606,7 +1621,7 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
                      scene_weights=None, role_voices=None,
                      voice_style="normal", caption_words_per_line=8,
                      caption_position="bottom", caption_font_size=48,
-                     reference=None):
+                     reference=None, soft_filter=False):
     """Build a 9:16 topic video with voiceover + captions.
 
     topic: the topic string. script: the spoken script (validated).
@@ -1697,26 +1712,31 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
         # core/captions.generate_ass + the FFmpeg ass filter
         # (burn_captions escapes the path the same way).
         if captions_on and words:
-            ass_path = tmp / "captions.ass"
-            ass_path.write_text(
-                captions_module.generate_ass(
-                    words, preset=_preset_for_caption_style(
-                        caption_style),
-                    words_per_line=caption_words_per_line,
-                    position=caption_position,
-                    font_size=caption_font_size,
-                    reference=reference, duration=duration),
-                encoding="utf-8")
             captioned = tmp / "captioned.mp4"
             if captions_module.contains_urdu_script(
                     " ".join(str(w.get("text", "")) for w in words)):
+                # NO generate_ass here: Urdu uses the PIL image
+                # overlay below, and the ASS Urdu layout search
+                # took minutes for a normal hadees script
+                # (Haroon 2026-12-16: very slow, then failed).
                 # PIL image overlay: identical on Windows/VM.
                 # libass+fontsdir is ignored by DirectWrite on
                 # Windows, which made laptop captions giant.
                 captions_module.burn_urdu_captions_image(
                     current, words, captioned,
-                    reference=reference, position=caption_position)
+                    reference=reference, position=caption_position,
+                    soft_filter=soft_filter)
             else:
+                ass_path = tmp / "captions.ass"
+                ass_path.write_text(
+                    captions_module.generate_ass(
+                        words, preset=_preset_for_caption_style(
+                            caption_style),
+                        words_per_line=caption_words_per_line,
+                        position=caption_position,
+                        font_size=caption_font_size,
+                        reference=reference, duration=duration),
+                    encoding="utf-8")
                 captions_module.burn_captions(current, ass_path, captioned)
             current = captioned
         shutil.copy(str(current), out_path)
