@@ -28,7 +28,8 @@ Design notes (read before changing):
 """
 import os
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import (collect_data_files,
+    collect_dynamic_libs, collect_submodules)
 
 block_cipher = None
 
@@ -109,6 +110,12 @@ hiddenimports = [
     "core.voiceover",
     "core.effects",
     "core.endcard",
+    "core.motion",
+    "core.text_blur",
+    "core.rtl_text",
+    "arabic_reshaper",
+    "bidi",
+    *collect_submodules("bidi"),
     "PIL",
     "PIL.Image",
     "PIL.ImageDraw",
@@ -120,7 +127,7 @@ hiddenimports = [
 a = Analysis(
     ["launcher.py"],
     pathex=[os.path.abspath(".")],
-    binaries=[],
+    binaries=collect_dynamic_libs("PIL"),  # libraqm DLL etc.
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
