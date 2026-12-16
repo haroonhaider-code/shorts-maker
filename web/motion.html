@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Maker — Motion</title>
+<meta name="description" content="Script to motion graphics video: numbered cards, kinetic words, saved reference style. Free and local.">
+<link rel="icon" href="favicon.ico?v=20261216h" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261216h">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Same typography as the main page: Outfit for headings/logo,
+     Plus Jakarta Sans for body/UI. Google Fonts is progressive
+     enhancement only — system-ui fallback keeps the page working
+     offline. Only these two font families, nothing else. -->
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=20261216h">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <img src="logo.png?v=20261216h" alt="" width="41" height="40">
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Shorts Maker</span>
+        <span class="brand-tagline">Free, local, no paid API</span>
+      </span>
+      <span class="free-badge">FREE</span>
+    </div>
+    <nav class="page-nav" aria-label="Pages">
+      <a href="/">Dashboard</a>
+      <a href="/main">Main</a>
+      <a href="/download">Download</a>
+      <a href="/create">Create</a>
+      <a href="/islamic">Islamic</a>
+      <a href="/doodle">Doodle</a>
+      <a href="/editor">Editor</a>
+      <a href="/auto-editor">Auto Editor</a>
+      <a href="/motion" class="current" aria-current="page">Motion</a>
+      <a href="/batch">Batch</a>
+      <a href="/crop">Crop</a>
+      <a href="/history">History</a>
+      <a href="/settings">Settings</a>
+      <a href="/user-guide.pdf" target="_blank" rel="noopener">User Guide</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+  <div class="page-intro"><h1>Motion</h1>
+  <p class="hero-sub">Script likho, motion graphics video banegi: numbered cards ya bare kinetic lafz, lafz ek ek karke. Reference video/image ka style save karke har video mein wahi style use karo.</p></div>
+
+  <section class="card"><h2>1. Reference style (optional)</h2>
+    <div class="field"><label for="refFile">Reference image ya clip</label>
+    <input type="file" id="refFile" accept="image/*,video/*">
+    <p class="hint">Is ke rang nikal kar style save ho jayega, phir har Motion video mein use hoga.</p></div>
+    <div class="field"><label for="refName">Style ka naam</label>
+    <input type="text" id="refName" placeholder="Mera style"></div>
+    <button type="button" class="btn" id="refBtn">Save style from reference</button>
+    <div class="status-box" id="refStatus" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card"><h2>2. Script and template</h2>
+    <div class="field"><label for="motionTitle">Title (upar chota likha aayega)</label>
+    <input type="text" id="motionTitle" placeholder="5 Tools"></div>
+    <div class="field"><label for="motionScript">Script, har line ek scene</label>
+    <textarea id="motionScript" rows="7" placeholder="FFmpeg video kaat-ta hai&#10;Whisper caption timing deta hai&#10;Style save karo, har video waisi banao"></textarea></div>
+    <div class="field"><label for="motionTemplate">Template</label>
+    <select id="motionTemplate">
+      <option value="numbered_cards">Numbered cards 01-05</option>
+      <option value="kinetic_headline">Kinetic headline, bare lafz</option>
+    </select></div>
+    <div class="field"><label for="motionStyle">Saved style</label>
+    <select id="motionStyle"></select></div>
+    <div class="field"><label><input type="checkbox" id="motionVoice"> Voiceover bhi lagao (free, internet chahiye)</label></div>
+    <div class="field"><label for="motionVoiceName">Voice</label>
+    <select id="motionVoiceName">
+      <option value="en-US-AriaNeural">English Woman</option>
+      <option value="en-US-ChristopherNeural">English Man</option>
+      <option value="ur-PK-AsadNeural">Urdu Man</option>
+      <option value="ur-PK-UzmaNeural">Urdu Woman</option>
+    </select></div>
+    <button type="button" class="btn btn-primary" id="motionBtn">Make Motion Video</button>
+    <div class="progress-wrap" id="motionProgressWrap" hidden>
+      <div class="progress-track"><div class="progress-fill" id="motionProgressFill"></div></div>
+      <p class="progress-stage" id="motionProgressStage"></p></div>
+    <div class="status-box" id="motionStatus" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card" id="motionResult" hidden><h2>3. Your video</h2>
+    <video id="motionVideo" controls playsinline></video>
+    <p class="download-links"><a id="motionDownload" href="#" download>Download motion video</a></p>
+  </section>
+
+  <footer class="card footer-card">
+    <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261216h" alt="" width="31" height="30"> Developed by Haroon Haider · v2026.12.16h</span>
+    <span class="footer-right">Free, local, v1.0 M1</span>
+  </footer>
+</main>
+<script src="motion.js?v=20261216h"></script>
+<script src="state.js?v=20261216h"></script>
+<script src="sidebar.js?v=20261216h"></script>
+</body>
+</html>
