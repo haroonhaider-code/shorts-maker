@@ -41,3 +41,10 @@ def test_pill_caption_no_overflow():
     img=render_pill_caption_png(words,1,540,960)
     bbox=img.getbbox()
     assert bbox[0] >= 540*0.04 and bbox[2] <= 540*0.96
+
+def test_auto_editor_page():
+    html=open("web/auto-editor.html").read()
+    assert "Auto Editor" in html and "edSilence\" checked" in html
+    assert "/auto-editor" in open("web/index.html").read()
+    assert "auto-editor" in open("web/sidebar.js").read()
+    assert '"/auto-editor"' in open("server.py").read()
