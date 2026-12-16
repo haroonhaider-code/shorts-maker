@@ -36,7 +36,8 @@ current value for that field.
 PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok",
              "Facebook Reels"]
 CLIP_DURATIONS = ["15 seconds", "30 seconds", "60 seconds",
-                  "90 seconds", "Custom"]
+                  "90 seconds", "120 seconds (2 minutes)",
+                  "180 seconds (3 minutes)", "Custom"]
 CAPTION_STYLES = ["yellow highlight", "white", "green",
                   "pink highlight", "orange highlight",
                   "blue highlight", "cyan highlight",
