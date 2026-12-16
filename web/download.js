@@ -233,7 +233,7 @@
         var row = el("qualityRow");
         row.innerHTML = "";
         (data.options || [{ choice: "best",
-          label: "MP4 - Best quality" }]).forEach(function (opt) {
+          label: "MP4 - Best quality (video + audio)" }]).forEach(function (opt) {
           var btn = document.createElement("button");
           btn.type = "button";
           btn.className = "btn btn-primary quality-btn";
@@ -269,7 +269,7 @@
         var btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn btn-primary quality-btn";
-        btn.textContent = "Download MP4 - Best quality";
+        btn.textContent = "Download MP4 - Best quality (video + audio)";
         btn.addEventListener("click", function () {
           runDownload("best");
         });
