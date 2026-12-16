@@ -16,6 +16,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+try:
+    from core import rtl_text as _rtl
+except Exception:
+    import rtl_text as _rtl
+
 TEMPLATES = ("numbered_cards", "kinetic_headline")
 W, H = 1080, 1920
 DEFAULT_STYLE = {"id": "default", "name": "Shorts Maker Navy",
@@ -27,8 +32,10 @@ _FONT = Path(__file__).resolve().parent.parent / "assets" / "fonts" \
 _cache = {}
 
 
-def _font(size):
+def _font(size, text=""):
     size = int(max(14, size))
+    if _rtl.contains_rtl(text):
+        return _rtl.urdu_font(size)
     if size not in _cache:
         try:
             _cache[size] = ImageFont.truetype(str(_FONT), size)
@@ -115,7 +122,7 @@ def _wrap(draw, words, font, max_w):
     rows, cur = [], []
     for w in words:
         trial = " ".join(cur + [w])
-        if cur and draw.textlength(trial, font=font) > max_w:
+        if cur and _rtl.text_width(font, trial) > max_w:
             rows.append(cur)
             cur = [w]
         else:
@@ -134,8 +141,8 @@ def render_frame(title, scenes, idx, shown, template, style):
     # subtle glow band + top eyebrow
     d.rectangle([0, 0, W, 14], fill=accent)
     if title:
-        d.text((70, 80), str(title)[:48].upper(), font=_font(40),
-               fill=accent2)
+        _rtl.draw_text(d, (70, 80), str(title)[:48].upper(),
+                       _font(40, title), accent2, anchor="la")
     words = scenes[idx].split()
     shown = max(1, min(shown, len(words)))
     if template == "numbered_cards":
@@ -143,7 +150,7 @@ def render_frame(title, scenes, idx, shown, template, style):
         for i, scene in enumerate(scenes):
             active = i == idx
             _sw = scene.split()[:shown] if active else scene.split()
-            _rows = _wrap(d, _sw, _font(52 if active else 42), W - 340)
+            _rows = _wrap(d, _sw, _font(52 if active else 42, scene), W - 340)
             card_h = max(120, 40 + 66 * min(2, len(_rows)))
             fill = (255, 255, 255) if active else (22, 48, 92)
             d.rounded_rectangle([70, y, W - 70, y + card_h], 36,
@@ -156,29 +163,31 @@ def render_frame(title, scenes, idx, shown, template, style):
             rows = _rows
             ty = y + 34
             for row in rows[:2]:
-                d.text((220, ty), " ".join(row),
-                       font=_font(52 if active else 42),
-                       fill=(11, 42, 91) if active else text)
+                _rtl.draw_text(
+                    d, (220, ty), " ".join(row),
+                    _font(52 if active else 42, scene),
+                    (11, 42, 91) if active else text, anchor="la")
                 ty += 66
             y += card_h + 34
             if y > H - 420:
                 break
     else:  # kinetic_headline: big words, last shown in accent pill
-        rows = _wrap(d, words[:shown], _font(96), W - 160)
+        rows = _wrap(d, words[:shown], _font(96, scenes[idx]), W - 160)
         y = 620
         for r, row in enumerate(rows[:5]):
             x = 80
             for w in row:
                 is_last = (r == len(rows[:5]) - 1 and w == row[-1]
                            and shown < len(words) + 1)
-                ww = d.textlength(w, font=_font(96))
+                ww = _rtl.text_width(_font(96, w), w)
                 if is_last and shown <= len(words):
                     d.rounded_rectangle([x - 18, y - 8, x + ww + 18,
                                          y + 118], 28, fill=accent)
-                    d.text((x, y), w, font=_font(96),
-                           fill=(255, 255, 255))
+                    _rtl.draw_text(d, (x, y), w, _font(96, w),
+                                   (255, 255, 255), anchor="la")
                 else:
-                    d.text((x, y), w, font=_font(96), fill=text)
+                    _rtl.draw_text(d, (x, y), w, _font(96, w), text,
+                                   anchor="la")
                 x += ww + 34
             y += 140
         d.text((70, 300), "%02d / %02d" % (idx + 1, len(scenes)),
@@ -186,13 +195,13 @@ def render_frame(title, scenes, idx, shown, template, style):
     # pill karaoke caption near lower third (safe area)
     cap = " ".join(words[max(0, shown - 4):shown])
     if cap:
-        f = _font(46)
-        cw = min(W - 140, d.textlength(cap, font=f) + 70)
+        f = _font(46, cap)
+        cw = min(W - 140, _rtl.text_width(f, cap) + 70)
         x0 = (W - cw) / 2
         d.rounded_rectangle([x0, H - 360, x0 + cw, H - 258], 50,
                             fill=(0, 0, 0))
-        d.text(((W - d.textlength(cap, font=f)) / 2, H - 338), cap,
-               font=f, fill=text)
+        _rtl.draw_text(d, (W / 2, H - 308), cap, f, text,
+                       anchor="mm")
     return img
 
 
