@@ -32,7 +32,7 @@ def test_ui_wiring():
     ed=open("web/editor.html").read(); cr=open("web/create.html").read()
     assert "edSilence" in ed and "edHookEffect" in ed
     assert "imageStyle" in cr and "Cinematic" in cr
-    assert "v2026.12.16c" in ed
+    assert "v2026.12.16d" in ed
 
 def test_pill_caption_no_overflow():
     from core.captions import render_pill_caption_png, STYLE_PRESETS
@@ -67,3 +67,26 @@ def test_all_pages_no_cache():
     src=open("server.py").read()
     for route in ('"/main"','"/editor"','"/auto-editor"','"/settings"'):
         assert route in src.split("Cache-Control")[0].rsplit("if path in",1)[1]
+
+def test_urdu_ass_layout_cached_fast():
+    # Regression 2026-12-16: Islamic generate very slow/failed.
+    # generate_ass Urdu layout must use cached word metrics.
+    import time
+    from core import captions as C
+    script=("ایک ہی عمل کسی کو جنت اور کسی کو جہنم تک لے جا سکتا ہے۔ "
+            "فرق صرف نیت کا ہوتا ہے۔ نبی صلی اللہ علیہ وسلم نے فرمایا "
+            "اعمال کا دارومدار نیتوں پر ہے۔")
+    words=[{"text":w,"start":i*0.5,"end":i*0.5+0.45}
+           for i,w in enumerate(script.split())]
+    t=time.time()
+    ass=C.generate_ass(words,preset="yellow_highlight",words_per_line=7,
+                       position="middle",font_size=58,
+                       reference="صحیح بخاری، حدیث نمبر 1",duration=20)
+    assert time.time()-t < 20
+    assert "Dialogue:" in ass
+
+def test_topic_video_skips_ass_for_urdu():
+    src=open("core/topic_video.py").read()
+    urdu=src.index("contains_urdu_script")
+    branch=src[urdu:src.index("else:",urdu)]
+    assert "captions_module.generate_ass" not in branch
