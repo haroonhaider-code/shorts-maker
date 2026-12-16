@@ -19,6 +19,11 @@ import math
 import os
 import shutil
 import subprocess
+
+try:
+    from core import rtl_text as _rtl
+except Exception:
+    import rtl_text as _rtl
 import uuid
 from pathlib import Path
 
@@ -252,7 +257,9 @@ def _font(size, urdu=False):
     candidates = []
     if urdu:
         bundled = (Path(__file__).resolve().parents[1] / "assets"
-                   / "fonts" / "NotoNastaliqUrdu.ttf")
+                   / "fonts" / ("NotoNastaliqUrdu.ttf"
+                                if _rtl.has_raqm()
+                                else "NotoNaskhArabic.ttf"))
         candidates.append(str(bundled))
     candidates += [
         r"C:\Windows\Fonts\arialbd.ttf",
@@ -340,10 +347,11 @@ def _render_card(video_path, out_path, width, height, clip_duration,
                 overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
                 draw = ImageDraw.Draw(overlay)
                 fill = (255, 255, 255, int(255 * alpha))
-                draw.text((centre_x, text_y), text, font=font,
-                          fill=fill, anchor="mm",
-                          stroke_width=max(1, font_size // 18),
-                          stroke_fill=(0, 0, 0, int(200 * alpha)))
+                _rtl.draw_text(draw, (centre_x, text_y), text, font,
+                               fill, anchor="mm",
+                               stroke_width=max(1, font_size // 18),
+                               stroke_fill=(0, 0, 0,
+                                            int(200 * alpha)))
                 frame = Image.alpha_composite(
                     frame.convert("RGBA"), overlay).convert("RGB")
             proc.stdin.write(frame.tobytes())
