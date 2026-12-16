@@ -29,3 +29,12 @@ def test_server_defers_captions_until_after_silence():
     assert "remove_silences_with_map" in src
     assert "_burn_captions_remapped" in src
     assert "caption timing may shift" not in src
+
+def test_youtube_download_no_login_clients():
+    clients = [c[0] for c in app._YOUTUBE_PLAYER_CLIENTS if c]
+    for name in ("tv", "web_embedded", "mweb", "android_vr"):
+        assert name in clients
+    msg = app._plain_download_reason(
+        "YouTube", Exception("Sign in to confirm you are not a bot"))
+    assert "Login ki zaroorat nahi" in msg
+    assert "cookies" not in open("app.py", encoding="utf-8").read().lower().split("cookiesfrombrowser")[0][-200:]
