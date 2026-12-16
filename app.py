@@ -300,7 +300,9 @@ CAPTION_STYLE_MAP = {
 PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok",
              "Facebook Reels"]
 CLIP_DURATIONS = ["15 seconds", "30 seconds", "60 seconds",
-                  "90 seconds", "Custom"]
+                  "90 seconds", "120 seconds (2 minutes)",
+                  "180 seconds (3 minutes)", "Custom"]
+MAX_CLIP_SECONDS = 300
 # Video sizes (Haroon 2026-12-09): 9:16 is the ASPECT RATIO for
 # Reels, not the frame rate (frame rate is 30 fps). Facebook Page
 # Reels use the same 9:16, Page feed video uses 16:9 or 1:1.
@@ -311,32 +313,19 @@ VIDEO_SIZES = {
     "1:1 Square - 1080x1080": (1080, 1080),
     "4:5 Portrait - 1080x1350": (1080, 1350),
 }
-# Platform first (Haroon 2026-12-09): the user selects the platform
-# BEFORE uploading, and the video is edited for that platform.
-# YouTube Shorts allows up to 60 seconds, Facebook / Instagram Reels
-# and TikTok allow up to 90 seconds in this tool.
+# Platform first (Haroon 2026-12-09): platform select pehle.
+# Haroon 2026-12-16: 3 minute clip chahiye, is liye har platform
+# par presets 180s (3 min) tak aur Custom 5-300s (5 min) tak.
 PLATFORM_RULES = {
-    "YouTube Shorts": {
-        "max_seconds": 60,
-        "durations": ["15 seconds", "30 seconds", "60 seconds", "Custom"],
-        "note": "YouTube Shorts: 9:16, 1080x1920, up to 60 seconds."},
-    "Instagram Reels": {
-        "max_seconds": 90,
-        "durations": ["15 seconds", "30 seconds", "60 seconds",
-                      "90 seconds", "Custom"],
-        "note": "Instagram Reels: 9:16, 1080x1920, up to 90 seconds."},
-    "TikTok": {
-        "max_seconds": 90,
-        "durations": ["15 seconds", "30 seconds", "60 seconds",
-                      "90 seconds", "Custom"],
-        "note": "TikTok: 9:16, 1080x1920, up to 90 seconds."},
-    "Facebook Reels": {
-        "max_seconds": 90,
-        "durations": ["15 seconds", "30 seconds", "60 seconds",
-                      "90 seconds", "Custom"],
-        "note": "Facebook Reels: 9:16, 1080x1920, up to 90 seconds. "
-                "Safe zone: text in top 70% and centre."},
+    name: {
+        "max_seconds": MAX_CLIP_SECONDS,
+        "durations": list(CLIP_DURATIONS),
+        "note": "%s: 9:16, 1080x1920, clips up to 300 seconds "
+                "(5 minutes). 180 seconds = 3 minutes." % name}
+    for name in PLATFORMS
 }
+PLATFORM_RULES["Facebook Reels"]["note"] += (
+    " Safe zone: text in top 70% and centre.")
 
 
 def platform_durations(platform):
@@ -1165,7 +1154,7 @@ def export_clip(video_path, clip, out_path, captions_on, words,
         try:
             preset = CAPTION_STYLE_MAP.get(str(caption_style or "").strip().lower(),
                                            "yellow_highlight")
-            clip_words = [{"start": float(w["start"]) - float(clip["start"]),
+            clip_words = [{"start": max(0.0, float(w["start"]) - float(clip["start"])),
                            "end": float(w["end"]) - float(clip["start"]),
                            "text": str(w["text"])}
                           for w in words
@@ -1256,7 +1245,7 @@ def export_clip(video_path, clip, out_path, captions_on, words,
         raise ValueError("Export failed. Try again with a different video.")
     if captions_on and words and core_captions is not None and \
             CAPTION_STYLE_MAP.get(str(caption_style or "").strip().lower()) == "pill":
-        clip_words = [{"start": float(w["start"]) - start,
+        clip_words = [{"start": max(0.0, float(w["start"]) - start),
                        "end": float(w["end"]) - start,
                        "text": str(w["text"])} for w in words
                       if float(w["end"]) > start and float(w["start"]) < end]
@@ -1965,6 +1954,17 @@ def _fmt_time(seconds):
 TRANSCRIBE_TIME_FACTOR = {"tiny": 0.08, "base": 0.18, "small": 0.45}
 
 
+def parse_clip_duration(clip_duration, custom_duration=None):
+    """Preset/Custom label -> seconds float, ya None agar Custom khaali.
+    '180 seconds (3 minutes)' jaisay label se pehla number leta hai."""
+    if str(clip_duration or "").strip().lower() == "custom":
+        if custom_duration is None or str(custom_duration).strip() == "":
+            return None
+        return float(custom_duration)
+    m = re.search(r"(\d+(?:\.\d+)?)", str(clip_duration or ""))
+    return float(m.group(1)) if m else 30.0
+
+
 def estimate_time(video_file, transcribe_model, skip_transcription,
                   clip_duration="30 seconds", custom_duration=None):
     """Completion estimate line, so the user knows when it will finish.
@@ -1985,18 +1985,9 @@ def estimate_time(video_file, transcribe_model, skip_transcription,
         model_size = resolve_model_size(transcribe_model, duration)
         factor = TRANSCRIBE_TIME_FACTOR.get(model_size, 0.55)
         transcribe_sec = int(duration * factor) + 10
-    if clip_duration == "15 seconds":
-        clip_len = 15.0
-    elif clip_duration == "60 seconds":
-        clip_len = 60.0
-    elif clip_duration == "90 seconds":
-        clip_len = 90.0
-    elif clip_duration == "Custom":
-        try:
-            clip_len = float(custom_duration or 30)
-        except Exception:
-            clip_len = 30.0
-    else:
+    try:
+        clip_len = parse_clip_duration(clip_duration, custom_duration) or 30.0
+    except Exception:
         clip_len = 30.0
     export_sec = int(clip_len) + 5
     total = transcribe_sec + export_sec
@@ -2035,8 +2026,8 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       skip_transcription=False,
                       progress=_DEFAULT_PROGRESS):
     """Step 1: get the video, probe it, transcribe once and cache, score.
-    Clip duration: 15, 30, 60 or 90 seconds, or Custom (5-90 seconds).
-    90 seconds is for Facebook Reels and TikTok, not YouTube Shorts.
+    Clip duration: 15-180 seconds presets, or Custom (5-300 seconds).
+    180 seconds = 3 minutes.
     Platform is selected FIRST, before upload, and the clip is cut
     for that platform. Transcription is the slow step on CPU: tiny
     is ~4x faster than small, small is best for Urdu. Skip
@@ -2047,29 +2038,24 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
     started = time.time()
     state = {"video": None, "words": [], "candidates": [], "transcript": ""}
     try:
-        if clip_duration == "15 seconds":
-            clip_len = 15.0
-        elif clip_duration == "60 seconds":
-            clip_len = 60.0
-        elif clip_duration == "90 seconds":
-            clip_len = 90.0
-        elif clip_duration == "Custom":
-            if custom_duration is None or str(custom_duration).strip() == "":
-                return (state, "Error: Custom duration chosen, "
-                        "please enter seconds (5 to 90).",
-                        [], "", None, "Enter custom duration first.")
-            clip_len = float(custom_duration)
-            if clip_len < 5 or clip_len > 90:
-                return (state, "Error: Custom duration must be "
-                        "5 to 90 seconds.", [], "", None,
-                        "Custom duration must be 5 to 90 seconds.")
-        else:
-            clip_len = 30.0
+        try:
+            clip_len = parse_clip_duration(clip_duration, custom_duration)
+        except (TypeError, ValueError):
+            clip_len = -1
+        if clip_len is None:
+            return (state, "Error: Custom duration chosen, "
+                    "please enter seconds (5 to 300, "
+                    "180 = 3 minutes).",
+                    [], "", None, "Enter custom duration first.")
+        if clip_len < 5 or clip_len > MAX_CLIP_SECONDS:
+            return (state, "Error: Custom duration must be "
+                    "5 to 300 seconds (180 = 3 minutes).",
+                    [], "", None,
+                    "Custom duration must be 5 to 300 seconds.")
         rule = PLATFORM_RULES.get(platform)
         if rule is not None and clip_len > rule["max_seconds"]:
             return (state, "Error: %s allows up to %d seconds. "
-                    "90 seconds is for Facebook Reels and TikTok. "
-                    "Select Facebook Reels first, or choose %d seconds."
+                    "Choose %d seconds or less."
                     % (platform, rule["max_seconds"],
                        rule["max_seconds"]),
                     [], "", None,
@@ -2457,7 +2443,7 @@ def _burn_preview_captions(path, clip, words, caption_style,
     """
     if core_captions is None or not words:
         return
-    clip_words = [{"start": float(w["start"]) - float(clip["start"]),
+    clip_words = [{"start": max(0.0, float(w["start"]) - float(clip["start"])),
                    "end": float(w["end"]) - float(clip["start"]),
                    "text": str(w["text"])}
                   for w in words
@@ -3256,10 +3242,10 @@ def build_demo():
                     # Textbox, not Number: Gradio 6 renders Number with
                     # value=None as 0 (seen in Haroon's screenshot).
                     custom_duration = gr.Textbox(
-                        label="Custom duration in seconds (5 to 90)",
-                        placeholder="e.g. 45", interactive=False,
+                        label="Custom duration in seconds (5 to 300, 180 = 3 minutes)",
+                        placeholder="e.g. 180 for 3 minutes", interactive=False,
                         info="Only used when Clip duration is Custom. "
-                             "90 seconds is for Facebook Reels and TikTok.")
+                             "180 seconds = 3 minutes, max 300 seconds.")
                 find_btn = gr.Button("Find Hooks", variant="primary")
                 status = gr.Textbox(label="Status", lines=3, interactive=False)
 
