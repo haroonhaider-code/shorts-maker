@@ -1,0 +1,35 @@
+import sys; sys.path.insert(0, ".")
+from core.effects import parse_silences, plan_silence_removal, hook_effect_filter, HOOK_EFFECTS
+from core.captions import generate_ass, STYLE_PRESETS
+from core.topic_video import IMAGE_STYLE_PRESETS, apply_image_style, build_image_prompts
+
+def test_silence_parse_and_plan():
+    err = "silence_start: 2.0\nsilence_end: 4.0 | silence_duration: 2\n"
+    assert parse_silences(err) == [(2.0, 4.0)]
+    keeps = plan_silence_removal(10.0, [(2.0, 4.0)])
+    assert keeps[0][0] == 0.0 and keeps[-1][1] == 10.0
+    assert sum(e-s for s,e in keeps) < 8.5
+
+def test_hook_effects():
+    for fx in HOOK_EFFECTS[1:]:
+        assert hook_effect_filter(fx, 1080, 1920)
+    assert hook_effect_filter("none", 1080, 1920) == ""
+
+def test_punchy_caption():
+    words=[{"text":w,"start":i*0.4,"end":i*0.4+0.35} for i,w in enumerate("this is a very big caption test".split())]
+    ass=generate_ass(words, preset="punchy")
+    assert "THIS" in ass and ",76," in ass
+    assert ass.count("Dialogue:") >= 3  # 3 words per line
+
+def test_image_styles():
+    assert len(IMAGE_STYLE_PRESETS) >= 20
+    out=apply_image_style(["A scene."],"dark_moody")
+    assert "dark moody" in out[0]
+    scenes,prompts,_=build_image_prompts("sabr","Sabr is strength. Allah is with patient.","", "", style="islamic_nature")
+    assert prompts and "Islamic" in prompts[0]
+
+def test_ui_wiring():
+    ed=open("web/editor.html").read(); cr=open("web/create.html").read()
+    assert "edSilence" in ed and "edHookEffect" in ed
+    assert "imageStyle" in cr and "Cinematic" in cr
+    assert "v2026.12.16b" in ed
