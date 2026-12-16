@@ -20,7 +20,7 @@ def test_editor_page_wiring():
                    "edFilter", "edJumpCuts", "edCaptionsOn",
                    "edTranscribeBtn", "edMusic", "edMemeTick",
                    "edEndCard", "edPreviewBtn", "edExportBtn",
-                   "editor.js?v=20261216e"):
+                   "editor.js?v=20261216f"):
         assert marker in html, marker
     for page in ("index.html", "main.html", "download.html",
                  "create.html", "islamic.html", "doodle.html",
