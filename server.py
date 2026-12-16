@@ -45,6 +45,7 @@ from core import crop as crop_module  # noqa: E402
 from core import doodle as doodle_module  # noqa: E402
 from core import effects as effects_module  # noqa: E402
 from core import endcard as endcard_module  # noqa: E402
+from core import motion as motion_module  # noqa: E402
 from core import music as music_module  # noqa: E402
 from core import quran as quran_module  # noqa: E402
 from core import settings as settings_module  # noqa: E402
@@ -1243,7 +1244,7 @@ async def _local_only_guard(request: Request, call_next):
     # ?v= version in the HTML links is the second line of defence.
     path = request.url.path
     if path in ("/", "/main", "/batch", "/create", "/islamic", "/doodle",
-                "/editor", "/auto-editor", "/settings", "/history",
+                "/editor", "/auto-editor", "/motion", "/settings", "/history",
                 "/crop", "/download") or path.endswith(
                     (".html", ".css", ".js")):
         response.headers["Cache-Control"] = "no-cache"
@@ -3802,6 +3803,101 @@ def auto_editor_page():
     if page.is_file():
         return FileResponse(str(page), media_type="text/html")
     return PlainTextResponse("Auto Editor page not built yet.", status_code=200)
+
+
+# --- Motion page (Haroon 2026-12-16, reel-inspired): numbered
+# cards / kinetic headline scenes + saved reference style presets.
+MOTION_STYLES_PATH = STORAGE_DIR / "motion_styles.json"
+
+
+@app.get("/api/motion/styles")
+def motion_styles():
+    return {"styles": motion_module.load_styles(MOTION_STYLES_PATH),
+            "templates": list(motion_module.TEMPLATES)}
+
+
+@app.post("/api/motion/reference")
+def motion_reference(file: UploadFile = File(...),
+                     name: str = Form("My style"),
+                     caption_style: str = Form("pill"),
+                     sec_per_word: float = Form(0.42)):
+    """Reference image/clip -> palette -> saved named style preset."""
+    if not file.filename:
+        return JSONResponse(status_code=400, content={
+            "error": "Reference image ya clip choose karo."})
+    saved = _save_upload(file, UPLOADS_DIR)
+    img_path = saved
+    if Path(saved).suffix.lower() not in (".png", ".jpg", ".jpeg",
+                                          ".webp", ".bmp"):
+        frame = str(UPLOADS_DIR / ("ref_%s.png" % _new_token()[:8]))
+        proc = subprocess.run(
+            ["ffmpeg", "-y", "-ss", "1", "-i", saved, "-frames:v", "1",
+             frame], capture_output=True, text=True, timeout=120)
+        if proc.returncode != 0 or not Path(frame).is_file():
+            return JSONResponse(status_code=400, content={
+                "error": "Is file se style nahi nikla. Image ya "
+                         "video clip do."})
+        img_path = frame
+    try:
+        palette = motion_module.extract_palette(img_path)
+    except Exception:  # noqa: BLE001
+        return JSONResponse(status_code=400, content={
+            "error": "Is file se style nahi nikla. Image ya video "
+                     "clip do."})
+    style = motion_module.style_from_palette(
+        name, palette, caption_style, sec_per_word)
+    motion_module.save_style(MOTION_STYLES_PATH, style)
+    return {"style": style, "palette": palette,
+            "status": "Style save ho gaya: " + style["name"]}
+
+
+class MotionExportRequest(BaseModel):
+    title: str = ""
+    script: str = ""
+    template: str = "numbered_cards"
+    style_id: str = "default"
+    voice: bool = False
+    voice_name: str = "en-US-AriaNeural"
+
+
+@app.post("/api/motion/export", status_code=202)
+def motion_export(body: MotionExportRequest):
+    scenes = motion_module.split_scenes(body.script)
+    if not scenes:
+        return JSONResponse(status_code=400, content={
+            "error": "Script likho pehle, har line ek scene."})
+    styles = {s["id"]: s for s in
+              motion_module.load_styles(MOTION_STYLES_PATH)}
+    style = styles.get(body.style_id, motion_module.DEFAULT_STYLE)
+    out_dir = STORAGE_DIR / "outputs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / ("motion_%s.mp4" % _new_token()[:8])
+
+    def work(_set):
+        audio = None
+        if body.voice:
+            import asyncio
+            _set(0.05, "Generating voiceover (free Edge TTS)...")
+            audio = str(out_dir / ("motion_voice_%s.mp3"
+                                   % _new_token()[:8]))
+            asyncio.run(voiceover_module.generate_voiceover(
+                " ".join(scenes), body.voice_name, audio))
+        motion_module.export_motion(
+            body.title, body.script, body.template, style, out_path,
+            audio_path=audio,
+            progress=lambda p, stage: _set(p, stage))
+        return {"video_url": _media_url(str(out_path)),
+                "status": "Motion video ready. Download it below."}
+    return _start_job(work)
+
+
+@app.get("/motion")
+def motion_page():
+    page = WEB_DIR / "motion.html"
+    if page.is_file():
+        return FileResponse(str(page), media_type="text/html")
+    return PlainTextResponse("Motion page not built yet.",
+                             status_code=200)
 
 
 @app.get("/doodle")
