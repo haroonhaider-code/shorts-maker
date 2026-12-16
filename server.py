@@ -693,6 +693,9 @@ _SAFE_TOPIC_ERRORS = {
 }
 _SAFE_TOPIC_PREFIXES = (
     "Voiceover failed",
+    "Voiceover could not connect",
+    "The free voice service refused",
+    "No audio came back",
     "Script is too",
     "Unknown voice",
     "No material",
@@ -742,7 +745,17 @@ def _safe_topic_error(exc, stage=""):
     if stage and plain != "Topic video failed. Try again.":
         return "%s Step: %s" % (plain, stage)
     if stage:
-        return "Topic video failed at this step: %s Dobara try karo, ya apni background clip upload karke dekho." % stage
+        low = stage.lower()
+        if "voiceover" in low:
+            advice = ("Internet check karo, laptop ki date/time "
+                      "automatic rakho, phir dobara try karo.")
+        elif "stock" in low or "material" in low:
+            advice = ("Dobara try karo, ya apni background clip "
+                      "upload karke dekho.")
+        else:
+            advice = "Dobara try karo."
+        return "Topic video failed at this step: %s %s" % (
+            stage, advice)
     return plain
 
 
