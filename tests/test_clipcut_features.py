@@ -32,7 +32,7 @@ def test_ui_wiring():
     ed=open("web/editor.html").read(); cr=open("web/create.html").read()
     assert "edSilence" in ed and "edHookEffect" in ed
     assert "imageStyle" in cr and "Cinematic" in cr
-    assert "v2026.12.16b" in ed
+    assert "v2026.12.16c" in ed
 
 def test_pill_caption_no_overflow():
     from core.captions import render_pill_caption_png, STYLE_PRESETS
@@ -48,3 +48,22 @@ def test_auto_editor_page():
     assert "/auto-editor" in open("web/index.html").read()
     assert "auto-editor" in open("web/sidebar.js").read()
     assert '"/auto-editor"' in open("server.py").read()
+
+def test_glitch_filter_actually_runs():
+    # Regression 2026-12-16 testing round: rgbashift int options
+    # rejected expression values, glitch preview/export failed.
+    import shutil, subprocess, tempfile, os
+    from core.effects import apply_hook_effect
+    with tempfile.TemporaryDirectory() as td:
+        src=os.path.join(td,"c.mp4")
+        subprocess.run(["ffmpeg","-y","-v","error","-f","lavfi",
+          "-i","color=c=blue:s=360x640:r=30:d=2","-f","lavfi",
+          "-i","sine=frequency=440","-shortest","-c:v","libx264",
+          "-pix_fmt","yuv420p","-c:a","aac",src],check=True)
+        assert apply_hook_effect(src,"glitch") is True
+        assert os.path.getsize(src)>0
+
+def test_all_pages_no_cache():
+    src=open("server.py").read()
+    for route in ('"/main"','"/editor"','"/auto-editor"','"/settings"'):
+        assert route in src.split("Cache-Control")[0].rsplit("if path in",1)[1]
