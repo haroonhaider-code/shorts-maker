@@ -21,6 +21,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+try:
+    from core import rtl_text as _rtl
+except Exception:
+    import rtl_text as _rtl
+
 TEMPLATES = ("doodle_paper", "blob_shayari", "kinetic_type",
              "couple_cartoon", "typography_collage")
 POSES = ("happy", "love", "angry", "sad", "cool", "flower",
@@ -40,8 +45,10 @@ _FONT_CANDIDATES = (
 _font_cache = {}
 
 
-def _font(size):
+def _font(size, text=""):
     size = int(max(12, size))
+    if _rtl.contains_rtl(text):
+        return _rtl.urdu_font(size)
     if size not in _font_cache:
         loaded = None
         for path in _FONT_CANDIDATES:
@@ -345,7 +352,7 @@ def _wrap(draw, words, font, max_w):
     rows, row = [], []
     for word in words:
         trial = row + [word]
-        if row and draw.textlength(" ".join(trial), font=font) > max_w:
+        if row and _rtl.text_width(font, " ".join(trial)) > max_w:
             rows.append(row)
             row = [word]
         else:
@@ -359,7 +366,7 @@ def _fit_font(draw, words, max_w, start, min_size=34):
     size = start
     while size > min_size:
         font = _font(size)
-        if all(draw.textlength(w, font=font) <= max_w
+        if all(_rtl.text_width(font, w) <= max_w
                for w in words):
             return font, size
         size -= 8
@@ -373,14 +380,18 @@ def _draw_words(draw, visible, cx, y, max_w, base, colours,
     if not visible:
         return y
     font, size = _fit_font(draw, visible, max_w, base)
+    if _rtl.contains_rtl(" ".join(visible)):
+        font = _rtl.urdu_font(size)
     rows = _wrap(draw, visible, font, max_w)
+    if _rtl.contains_rtl(" ".join(visible)):
+        rows = [list(reversed(r)) for r in rows]
     idx = 0
     for row in rows:
         widths = []
         for word in row:
             scale = key_scale if idx == key_index else 1.0
-            widths.append(draw.textlength(
-                word, font=_font(size * scale)))
+            widths.append(_rtl.text_width(
+                _font(size * scale, word), word))
             idx += 1
         total = sum(widths) + size * .35 * (len(row) - 1)
         x = cx - total / 2 if align_center else cx
@@ -390,13 +401,14 @@ def _draw_words(draw, visible, cx, y, max_w, base, colours,
         for j, word in enumerate(row):
             gi = idx - len(row) + j
             scale = key_scale if gi == key_index else 1.0
-            f = _font(size * scale)
+            f = _font(size * scale, word)
             colour = colours[gi % len(colours)]
             wy = y + (row_h - size * scale) * .8
             if shadow:
-                draw.text((x + 5, wy + 5), word, font=f,
-                          fill=shadow)
-            draw.text((x, wy), word, font=f, fill=colour)
+                _rtl.draw_text(draw, (x + 5, wy + 5), word, f,
+                               shadow, anchor="la")
+            _rtl.draw_text(draw, (x, wy), word, f, colour,
+                           anchor="la")
             x += widths[j] + size * .35
         y += row_h + size * .28
     return y
