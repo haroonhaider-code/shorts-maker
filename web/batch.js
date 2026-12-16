@@ -45,12 +45,12 @@
   var fallbackConfig = {
     platforms: ["YouTube Shorts", "Instagram Reels", "TikTok", "Facebook Reels"],
     platform_rules: {
-      "YouTube Shorts": { max_seconds: 60 },
-      "Instagram Reels": { max_seconds: 90 },
-      "TikTok": { max_seconds: 90 },
-      "Facebook Reels": { max_seconds: 90 }
+      "YouTube Shorts": { max_seconds: 300 },
+      "Instagram Reels": { max_seconds: 300 },
+      "TikTok": { max_seconds: 300 },
+      "Facebook Reels": { max_seconds: 300 }
     },
-    clip_durations: ["15 seconds", "30 seconds", "45 seconds", "60 seconds", "Custom"],
+    clip_durations: ["15 seconds", "30 seconds", "60 seconds", "90 seconds", "120 seconds (2 minutes)", "180 seconds (3 minutes)", "Custom"],
     transcribe_models: ["Auto - smart (recommended)",
       "Fast - tiny (fastest, less accurate)",
       "Balanced - base (fast)",
