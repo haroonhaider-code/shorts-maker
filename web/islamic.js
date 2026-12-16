@@ -193,6 +193,24 @@
   }
 
   el("generateHadeesBtn").addEventListener("click", generate);
+  el("testVoiceBtn").addEventListener("click", function () {
+    el("testVoiceBtn").disabled = true;
+    setStatus("Awaz test ho rahi hai...");
+    fetch("/api/voice/test", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({voice: "ur-PK-AsadNeural"})
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      setStatus(d.message || "Test mukammal.", d.ok ? "success" : "error");
+      if (d.audio_url) {
+        el("testVoiceAudio").src = d.audio_url;
+        el("testVoiceAudio").hidden = false;
+        el("testVoiceAudio").play();
+      }
+    }).catch(function (e) {
+      setStatus("Voice test failed [" + e + "]", "error");
+    }).finally(function () { el("testVoiceBtn").disabled = false; });
+  });
   el("approveHadeesBtn").addEventListener("click", approve);
 })();
 
