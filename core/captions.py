@@ -139,6 +139,18 @@ STYLE_PRESETS = {
         "outline": 2,
         "shadow": 1,
     },
+    "punchy": {
+        # ClipCut style: huge bold caps, 3 words, keyword yellow.
+        "font_name": "Arial",
+        "font_size": 76,
+        "primary_colour": "&H00FFFFFF",
+        "secondary_colour": "&H0000FFFF",
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+        "bold": -1,
+        "outline": 5,
+        "shadow": 2,
+    },
     "word_by_word": {
         "font_name": "Arial",
         "font_size": 48,
@@ -167,6 +179,7 @@ PRESET_LABELS = {
     "red_highlight": "Red highlight",
     "yellow_all": "Yellow all",
     "word_by_word": "Word by word",
+    "punchy": "Punchy big (3 words)",
 }
 
 # ASS alignment: 2 = bottom centre, 8 = top centre, 5 = middle centre.
@@ -726,7 +739,7 @@ def _reference_event(reference, duration):
                _clean_word(text)))
 
 
-def generate_ass(words, preset="yellow_highlight", font_size=48,
+def generate_ass(words, preset="yellow_highlight", font_size=None,
                  position="bottom", language=None, colour=None,
                  font=None, words_per_line=8, reference=None,
                  duration=None):
@@ -780,6 +793,8 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
             events.append(ref)
         return header + "\n".join(events) + "\n"
 
+    if preset == "punchy":
+        words_per_line = 3
     # Group words into lines: break after 2.5 seconds or 8 words,
     # so a line never gets too long to read.
     lines = []
@@ -813,7 +828,10 @@ def generate_ass(words, preset="yellow_highlight", font_size=48,
             # words joined. The space sits inside the word's own
             # karaoke segment, so the highlight timing is unchanged.
             sep = " " if j < len(line) - 1 else ""
-            parts.append("{%s%d}%s%s" % (karaoke_tag, dur_cs, _clean_word(w["text"]), sep))
+            text = _clean_word(w["text"])
+            if preset == "punchy":
+                text = text.upper()
+            parts.append("{%s%d}%s%s" % (karaoke_tag, dur_cs, text, sep))
             prev_end = float(w["end"])
         events.append(
             f"Dialogue: 0,{start},{end},Default,,0,0,0,,{''.join(parts)}"
