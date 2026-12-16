@@ -328,3 +328,115 @@ def apply_jump_cuts(path, mode="off", boundaries=None, ffmpeg="ffmpeg",
     finally:
         tmp.unlink(missing_ok=True)
     return True
+
+# --- ClipCut-inspired additions (2026-12-16) -------------------------
+# Silence removal + first-second hook effects. Free/local ffmpeg only.
+
+import re as _re
+
+HOOK_EFFECTS = ("none", "zoom_punch", "flash", "shake", "glitch")
+
+
+def parse_silences(ffmpeg_stderr):
+    """silencedetect output -> [(start, end), ...] seconds."""
+    starts = [float(x) for x in _re.findall(r"silence_start: ([\d.]+)", ffmpeg_stderr or "")]
+    ends = [float(x) for x in _re.findall(r"silence_end: ([\d.]+)", ffmpeg_stderr or "")]
+    pairs = []
+    for i, s in enumerate(starts):
+        e = ends[i] if i < len(ends) else None
+        if e is not None and e > s:
+            pairs.append((s, e))
+    return pairs
+
+
+def plan_silence_removal(duration, silences, keep_pad=0.12, min_keep=0.25):
+    """Keep segments = duration minus silences (with small pad kept
+    around speech so words are not clipped). Returns [(s,e),...]."""
+    cuts = []
+    for s, e in silences or []:
+        s2, e2 = s + keep_pad, e - keep_pad
+        if e2 - s2 > 0.15:
+            cuts.append((max(0.0, s2), min(duration, e2)))
+    keeps, cur = [], 0.0
+    for s, e in sorted(cuts):
+        if s - cur >= min_keep:
+            keeps.append((cur, s))
+        cur = max(cur, e)
+    if duration - cur >= min_keep:
+        keeps.append((cur, duration))
+    return keeps or [(0.0, duration)]
+
+
+def remove_silences(path, ffmpeg="ffmpeg", noise_db=-35, min_silence=0.45):
+    """Remove silent gaps in place. Returns seconds removed (0 if
+    none / no audio). Captions burned before this would desync, so
+    callers apply it before caption burn or warn."""
+    import subprocess as _sp
+    from pathlib import Path as _P
+    src = _P(path)
+    probe = _sp.run([ffmpeg, "-i", str(src), "-af",
+                     "silencedetect=noise=%ddB:d=%s" % (noise_db, min_silence),
+                     "-f", "null", "-"], capture_output=True, text=True)
+    silences = parse_silences(probe.stderr)
+    if not silences:
+        return 0.0
+    duration = _probe(str(src)).get("duration") or 0
+    if not duration:
+        return 0.0
+    keeps = plan_silence_removal(duration, silences)
+    removed = duration - sum(e - s for s, e in keeps)
+    if removed < 0.3 or len(keeps) == 1 and keeps[0] == (0.0, duration):
+        return 0.0
+    parts, labels = [], []
+    for i, (s, e) in enumerate(keeps):
+        parts.append("[0:v]trim=%s:%s,setpts=PTS-STARTPTS[v%d];"
+                     "[0:a]atrim=%s:%s,asetpts=PTS-STARTPTS[a%d]"
+                     % (s, e, i, s, e, i))
+        labels.append("[v%d][a%d]" % (i, i))
+    graph = ";".join(parts) + ";" + "".join(labels) + \
+        "concat=n=%d:v=1:a=1[v][a]" % len(keeps)
+    tmp = src.with_name(src.stem + "_nosilence.mp4")
+    _run([ffmpeg, "-y", "-i", str(src), "-filter_complex", graph,
+          "-map", "[v]", "-map", "[a]", "-c:v", "libx264",
+          "-pix_fmt", "yuv420p", "-crf", "24", "-preset", "veryfast",
+          "-c:a", "aac", str(tmp)])
+    tmp.replace(src)
+    return round(removed, 2)
+
+
+def hook_effect_filter(effect, width, height):
+    """First-second hook effect video filter (ClipCut style).
+    zoom_punch: quick scale-in; flash: white flash fading;
+    shake: small x/y jitter; glitch: rgb shift first 0.6s."""
+    effect = str(effect or "none").lower()
+    if effect == "zoom_punch":
+        return ("scale='iw*(1+0.18*exp(-3*t))':'ih*(1+0.18*exp(-3*t))'"
+                ":eval=frame,crop=%d:%d" % (width, height))
+    if effect == "flash":
+        return "eq=brightness='0.55*exp(-4*t)':eval=frame"
+    if effect == "shake":
+        return ("crop=iw-24:ih-24:'12+10*sin(40*t)*exp(-3*t)'"
+                ":'12+8*cos(47*t)*exp(-3*t)',scale=%d:%d" % (width, height))
+    if effect == "glitch":
+        return ("rgbashift=rh='if(lt(t,0.6),8,0)':bh='if(lt(t,0.6),-8,0)'"
+                ":eval=frame")
+    return ""
+
+
+def apply_hook_effect(path, effect, ffmpeg="ffmpeg"):
+    effect = str(effect or "none").lower()
+    if effect not in HOOK_EFFECTS or effect == "none":
+        return False
+    from pathlib import Path as _P
+    src = _P(path)
+    info = _probe(str(src))
+    vf = hook_effect_filter(effect, info.get("width") or 1080,
+                            info.get("height") or 1920)
+    if not vf:
+        return False
+    tmp = src.with_name(src.stem + "_hook.mp4")
+    _run([ffmpeg, "-y", "-i", str(src), "-vf", vf,
+          "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
+          "-preset", "veryfast", "-c:a", "copy", str(tmp)])
+    tmp.replace(src)
+    return True
