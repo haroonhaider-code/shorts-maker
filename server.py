@@ -743,10 +743,18 @@ def _safe_topic_error(exc, stage=""):
     elif isinstance(exc, (ConnectionError, OSError)):
         plain = "Internet ya file ka masla hua. Internet check karke dobara try karo."
     else:
-        plain = "Topic video failed. Try again."
-    if stage and plain != "Topic video failed. Try again.":
-        return "%s Step: %s" % (plain, stage)
+        plain = ("Topic video failed [%s: %s]. Diagnostic log: "
+                 "storage/voiceover-diagnostic.log"
+                 % (type(exc).__name__, clean or "no detail"))
     if stage:
+        advice = ""
+        if "stock" in stage.lower() or "material" in stage.lower():
+            advice = " Dobara try karo, ya apni background clip upload karo."
+        elif "voiceover" in stage.lower():
+            advice = (" Internet check karo, laptop ki date/time "
+                      "automatic rakho.")
+        return "%s Step: %s%s" % (plain, stage, advice)
+    if False:
         low = stage.lower()
         if "voiceover" in low:
             advice = ("Internet check karo, laptop ki date/time "
@@ -894,7 +902,7 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             # missing/false flag silently export without them
             # (Haroon 2026-12-14: "caption nhi ahi").
             captions_on = True
-        _set(0.30, "Generating voiceover (free Edge TTS)...")
+        _set(0.30, "Generating voiceover (Edge, offline fallback ready)...")
         draft_id = uuid.uuid4().hex[:12]
         out_name = "%s_topic.mp4" % draft_id
         drafts_dir = STORAGE_DIR / "outputs" / "drafts"
@@ -1827,6 +1835,21 @@ def list_voices():
             "role_defaults": {
                 "ur": voiceover_module.role_voice_defaults("ur"),
                 "en": voiceover_module.role_voice_defaults("en")}}
+
+
+@app.post("/api/voice/test")
+def voice_test(body: VoiceoverRequest):
+    """2-sec voice sample with exact result (Islamic page)."""
+    import asyncio
+    voice = body.voice or "ur-PK-AsadNeural"
+    if voice not in voiceover_module.voice_names():
+        return {"ok": False, "message": "Unknown voice: " + str(voice)}
+    result = asyncio.run(voiceover_module.test_voice(voice))
+    if result.get("audio_path"):
+        result["audio_url"] = _media_url(result.pop("audio_path"))
+    else:
+        result.pop("audio_path", None)
+    return result
 
 
 @app.post("/api/voiceover")
