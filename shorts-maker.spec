@@ -28,7 +28,7 @@ Design notes (read before changing):
 """
 import os
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 block_cipher = None
 
@@ -79,6 +79,9 @@ hiddenimports = [
     "onnxruntime",
     "librosa",
     "edge_tts",
+    "aiohttp",
+    *collect_submodules("edge_tts"),
+    *collect_submodules("aiohttp"),
     "yt_dlp",
     # Imported lazily inside core/topic_video._ssl_context, so
     # static analysis cannot see it; list it explicitly.
