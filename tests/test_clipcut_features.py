@@ -33,3 +33,11 @@ def test_ui_wiring():
     assert "edSilence" in ed and "edHookEffect" in ed
     assert "imageStyle" in cr and "Cinematic" in cr
     assert "v2026.12.16b" in ed
+
+def test_pill_caption_no_overflow():
+    from core.captions import render_pill_caption_png, STYLE_PRESETS
+    assert "pill" in STYLE_PRESETS
+    words=[{"text":w,"start":i*.4,"end":i*.4+.35} for i,w in enumerate("extraordinary unbelievable captions everywhere".split())]
+    img=render_pill_caption_png(words,1,540,960)
+    bbox=img.getbbox()
+    assert bbox[0] >= 540*0.04 and bbox[2] <= 540*0.96
