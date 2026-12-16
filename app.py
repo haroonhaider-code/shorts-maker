@@ -1045,36 +1045,109 @@ def write_srt(words, start, end, out_path):
     return str(out_path)
 
 
-def titles_and_hashtags(words, clip):
-    """Rule-based titles + SEO hashtags for one clip, no LLM, free.
-    3 title options, separate hashtags for Facebook and TikTok.
-    Added by Haroon 2026-12-09: titles and hashtags are for upload time."""
-    text = " ".join(w["text"] for w in words
-                    if w["start"] >= clip["start"] and w["end"] <= clip["end"])
-    text = " ".join(text.split())
-    keywords = []
-    for w in text.lower().split():
-        clean = "".join(c for c in w if c.isalnum())
-        if len(clean) >= 4 and clean not in keywords:
-            keywords.append(clean)
-    top = keywords[:4]
-    topic = " ".join(top[:3]).title() if top else "Best Moment"
-    q = text.split("?")[0].strip() if "?" in text else ""
-    titles = []
-    if q:
-        titles.append(q[:70] + "?" if len(q) > 70 else q + "?")
-    titles.append("%s - Watch Till The End!" % topic)
-    titles.append("You Will Not Believe This: %s" % topic)
-    titles.append("Best Part: %s" % topic)
-    titles = titles[:3]
-    base_tags = ["shorts", "reels", "viral", "trending"]
-    fb_tags = ["#" + t for t in (top + base_tags + ["facebookreels",
-                                                      "fbshorts"])][:10]
-    tt_tags = ["#" + t for t in (top + base_tags + ["tiktok",
-                                                      "fyp", "foryou"])][:10]
-    return {"titles": titles, "facebook": " ".join(fb_tags),
-            "tiktok": " ".join(tt_tags)}
+_TITLE_STOPWORDS = set("""
+the a an and or but if then so to of in on for with is are was were be
+this that it you your we our they he she i me my do does did not no yes
+hai hain tha thi ka ki ke ko se mein ne aur ya bhi ye wo is us ek
+kya kyun kaise kab kahan nahi kar raha rahi karo hota hoti hoga
+ہے ہیں تھا تھی کا کی کے کو سے میں نے اور یا بھی یہ وہ اس ایک کیا
+کیوں کیسے کب کہاں نہیں کر رہا رہی ہوتا ہوتی ہوگا جو تو پر ان
+""".split())
 
+
+def _title_phrase(text, limit=70):
+    text = " ".join(str(text or "").split()).strip(" -–—")
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0].strip()
+    return cut or text[:limit].strip()
+
+
+def titles_and_hashtags(words, clip):
+    """Titles + hashtags from the clip's ACTUAL spoken words.
+
+    Haroon 2026-12-16: output said "Best Moment - Watch Till The
+    End!" with generic hashtags and a Facebook safe-zone note
+    inside the copy box. Cause: no transcript words matched the
+    clip, and the old fallback invented "Best Moment". Now titles
+    are real phrases from the transcript (Urdu or English, as
+    spoken); with no transcript a plain note says so instead of
+    fake titles. Safe-zone guidance is a UI hint only and never
+    appears in this copy output.
+    """
+    start = float(clip.get("start") or 0)
+    end = float(clip.get("end") or 0)
+    # Overlap, not strict containment: words touching the clip
+    # edges are spoken in the clip and must count.
+    clip_words = [w for w in (words or [])
+                  if float(w.get("end") or 0) > start
+                  and float(w.get("start") or 0) < end]
+    text = " ".join(" ".join(str(w.get("text") or "")
+                             for w in clip_words).split())
+    if len(text.split()) < 3:
+        return {"titles": [], "facebook": "", "tiktok": "",
+                "note": ("Titles nahi bane: is clip ka transcript "
+                         "nahi mila. Pehle captions/transcript banao "
+                         "(Make captions from voice), phir export "
+                         "karo, titles asal alfaaz se banein ge.")}
+    # Sentences in Urdu or English punctuation.
+    sentences = [x.strip() for x in
+                 re.split(r"(?<=[.!?؟۔])\s+", text) if x.strip()]
+    if not sentences:
+        sentences = [text]
+    # Keyword frequency, stopwords out, script preserved.
+    counts = {}
+    order = []
+    for raw in text.split():
+        clean = "".join(c for c in raw if c.isalnum())
+        key = clean.lower()
+        if len(clean) >= 3 and key not in _TITLE_STOPWORDS:
+            if key not in counts:
+                counts[key] = [0, clean]
+                order.append(key)
+            counts[key][0] += 1
+    keywords = [counts[k][1] for k in
+                sorted(order, key=lambda k: -counts[k][0])][:5]
+    # Three distinct real titles: the hook (first/question
+    # sentence), a middle phrase, and a closing phrase.
+    question = next((x for x in sentences
+                     if x.rstrip().endswith(("?", "؟"))), "")
+    candidates = []
+    if question:
+        candidates.append(question)
+    candidates.append(sentences[0])
+    if len(sentences) > 2:
+        candidates.append(sentences[len(sentences) // 2])
+    candidates.append(sentences[-1])
+    # Short spoken phrases from different parts of the clip.
+    spoken = text.split()
+    third = max(1, len(spoken) // 3)
+    for i in (0, third, 2 * third):
+        candidates.append(" ".join(spoken[i:i + 7]))
+    titles = []
+    seen = set()
+    for cand in candidates:
+        title = _title_phrase(cand)
+        key = title.lower()
+        if len(title.split()) >= 3 and key not in seen:
+            seen.add(key)
+            titles.append(title)
+        if len(titles) == 3:
+            break
+    # Very short transcript: keyword phrase as the extra title.
+    if len(titles) < 3 and keywords:
+        phrase = " ".join(keywords[:4])
+        if phrase.lower() not in seen:
+            titles.append(phrase)
+    topic_tags = []
+    for kw in keywords:
+        tag = "#" + "".join(c for c in kw if c.isalnum())
+        if len(tag) > 2 and tag.lower() not in [t.lower() for t in topic_tags]:
+            topic_tags.append(tag)
+    fb_tags = (topic_tags + ["#shorts", "#facebookreels"])[:8]
+    tt_tags = (topic_tags + ["#shorts", "#tiktok", "#fyp"])[:8]
+    return {"titles": titles[:3], "facebook": " ".join(fb_tags),
+            "tiktok": " ".join(tt_tags), "note": ""}
 
 def export_clip(video_path, clip, out_path, captions_on, words,
                 photo_path=None, photo_side="Left",
@@ -2748,10 +2821,15 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                     "end": clip["end"],
                 })
             th = titles_and_hashtags(words, clip)
-            titles_text += ("Clip %d:\nTitles:\n1. %s\n2. %s\n3. %s\n"
-                            "Facebook hashtags: %s\nTikTok hashtags: %s\n\n"
-                            % (idx + 1, th["titles"][0], th["titles"][1],
-                               th["titles"][2], th["facebook"], th["tiktok"]))
+            if th.get("note"):
+                titles_text += "Clip %d:\n%s\n\n" % (idx + 1, th["note"])
+            else:
+                lines = ["Clip %d:" % (idx + 1), "Titles:"]
+                lines += ["%d. %s" % (i + 1, t)
+                          for i, t in enumerate(th["titles"])]
+                lines.append("Facebook hashtags: %s" % th["facebook"])
+                lines.append("TikTok hashtags: %s" % th["tiktok"])
+                titles_text += "\n".join(lines) + "\n\n"
         if not exported:
             return None, None, ("Export failed: clip length is too short "
                                 "after adjustment."), "", None
@@ -2767,8 +2845,6 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             else:
                 note = (" Meme ticked but no meme was chosen from "
                         "meme-storage, so no meme was added.")
-        if platform == "Facebook Reels":
-            titles_text += "Facebook safe zone:\n%s\n" % SAFE_ZONE_GUIDE
         if captions_on and captions_burned_any:
             caption_note = "burned in (" + caption_style + ")"
         elif captions_on:
