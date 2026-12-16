@@ -69,12 +69,12 @@
   var FALLBACK_CONFIG = {
     platforms: ["YouTube Shorts", "Instagram Reels", "TikTok", "Facebook Reels"],
     platform_rules: {
-      "YouTube Shorts": { max_seconds: 60, durations: [15, 30, 60, "Custom"], note: "YouTube Shorts: clips up to 60 seconds." },
-      "Instagram Reels": { max_seconds: 90, durations: [15, 30, 60, 90, "Custom"], note: "Instagram Reels: clips up to 90 seconds." },
-      "TikTok": { max_seconds: 90, durations: [15, 30, 60, 90, "Custom"], note: "TikTok: clips up to 90 seconds." },
-      "Facebook Reels": { max_seconds: 90, durations: [15, 30, 60, 90, "Custom"], note: "Facebook Reels: clips up to 90 seconds." }
+      "YouTube Shorts": { max_seconds: 300, durations: [15, 30, 60, 90, 120, 180, "Custom"], note: "YouTube Shorts: clips up to 300 seconds (5 minutes). 180 = 3 minutes." },
+      "Instagram Reels": { max_seconds: 300, durations: [15, 30, 60, 90, 120, 180, "Custom"], note: "Instagram Reels: clips up to 300 seconds (5 minutes). 180 = 3 minutes." },
+      "TikTok": { max_seconds: 300, durations: [15, 30, 60, 90, 120, 180, "Custom"], note: "TikTok: clips up to 300 seconds (5 minutes). 180 = 3 minutes." },
+      "Facebook Reels": { max_seconds: 300, durations: [15, 30, 60, 90, 120, 180, "Custom"], note: "Facebook Reels: clips up to 300 seconds (5 minutes). 180 = 3 minutes." }
     },
-    clip_durations: [15, 30, 60, 90, "Custom"],
+    clip_durations: [15, 30, 60, 90, 120, 180, "Custom"],
     transcribe_models: [
       { id: "auto", label: "Auto - smart (recommended)" },
       { id: "tiny", label: "Fast - tiny (fastest, less accurate)" },
@@ -130,8 +130,9 @@
         opt.value = "Custom";
         opt.textContent = "Custom";
       } else {
-        opt.value = String(d);
-        opt.textContent = String(d) + " seconds";
+        var secs = parseInt(String(d), 10);
+        opt.value = String(secs);
+        opt.textContent = secs + " seconds" + (secs >= 120 ? " (" + (secs/60) + " minutes)" : "");
       }
       select.appendChild(opt);
     });
@@ -157,7 +158,7 @@
     }
     var durations = (rules && rules.durations) || (config && config.clip_durations) || FALLBACK_CONFIG.clip_durations;
     var keep = el("clipDuration").value;
-    var allowed = durations.map(function (d) { return String(d); });
+    var allowed = durations.map(function (d) { return d === "Custom" ? "Custom" : String(parseInt(String(d), 10)); });
     var next = allowed.indexOf(keep) !== -1 ? keep : (allowed.indexOf("30") !== -1 ? "30" : allowed[0]);
     fillDurationSelect(el("clipDuration"), durations, next);
     updateCustomDurationState();
