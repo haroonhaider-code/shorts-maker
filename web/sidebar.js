@@ -13,6 +13,7 @@
     "/islamic": "islamic hadees quran caption urdu",
     "/doodle": "doodle song lyrics cartoon shayari typography",
     "/editor": "editor edit clip trim filter captions cuts",
+    "/auto-editor": "auto editor clipcut silence hook punchy pill captions automatic",
     "/batch": "batch many videos bulk",
     "/crop": "crop trim resize cut parts",
     "/history": "history saved projects recent",
