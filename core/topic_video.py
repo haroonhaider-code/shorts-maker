@@ -1621,7 +1621,7 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
                      scene_weights=None, role_voices=None,
                      voice_style="normal", caption_words_per_line=8,
                      caption_position="bottom", caption_font_size=48,
-                     reference=None, soft_filter=False):
+                     reference=None, soft_filter=False, progress=None):
     """Build a 9:16 topic video with voiceover + captions.
 
     topic: the topic string. script: the spoken script (validated).
@@ -1654,7 +1654,11 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     srt_path = str(Path(out_path).with_suffix(".srt"))
 
+    def _stage(frac, label):
+        if progress:
+            progress(frac, label)
     # 1. Voiceover: synthesise, or use the supplied stand-in file.
+    _stage(0.30, "Generating voiceover (Edge, offline fallback ready)...")
     if voiceover_path:
         if not Path(str(voiceover_path)).is_file():
             raise RuntimeError("Voiceover file not found: "
@@ -1696,6 +1700,7 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
+        _stage(0.55, "Preparing background video...")
         # 3. Material cut to the voiceover length.
         assembled = tmp / "material.mp4"
         assemble_material(material_paths, duration, assembled,
@@ -1713,6 +1718,7 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
         # core/captions.generate_ass + the FFmpeg ass filter
         # (burn_captions escapes the path the same way).
         if captions_on and words:
+            _stage(0.75, "Adding captions (Urdu text rendering)...")
             captioned = tmp / "captioned.mp4"
             if captions_module.contains_urdu_script(
                     " ".join(str(w.get("text", "")) for w in words)):
