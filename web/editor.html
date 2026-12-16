@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shorts Maker — Editor</title>
 <meta name="description" content="Edit your own clip directly: trim, cuts, filter, captions, music, export. Free and local.">
-<link rel="icon" href="favicon.ico?v=20261216a" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261216a">
+<link rel="icon" href="favicon.ico?v=20261216b" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261216b">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- Same typography as the main page: Outfit for headings/logo,
      Plus Jakarta Sans for body/UI. Google Fonts is progressive
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261216a">
+<link rel="stylesheet" href="style.css?v=20261216b">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
   <div class="header-inner">
     <div class="brand">
       <span class="logo" aria-hidden="true">
-        <img src="logo.png?v=20261216a" alt="" width="41" height="40">
+        <img src="logo.png?v=20261216b" alt="" width="41" height="40">
       </span>
       <span class="brand-text">
         <span class="brand-name">Shorts Maker</span>
@@ -89,6 +89,17 @@
         <option value="off" selected>Off</option>
         <option value="normal">Normal (about 5 cuts in 30 sec)</option>
         <option value="fast">Fast (about 10 cuts in 30 sec)</option>
+      </select></div>
+    <div class="field check-field"><label class="check-label">
+      <input type="checkbox" id="edSilence"><span>Remove silences (khamoshi kaato)</span></label>
+      <p class="hint">Bolne ke darmiyan ki khaali jagah kat jayegi, video tez lagegi.</p></div>
+    <div class="field"><label for="edHookEffect">Hook effect (pehla second)</label>
+      <select id="edHookEffect">
+        <option value="none" selected>None</option>
+        <option value="zoom_punch">Zoom punch</option>
+        <option value="flash">Flash</option>
+        <option value="shake">Shake</option>
+        <option value="glitch">Glitch</option>
       </select></div>
     <div class="field"><label for="edVoice">Voice</label>
       <select id="edVoice">
@@ -172,12 +183,12 @@
 
   <footer class="card footer-card">
     <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
-    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261216a" alt="" width="31" height="30"> Developed by Haroon Haider · v2026.12.16a</span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261216b" alt="" width="31" height="30"> Developed by Haroon Haider · v2026.12.16b</span>
     <span class="footer-right">Free, local, v1.0 M1</span>
   </footer>
 </main>
-<script src="editor.js?v=20261216a"></script>
-<script src="state.js?v=20261216a"></script>
-<script src="sidebar.js?v=20261216a"></script>
+<script src="editor.js?v=20261216b"></script>
+<script src="state.js?v=20261216b"></script>
+<script src="sidebar.js?v=20261216b"></script>
 </body>
 </html>
