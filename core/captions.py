@@ -907,3 +907,221 @@ def burn_captions(input_path, ass_path, output_path):
     if result.returncode != 0:
         raise RuntimeError("Caption burn-in failed. Try again.")
     return str(output_path)
+
+
+# ------------------------------------------------------------------
+# Urdu caption IMAGE overlay (Haroon 2026-12-16: laptop render
+# was giant/scattered, nothing like VM frames).
+#
+# Root cause: ASS/libass text depends on the platform font
+# provider. On Windows, ffmpeg's libass uses DirectWrite and
+# IGNORES fontsdir (that option only works with the fontconfig
+# provider), so the bundled Nastaliq is never loaded; a system
+# Urdu font with normal metrics renders the x5-compensated
+# nominal size (fs290+) huge, with different advances, hence
+# giant words and huge gaps. The VM (fontconfig + fontsdir)
+# rendered correctly, so frame checks passed while the laptop
+# differed.
+#
+# Fix: render each caption step as a transparent PNG with PIL
+# + the bundled Bold Nastaliq (Pillow wheels bundle libraqm
+# for shaping on Windows too) and overlay with ffmpeg. Pixels
+# are identical on every platform; no libass, no font lookup.
+# Small elegant size, words together with small natural gaps.
+URDU_IMG_FONT_SIZE = 68      # PIL px at 1080 wide (small, elegant)
+URDU_IMG_REF_SIZE = 38       # gold reference footer, ~1.8x smaller
+URDU_IMG_MAX_WIDTH = 880
+URDU_IMG_GAP_RATIO = 0.26    # gap = 0.26 * font size (~18px)
+
+
+def _urdu_phrases(words, max_words=7):
+    """Sentences -> short phrases (3-7 words), punctuation aware."""
+    sentences, current = [], []
+    for w in words:
+        current.append(w)
+        if str(w["text"]).rstrip().endswith(("۔", ".", "؟", "?", "!")):
+            sentences.append(current)
+            current = []
+    if current:
+        sentences.append(current)
+    phrases = []
+    for sentence in sentences:
+        i, n = 0, len(sentence)
+        while i < n:
+            remaining = n - i
+            if remaining <= max_words:
+                take = remaining
+            else:
+                take = max_words
+                # avoid leaving 1-2 word orphan phrase
+                if remaining - take <= 2:
+                    take = remaining - 3
+                # prefer clause break inside the window
+                for k in range(take, 3, -1):
+                    if str(sentence[i + k - 1]["text"]).rstrip().endswith(("،", "؛")):
+                        take = k
+                        break
+                if _urdu_weak_end(sentence[i + take - 1]) and take > 3:
+                    take -= 1
+            phrases.append(sentence[i:i + take])
+            i += take
+    return phrases
+
+
+def _pil_word_width(font, word):
+    return float(font.getlength(word))
+
+
+def render_urdu_caption_png(phrase, spoken_index, reference,
+                            size=URDU_IMG_FONT_SIZE, width=1080,
+                            height=1920, centre_y_ratio=0.43):
+    """One transparent full-frame caption step as PIL Image."""
+    from PIL import Image, ImageDraw
+    scale = width / 1080.0
+    size = int(size * scale)
+    font = _urdu_pil_font(size)
+    if font is None:
+        raise RuntimeError("Bundled Urdu font missing.")
+    gap = max(10.0, size * URDU_IMG_GAP_RATIO)
+    texts = [str(w["text"]).strip() for w in phrase]
+    widths = [_pil_word_width(font, t) for t in texts]
+    total = sum(widths) + gap * (len(texts) - 1)
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    # Gentle darkening so white text reads on bright nature.
+    draw.rectangle([0, 0, width, height], fill=(0, 0, 0, 42))
+    centre_y = int(height * centre_y_ratio)
+    band_w = min(width - 80 * scale, total + 110 * scale)
+    band_h = 210 * scale
+    x0 = (width - band_w) / 2
+    draw.rounded_rectangle(
+        [x0, centre_y - band_h / 2, x0 + band_w,
+         centre_y + band_h / 2],
+        radius=int(48 * scale), fill=(8, 18, 14, 105),
+        outline=(255, 215, 0, 46), width=max(1, int(2 * scale)))
+    cursor = width / 2 + total / 2  # RTL: first word rightmost
+    for idx, (text, wdt) in enumerate(zip(texts, widths)):
+        cx = cursor - wdt / 2
+        colour = (255, 215, 0, 255) if idx == spoken_index \
+            else (255, 255, 255, 255)
+        draw.text((cx, centre_y), text, font=font, fill=colour,
+                  anchor="mm", direction="rtl", language="ur",
+                  stroke_width=max(1, int(2 * scale)),
+                  stroke_fill=(0, 0, 0, 160))
+        cursor -= wdt + gap
+    ref = " ".join(str(reference or "").split()).strip()
+    if ref:
+        ref_size = int(URDU_IMG_REF_SIZE * scale)
+        ref_font = _urdu_pil_font(ref_size)
+        while ref_font and _pil_word_width(ref_font, ref) > width * 0.88 \
+                and ref_size > 20:
+            ref_size -= 2
+            ref_font = _urdu_pil_font(ref_size)
+        if ref_font:
+            draw.text((width / 2, height - 140 * scale), ref,
+                      font=ref_font, fill=(255, 215, 0, 255),
+                      anchor="mm", direction="rtl", language="ur",
+                      stroke_width=max(1, int(2 * scale)),
+                      stroke_fill=(0, 0, 0, 170))
+    return img
+
+
+def urdu_caption_steps(words, reference=None, width=1080,
+                       height=1920, centre_y_ratio=0.43):
+    """[(start, end, PIL image)] one per spoken word."""
+    phrases = _urdu_phrases(words)
+    # One consistent size for the whole video: shrink only if
+    # the widest phrase would exceed the margin.
+    size = URDU_IMG_FONT_SIZE
+    font = _urdu_pil_font(int(size * width / 1080.0))
+    if font is None:
+        raise RuntimeError("Bundled Urdu font missing.")
+    gap = max(10.0, size * width / 1080.0 * URDU_IMG_GAP_RATIO)
+    widest = 0.0
+    for phrase in phrases:
+        wdt = sum(_pil_word_width(font, str(w["text"]).strip())
+                  for w in phrase) + gap * (len(phrase) - 1)
+        widest = max(widest, wdt)
+    limit = URDU_IMG_MAX_WIDTH * width / 1080.0
+    if widest > limit:
+        size = max(42, int(size * limit / widest))
+    steps = []
+    for phrase in phrases:
+        for idx, word in enumerate(phrase):
+            start = float(word["start"])
+            if idx + 1 < len(phrase):
+                end = float(phrase[idx + 1]["start"])
+            else:
+                end = float(word["end"]) + 0.12
+            if end <= start:
+                end = start + 0.2
+            img = render_urdu_caption_png(
+                phrase, idx, reference, size=size, width=width,
+                height=height, centre_y_ratio=centre_y_ratio)
+            steps.append((start, end, img))
+    return steps
+
+
+def burn_urdu_captions_image(input_path, words, output_path,
+                             reference=None, position="middle"):
+    """Burn Urdu captions as PIL image overlays (platform-proof).
+
+    Resolution comes from the input video, so 720/1080 exports
+    scale identically. Raises RuntimeError on failure.
+    """
+    import tempfile
+    width, height = 1080, 1920
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-of",
+             "csv=p=0", str(input_path)],
+            capture_output=True, text=True, timeout=60)
+        parts = probe.stdout.strip().split(",")
+        if len(parts) == 2:
+            width, height = int(parts[0]), int(parts[1])
+    except Exception:
+        pass
+    ratio = {"middle": 0.43, "bottom": 0.74,
+             "top": 0.22}.get(position, 0.43)
+    steps = urdu_caption_steps(words, reference, width, height,
+                               ratio)
+    if not steps:
+        raise RuntimeError("No caption words.")
+    # Single transparent rawvideo stream piped to ffmpeg:
+    # one overlay, fast, identical pixels everywhere.
+    fps = 12
+    total = max(end for _s, end, _i in steps)
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(input_path),
+           "-f", "rawvideo", "-pix_fmt", "rgba",
+           "-s", "%dx%d" % (width, height), "-r", str(fps),
+           "-i", "-",
+           "-filter_complex",
+           "[0:v][1:v]overlay=0:0:eof_action=pass[v]",
+           "-map", "[v]", "-map", "0:a?",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest",
+           str(output_path)]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    from PIL import Image as _Im
+    blank = _Im.new("RGBA", (width, height), (0, 0, 0, 0)).tobytes()
+    try:
+        frame_count = int(total * fps) + 1
+        idx = 0
+        for f in range(frame_count):
+            t = f / fps
+            while idx < len(steps) and steps[idx][1] <= t:
+                idx += 1
+            if idx < len(steps) and steps[idx][0] <= t:
+                data = steps[idx][2].tobytes()
+            else:
+                data = blank
+            proc.stdin.write(data)
+        proc.stdin.close()
+    except (BrokenPipeError, OSError):
+        pass
+    if proc.wait(timeout=900) != 0:
+        raise RuntimeError("Caption burn-in failed. Try again.")
+    return str(output_path)
