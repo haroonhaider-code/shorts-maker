@@ -1670,7 +1670,16 @@ def make_topic_video(topic, script, voice, material_paths, out_path,
                     reference=reference, duration=duration),
                 encoding="utf-8")
             captioned = tmp / "captioned.mp4"
-            captions_module.burn_captions(current, ass_path, captioned)
+            if captions_module.contains_urdu_script(
+                    " ".join(str(w.get("text", "")) for w in words)):
+                # PIL image overlay: identical on Windows/VM.
+                # libass+fontsdir is ignored by DirectWrite on
+                # Windows, which made laptop captions giant.
+                captions_module.burn_urdu_captions_image(
+                    current, words, captioned,
+                    reference=reference, position=caption_position)
+            else:
+                captions_module.burn_captions(current, ass_path, captioned)
             current = captioned
         shutil.copy(str(current), out_path)
 
