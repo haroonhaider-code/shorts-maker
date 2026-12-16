@@ -960,6 +960,7 @@
     form.append("length", el("topicLength").value);
     form.append("llm_provider", el("llmProvider").value);
     form.append("llm_key", el("llmKey").value.trim());
+    form.append("image_style", el("imageStyle") ? el("imageStyle").value : "");
     fetch("/api/topic-prompts", { method: "POST", body: form })
       .then(function (res) { return res.json(); })
       .then(function (data) {
@@ -1064,6 +1065,7 @@
     form.append("caption_style", el("topicCaptionStyle").value || "yellow highlight");
     form.append("clip_speed", el("topicClipSpeed").value || "1");
     form.append("fade_in_out", el("topicFadeToggle").checked ? "true" : "false");
+    form.append("image_style", el("imageStyle") ? el("imageStyle").value : "");
 
     fetch("/api/topic-video", { method: "POST", body: form })
       .then(function (res) {
