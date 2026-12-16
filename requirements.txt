@@ -53,3 +53,8 @@ edge-tts==7.4.2
 # silently returned nothing. Listed explicitly (not just pulled in
 # transitively) so the bundle always carries cacert.pem.
 certifi>=2024.0
+
+# Urdu RTL shaping fallback when Pillow has no libraqm (Windows
+# build, Haroon 2026-12-16 KeyError). Pure python, free.
+arabic-reshaper>=3.0
+python-bidi>=0.4
