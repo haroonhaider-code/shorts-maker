@@ -3688,6 +3688,14 @@ def editor_page():
         return FileResponse(str(page), media_type="text/html")
     return PlainTextResponse("Editor page not built yet.", status_code=200)
 
+@app.get("/auto-editor")
+def auto_editor_page():
+    page = WEB_DIR / "auto-editor.html"
+    if page.is_file():
+        return FileResponse(str(page), media_type="text/html")
+    return PlainTextResponse("Auto Editor page not built yet.", status_code=200)
+
+
 @app.get("/doodle")
 def doodle_page():
     """Doodle page: song clip to kinetic-typography doodle video."""
