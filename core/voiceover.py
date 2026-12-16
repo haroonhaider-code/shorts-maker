@@ -40,6 +40,7 @@ rest of the app).
 
 import asyncio
 import os
+import re
 import ssl
 import uuid
 from pathlib import Path
@@ -123,21 +124,54 @@ def validate_script(text):
     return None
 
 
-def _apply_ssl_patch():
-    """Point edge-tts at the system CA store (verification stays ON).
+def _set_ssl_context(mode="system"):
+    """Point edge-tts at a CA store (verification stays ON).
 
-    edge-tts builds its SSL context from certifi's bundle, which
-    does not trust the sandbox egress CA. The system default
-    context does. All three edge-tts modules bind their own
-    SSL_CTX reference, so all three must be patched.
+    mode "system": OS CA store. mode "certifi": certifi bundle
+    (edge-tts default). Frozen Windows builds can fail with one
+    and work with the other, so generate_voiceover tries both.
+    All three edge-tts modules bind their own SSL_CTX reference.
     """
     import edge_tts
 
-    context = ssl.create_default_context()
+    if mode == "certifi":
+        try:
+            import certifi
+            context = ssl.create_default_context(
+                cafile=certifi.where())
+        except Exception:
+            context = ssl.create_default_context()
+    else:
+        context = ssl.create_default_context()
     for module_name in ("network", "communicate", "voices"):
         module = getattr(edge_tts, module_name, None)
         if module is not None and hasattr(module, "SSL_CTX"):
             module.SSL_CTX = context
+
+
+def _apply_ssl_patch():
+    _set_ssl_context("system")
+
+
+# Alternate free voices tried automatically when the chosen voice
+# fails (service-side voice hiccups happen; a hadees video must
+# not die because one voice refused).
+VOICE_FALLBACKS = {
+    "ur-PK-AsadNeural": ["ur-IN-SalmanNeural", "ur-PK-UzmaNeural"],
+    "ur-PK-UzmaNeural": ["ur-IN-GulNeural", "ur-PK-AsadNeural"],
+    "ur-IN-SalmanNeural": ["ur-PK-AsadNeural"],
+    "ur-IN-GulNeural": ["ur-PK-UzmaNeural"],
+}
+
+
+def _normalise_pitch(pitch):
+    value = str(pitch or "+0Hz").strip()
+    return value if re.fullmatch(r"[+-]\d+Hz", value) else "+0Hz"
+
+
+def _normalise_rate(rate):
+    value = str(rate or "+0%").strip()
+    return value if re.fullmatch(r"[+-]\d+%", value) else "+0%"
 
 
 async def fetch_live_voices():
@@ -147,12 +181,13 @@ async def fetch_live_voices():
     Raises RuntimeError with a clear message on failure. Used by
     tests to prove the connection works; never called per request.
     """
-    _apply_ssl_patch()
     try:
         import edge_tts
     except ImportError:
         raise RuntimeError(
-            "Edge TTS is not installed. Run: pip install edge-tts")
+            "Edge TTS is not installed. Install the latest "
+            "Shorts Maker update, then try again.")
+    _apply_ssl_patch()
     try:
         voices = await edge_tts.list_voices()
     except Exception:  # noqa: BLE001 - report, do not crash
@@ -183,26 +218,38 @@ async def generate_voiceover(text, voice, out_path, timeout=120,
         raise ValueError(error)
     if voice not in voice_names():
         raise ValueError("Unknown voice: " + str(voice))
-    _apply_ssl_patch()
     try:
         import edge_tts
     except ImportError:
         raise RuntimeError(
-            "Edge TTS is not installed. Run: pip install edge-tts")
+            "Edge TTS is not installed. Install the latest "
+            "Shorts Maker update, then try again.")
     out_path = str(out_path)
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     proxy = (os.environ.get("https_proxy")
              or os.environ.get("HTTPS_PROXY") or None)
-    # Retry transient failures; report the real reason in plain
-    # words (Haroon 2026-12-14: every failure blamed the internet).
+    pitch = _normalise_pitch(pitch)
+    rate = _normalise_rate(rate)
+    # Robust attempt ladder (Haroon laptop 2026-12-16: Islamic
+    # voiceover died with a generic message). Each step changes
+    # ONE thing that commonly breaks on Windows: CA store,
+    # stray proxy env, pitch/rate, then the voice itself.
+    attempts = [
+        (voice, pitch, rate, "system", proxy),
+        (voice, pitch, rate, "certifi", None),
+        (voice, "+0Hz", "+0%", "certifi", None),
+    ]
+    for alt in VOICE_FALLBACKS.get(voice, []):
+        attempts.append((alt, "+0Hz", "+0%", "certifi", None))
+    per_attempt = max(20, min(int(timeout), 60))
     last_exc = None
-    for attempt in range(3):
+    for index, (try_voice, try_pitch, try_rate, ssl_mode,
+                try_proxy) in enumerate(attempts):
+        _set_ssl_context(ssl_mode)
         communicate = edge_tts.Communicate(
-            str(text), voice, proxy=proxy, pitch=pitch, rate=rate)
+            str(text), try_voice, proxy=try_proxy,
+            pitch=try_pitch, rate=try_rate)
         try:
-            # Stream so WordBoundary events give REAL per-word
-            # timing for captions (Haroon 2026-12-14: caption
-            # matched nahi ho raha — evenly spread words drift).
             async def _collect():
                 chunks = []
                 bounds = []
@@ -213,7 +260,7 @@ async def generate_voiceover(text, voice, out_path, timeout=120,
                         bounds.append(chunk)
                 return chunks, bounds
             chunks, bounds = await asyncio.wait_for(
-                _collect(), timeout=timeout)
+                _collect(), timeout=per_attempt)
             if not chunks:
                 raise RuntimeError("NoAudioReceived")
             Path(out_path).write_bytes(b"".join(chunks))
@@ -223,11 +270,11 @@ async def generate_voiceover(text, voice, out_path, timeout=120,
             break
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
-            if attempt < 2:
-                await asyncio.sleep(1.0 * (attempt + 1))
+            if index < len(attempts) - 1:
+                await asyncio.sleep(1.0)
     if last_exc is not None:
         raise RuntimeError(_plain_tts_error(last_exc, voice,
-                                            timeout))
+                                            per_attempt))
     if not Path(out_path).is_file() or Path(out_path).stat().st_size == 0:
         raise RuntimeError(
             "Voiceover failed - no audio was produced. Check your "
@@ -263,9 +310,10 @@ def _plain_tts_error(exc, voice, timeout):
                 "button again." % timeout)
     if "403" in detail or "Forbidden" in detail:
         return ("The free voice service refused the request "
-                "(403). Wait a minute and press the button again. "
-                "If it keeps happening, install the latest "
-                "Shorts Maker update.")
+                "(403). Laptop ki date/time check karo - Settings "
+                "mein automatic time ON hona chahiye, ghalat time "
+                "par ye service mana kar deti hai. Phir dobara "
+                "try karo.")
     if "NoAudio" in name or "no audio" in detail.lower():
         return ("No audio came back for voice %s. Try a "
                 "different voice or shorter script lines."
@@ -277,9 +325,12 @@ def _plain_tts_error(exc, voice, timeout):
                 "service. Check your internet connection, then "
                 "press the button again. Edge TTS needs "
                 "internet.")
-    return ("Voiceover failed (%s). Press the button again; "
-            "if it keeps happening, try a different voice."
-            % name)
+    safe_detail = re.sub(r"https?://\S+", "", detail)
+    safe_detail = re.sub(r"[A-Za-z]:\\[^\s)]+", "", safe_detail)
+    safe_detail = " ".join(safe_detail.split())[:120]
+    return ("Voiceover failed (%s%s). Internet check karke "
+            "dobara try karo."
+            % (name, (": " + safe_detail) if safe_detail else ""))
 
 
 def new_voiceover_path():
@@ -301,7 +352,6 @@ def new_voiceover_path():
 # this module; the main page stays original-voice-only.
 # ---------------------------------------------------------------------------
 
-import re
 import shutil
 import subprocess
 import tempfile
@@ -600,7 +650,9 @@ async def generate_role_voiceover(script, narrator_voice, out_path,
             if islamic:
                 spec["rate"] = _shift_rate(
                     spec["rate"], ISLAMIC_RATE_SHIFT)
-        sentences = split_sentences(clean_spoken_text(text))
+        sentences = [x for x in split_sentences(
+            clean_spoken_text(text))
+            if re.search(r"[^\W_]", x, re.UNICODE)]
         for sentence_index, sentence in enumerate(sentences):
             if islamic:
                 pause = (ISLAMIC_ROLE_PAUSE if sentence_index == 0
