@@ -38,3 +38,17 @@ def test_youtube_download_no_login_clients():
         "YouTube", Exception("Sign in to confirm you are not a bot"))
     assert "Login ki zaroorat nahi" in msg
     assert "cookies" not in open("app.py", encoding="utf-8").read().lower().split("cookiesfrombrowser")[0][-200:]
+
+def test_stock_query_fallback_never_dead_end(monkeypatch):
+    from core import topic_video as tv
+    assert tv.stock_query_variants("قدرت")[0] == "nature"
+    calls = []
+    def fake_fetch(query, key, count=3):
+        calls.append(query)
+        if query == "nature":
+            return ["/tmp/x.mp4"], None
+        return [], "Pixabay has no videos for this topic."
+    monkeypatch.setattr(tv, "fetch_pixabay", fake_fetch)
+    paths, note = tv.choose_material(
+        "قدرت کی خوبصورتی", pixabay_key="k")
+    assert paths and "searched: nature" in note and calls[-1] == "nature"
