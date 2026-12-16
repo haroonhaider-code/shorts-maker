@@ -685,6 +685,11 @@ _SAFE_TOPIC_ERRORS = {
     "Voiceover duration is 0, cannot build video.",
     "Voiceover has no duration, cannot build video.",
     "Caption burn-in failed. Try again.",
+    "FFmpeg failed. Try again with a different video.",
+    "No video stream found in this file.",
+    "Bundled Urdu font missing.",
+    "No caption words.",
+    "Word by word caption burn failed.",
 }
 _SAFE_TOPIC_PREFIXES = (
     "Voiceover failed",
@@ -709,18 +714,36 @@ _SAFE_TOPIC_PREFIXES = (
     "Gemini",
     "Add your own OpenAI",
     "Add your own Gemini",
+    "Pixabay", "Coverr", "Pexels",
+    "No stock", "Stock video",
+    "Groq", "LLM returned",
+    "Background music",
+    "Unknown caption preset",
 )
 
 
-def _safe_topic_error(exc):
+def _safe_topic_error(exc, stage=""):
     message = str(exc or "").strip()
-    if message in _SAFE_TOPIC_ERRORS:
-        return message
-    if (message.startswith(_SAFE_TOPIC_PREFIXES)
-            and "/" not in message and "\\" not in message
-            and len(message) <= 200):
-        return message
-    return "Topic video failed. Try again."
+    # Strip any local path / URL tail so a plain reason with a
+    # path in it still reaches the user instead of generic text.
+    clean = re.sub(r"\(?[A-Za-z]:\\[^\s)]+\)?", "", message)
+    clean = re.sub(r"\(?/(?:home|Users|tmp|var)/[^\s)]+\)?", "", clean)
+    clean = " ".join(clean.split())[:220]
+    if clean in _SAFE_TOPIC_ERRORS:
+        plain = clean
+    elif clean.startswith(_SAFE_TOPIC_PREFIXES):
+        plain = clean
+    elif isinstance(exc, TimeoutError) or "timed out" in clean.lower():
+        plain = "It took too long and timed out. Check internet and try again."
+    elif isinstance(exc, (ConnectionError, OSError)):
+        plain = "Internet ya file ka masla hua. Internet check karke dobara try karo."
+    else:
+        plain = "Topic video failed. Try again."
+    if stage and plain != "Topic video failed. Try again.":
+        return "%s Step: %s" % (plain, stage)
+    if stage:
+        return "Topic video failed at this step: %s Dobara try karo, ya apni background clip upload karke dekho." % stage
+    return plain
 
 
 def _run_topic_video(job_id, topic, script, voice, llm_provider,
@@ -745,9 +768,11 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
     status "awaiting approval" instead of a final video. The final
     export file is produced ONLY by POST /api/topic-video/approve.
     """
+    current_stage = ["Starting"]
     def _set(progress, stage):
         if _is_cancelled(job_id):
             raise _JobCancelled()
+        current_stage[0] = stage
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
             if job is not None:
@@ -872,7 +897,8 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
             # the gold reference footer Haroon called perfect.
             # 72 was giant/thin/scattered (his photo 2026-12-15).
             caption_font_size=58 if islamic_preset else 48,
-            reference=reference if islamic_preset else None)
+            reference=reference if islamic_preset else None,
+            soft_filter=islamic_preset)
         # Clip speed + fade (second page controls): same post-process
         # as the batch export, on the draft, so the preview shows
         # exactly what approval will export. Video + audio speed up
@@ -894,11 +920,9 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
         # fade transitions and zoom pulse are in the image
         # render; captions default to word-by-word in the page.
         if islamic_preset:
-            try:
-                if topic_module.apply_soft_filter(video_path):
-                    material_note += " Soft colour filter added."
-            except Exception:
-                pass
+            # Soft filter folded into the caption burn encode
+            # (no extra full re-encode; speed 2026-12-16).
+            material_note += " Soft colour filter added."
             try:
                 builtin = music_module.list_builtin()
                 if builtin:
@@ -1011,7 +1035,7 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
         # Known-safe plain messages pass through (they tell the
         # user what to fix); anything else stays generic because
         # str(exc) can contain local paths and raw library errors.
-        _fail(_safe_topic_error(exc))
+        _fail(_safe_topic_error(exc, current_stage[0]))
 
 
 # ---------------------------------------------------------------------------
