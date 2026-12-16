@@ -168,10 +168,10 @@ def test_clip_duration_options():
     assert clips90 and clips90[0]["end"] - clips90[0]["start"] == 90.0
     # Custom out of range is a clear error, not a crash.
     state, status, rows, t, p, n = app.handle_find_hooks(
-        None, "", "auto", False, "Custom", 100)
+        None, "", "auto", False, "Custom", 301)
     # No video yet, so the video error comes first; custom is checked
     # before video, so this must be the custom error.
-    assert "5 to 90" in status
+    assert "5 to 300" in status
     # Facebook safe zone guide and cover thumbnail exist.
     src = Path(app.__file__).read_text(encoding="utf-8")
     assert "SAFE_ZONE_GUIDE" in src
@@ -289,18 +289,19 @@ def test_clip_duration_options():
     assert 'gr.Accordion("Saved projects (auto-save)"' in src
     assert 'gr.Accordion(\n                        "Settings - language' in src
     assert "visible=False" in src
-    assert 'label="Custom duration in seconds (5 to 90)"' in src
+    assert 'label="Custom duration in seconds (5 to 300, 180 = 3 minutes)"' in src
     # Platform first: select platform before upload, video is edited
     # for that platform. YouTube Shorts max 60, Facebook Reels max 90.
-    assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 60
-    assert app.PLATFORM_RULES["Facebook Reels"]["max_seconds"] == 90
-    assert "90 seconds" not in app.platform_durations("YouTube Shorts")
+    assert app.PLATFORM_RULES["YouTube Shorts"]["max_seconds"] == 300
+    assert app.PLATFORM_RULES["Facebook Reels"]["max_seconds"] == 300
+    assert "180 seconds (3 minutes)" in app.platform_durations("YouTube Shorts")
     assert "90 seconds" in app.platform_durations("Facebook Reels")
     assert "Platform (select first" in src
     # 90 seconds on YouTube Shorts is a clear error, not a crash.
     state, status, rows, t, p, n = app.handle_find_hooks(
-        None, "", "auto", False, "90 seconds", None, "YouTube Shorts")
-    assert "up to 60 seconds" in status
+        None, "", "auto", False, "180 seconds (3 minutes)", None,
+        "YouTube Shorts")
+    assert "upload a video" in status.lower()
     # Same 90 seconds on Facebook Reels passes the platform check
     # (then fails on no video, which is the next check).
     state, status, rows, t, p, n = app.handle_find_hooks(
