@@ -22,6 +22,7 @@ from pathlib import Path
 
 from core import captions as captions_module
 from core import doodle as doodle_module
+from core import rtl_text as _rtl
 from core import topic_video as topic_module
 
 BISMILLAH = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ"
@@ -340,6 +341,126 @@ def generate_quran_ass(lines, duration, header_mode="bismillah",
     return header + "\n".join(events) + "\n"
 
 
+
+def _quran_steps(lines, duration, header_mode, surah_name, aayat,
+                 colour, reveal, size_name):
+    """PIL overlay steps (Windows-proof; ASS/libass ignored the
+    bundled font on Windows and rendered giant - same root cause
+    as hadees captions 2026-12-16)."""
+    from PIL import Image, ImageDraw
+    width, height = SIZES.get(size_name, SIZES["vertical"])
+    scale = width / 1080.0
+    line_colour = (255, 215, 0, 255) if colour == "yellow" \
+        else (255, 255, 255, 255)
+    header = ""
+    if header_mode == "bismillah":
+        header = BISMILLAH
+    elif header_mode == "surah":
+        header = str(surah_name or "").strip()
+    steps = []
+    lines = retime_lines(lines)
+    for li, line in enumerate(lines):
+        words = [str(w["word"]) for w in line["words"]]
+        start, end = float(line["start"]), float(line["end"])
+        if li + 1 < len(lines):
+            end = max(end, float(lines[li + 1]["start"]))
+        end = min(max(end, start + 0.4), max(duration, end))
+        counts = range(1, len(words) + 1) if reveal == "word" \
+            else [len(words)]
+        for count in counts:
+            if reveal == "word" and count < len(words):
+                s_t = float(line["words"][count - 1]["start"])
+                e_t = float(line["words"][count]["start"])
+            elif reveal == "word":
+                s_t = float(line["words"][count - 1]["start"])
+                e_t = end
+            else:
+                s_t, e_t = start, end
+            img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(img)
+            if header:
+                hf = _rtl.urdu_font(int(64 * scale))
+                while _rtl.text_width(hf, header) > width * 0.9:
+                    hf = _rtl.urdu_font(max(24, hf.size - 4))
+                    if hf.size <= 24:
+                        break
+                _rtl.draw_text(draw, (width / 2, height * 0.16),
+                               header, hf, (255, 215, 0, 255),
+                               anchor="mm", stroke_width=2,
+                               stroke_fill=(0, 0, 0, 170))
+                if header_mode == "surah" and str(aayat).strip():
+                    af = _rtl.urdu_font(int(34 * scale))
+                    _rtl.draw_text(draw, (width / 2, height * 0.23),
+                                   str(aayat).strip(), af,
+                                   (255, 215, 0, 255), anchor="mm")
+            shown = words[:count]
+            size = int(68 * scale)
+            font = _rtl.urdu_font(size)
+            gap = max(10.0, size * 0.26)
+            rows, row, row_w = [], [], 0.0
+            for w in shown:
+                wdt = _rtl.text_width(font, w)
+                if row and row_w + gap + wdt > width * 0.88:
+                    rows.append(row); row, row_w = [], 0.0
+                row.append((w, wdt)); row_w += wdt + (gap if row else 0)
+            if row:
+                rows.append(row)
+            for ri, row in enumerate(rows):
+                total = sum(w for _t, w in row) + gap * (len(row) - 1)
+                cursor = width / 2 + total / 2
+                y = height * 0.55 + (ri - (len(rows) - 1) / 2) * size * 1.9
+                for w, wdt in row:
+                    _rtl.draw_text(draw, (cursor - wdt / 2, y), w,
+                                   font, line_colour, anchor="mm",
+                                   stroke_width=2,
+                                   stroke_fill=(0, 0, 0, 170))
+                    cursor -= wdt + gap
+            steps.append((max(0.0, s_t), max(e_t, s_t + 0.08), img))
+    return steps, width, height
+
+
+def burn_quran_image(input_path, lines, duration, output_path,
+                     header_mode="bismillah", surah_name="",
+                     aayat="", colour="yellow", reveal="word",
+                     size_name="vertical"):
+    steps, width, height = _quran_steps(
+        lines, duration, header_mode, surah_name, aayat, colour,
+        reveal, size_name)
+    if not steps:
+        raise RuntimeError("No lines to render.")
+    fps = 12
+    total = max(e for _s, e, _i in steps)
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(input_path),
+           "-f", "rawvideo", "-pix_fmt", "rgba",
+           "-s", "%dx%d" % (width, height), "-r", str(fps),
+           "-i", "-", "-filter_complex",
+           "[0:v][1:v]overlay=0:0:eof_action=pass[v]",
+           "-map", "[v]", "-map", "0:a?", "-c:v", "libx264",
+           "-preset", "veryfast", "-crf", "20",
+           "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest",
+           str(output_path)]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    from PIL import Image as _Im
+    blank = _Im.new("RGBA", (width, height), (0, 0, 0, 0)).tobytes()
+    try:
+        idx = 0
+        for f in range(int(total * fps) + 1):
+            t = f / fps
+            while idx < len(steps) and steps[idx][1] <= t:
+                idx += 1
+            data = steps[idx][2].tobytes() \
+                if idx < len(steps) and steps[idx][0] <= t else blank
+            proc.stdin.write(data)
+        proc.stdin.close()
+    except (BrokenPipeError, OSError):
+        pass
+    if proc.wait(timeout=900) != 0:
+        raise RuntimeError("Quran text render failed. Try again.")
+    return str(output_path)
+
+
 def gradient_image(path, index, size_name="vertical"):
     """Peaceful generated nature-tone background (gradient + glow
     + mountain silhouettes). Used only when no stock key and no
@@ -486,13 +607,12 @@ def make_quran_video(audio_path, lines, out_path,
               "-pix_fmt", "yuv420p", "-preset", "veryfast",
               "-c:a", "aac", "-t", "%.3f" % duration, str(muxed)])
         _progress(0.88, "Adding header and translation text...")
-        ass_path = tmp / "quran.ass"
-        ass_path.write_text(generate_quran_ass(
-            lines, duration, header_mode=header_mode,
-            surah_name=surah_name, aayat=aayat, colour=colour,
-            reveal=reveal, size_name=size_name), encoding="utf-8")
         captioned = tmp / "captioned.mp4"
-        captions_module.burn_captions(muxed, ass_path, captioned)
+        burn_quran_image(muxed, lines, duration, captioned,
+                         header_mode=header_mode,
+                         surah_name=surah_name, aayat=aayat,
+                         colour=colour, reveal=reveal,
+                         size_name=size_name)
         shutil.copy(str(captioned), out_path)
     _progress(1.0, "Done.")
     return out_path, note
