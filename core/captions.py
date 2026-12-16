@@ -151,6 +151,12 @@ STYLE_PRESETS = {
         "outline": 5,
         "shadow": 2,
     },
+    "pill": {
+        "font_name": "Arial", "font_size": 54,
+        "primary_colour": "&H00FFFFFF", "secondary_colour": "&H00EB6325",
+        "outline_colour": "&H00000000", "back_colour": "&H80000000",
+        "bold": -1, "outline": 2, "shadow": 1,
+    },
     "word_by_word": {
         "font_name": "Arial",
         "font_size": 48,
@@ -180,6 +186,7 @@ PRESET_LABELS = {
     "yellow_all": "Yellow all",
     "word_by_word": "Word by word",
     "punchy": "Punchy big (3 words)",
+    "pill": "Pill words (blue active)",
 }
 
 # ASS alignment: 2 = bottom centre, 8 = top centre, 5 = middle centre.
@@ -1137,6 +1144,117 @@ def burn_urdu_captions_image(input_path, words, output_path,
             else:
                 data = blank
             proc.stdin.write(data)
+        proc.stdin.close()
+    except (BrokenPipeError, OSError):
+        pass
+    if proc.wait(timeout=900) != 0:
+        raise RuntimeError("Caption burn-in failed. Try again.")
+    return str(output_path)
+
+
+# --- Pill captions (ClipCut style, 2026-12-16) -----------------------
+# Lowercase word pills, active word blue pill. PIL image overlay so
+# Windows = VM pixels and text NEVER overflows edges (font shrinks
+# to fit 88% width, phrase max 4 words).
+
+def _pill_font(size):
+    from PIL import ImageFont
+    for cand in (Path(__file__).resolve().parent.parent
+                 / "assets" / "fonts" / "DejaVuSans-Bold.ttf",):
+        if cand.is_file():
+            return ImageFont.truetype(str(cand), int(size))
+    return ImageFont.load_default()
+
+
+def render_pill_caption_png(phrase, spoken_index, width=1080,
+                            height=1920, centre_y_ratio=0.74):
+    from PIL import Image, ImageDraw
+    scale = width / 1080.0
+    texts = [str(w["text"]).strip().lower() for w in phrase]
+    size = int(54 * scale)
+    while size > 14:
+        font = _pill_font(size)
+        pad_x, gap = int(size * 0.55), int(size * 0.28)
+        widths = [font.getlength(t) + pad_x * 2 for t in texts]
+        total = sum(widths) + gap * (len(texts) - 1)
+        if total <= width * 0.88:
+            break
+        size -= 4
+    pill_h = int(size * 1.65)
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    cy = int(height * centre_y_ratio)
+    x = (width - total) / 2
+    for idx, (text, wdt) in enumerate(zip(texts, widths)):
+        active = idx == spoken_index
+        fill = (37, 99, 235, 255) if active else (255, 255, 255, 235)
+        draw.rounded_rectangle([x, cy - pill_h / 2, x + wdt,
+                                cy + pill_h / 2],
+                               radius=pill_h // 2, fill=fill)
+        draw.text((x + wdt / 2, cy), text, font=font,
+                  fill=(255, 255, 255, 255) if active
+                  else (15, 23, 42, 255), anchor="mm")
+        x += wdt + gap
+    return img
+
+
+def pill_caption_steps(words, width=1080, height=1920):
+    phrases, cur = [], []
+    for w in words or []:
+        cur.append(w)
+        if len(cur) >= 4 or str(w["text"]).rstrip().endswith((".", "?", "!")):
+            phrases.append(cur); cur = []
+    if cur:
+        phrases.append(cur)
+    steps = []
+    for phrase in phrases:
+        for idx, word in enumerate(phrase):
+            start = float(word["start"])
+            end = float(phrase[idx + 1]["start"]) if idx + 1 < len(phrase) \
+                else float(word["end"]) + 0.12
+            steps.append((start, max(end, start + 0.2),
+                          render_pill_caption_png(phrase, idx, width, height)))
+    return steps
+
+
+def burn_pill_captions_image(input_path, words, output_path):
+    """Burn pill captions via one transparent overlay stream."""
+    width, height = 1080, 1920
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-of", "csv=p=0",
+             str(input_path)], capture_output=True, text=True, timeout=60)
+        parts = probe.stdout.strip().split(",")
+        if len(parts) == 2:
+            width, height = int(parts[0]), int(parts[1])
+    except Exception:
+        pass
+    steps = pill_caption_steps(words, width, height)
+    if not steps:
+        raise RuntimeError("No caption words.")
+    fps, total = 12, max(e for _s, e, _i in steps)
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(input_path),
+           "-f", "rawvideo", "-pix_fmt", "rgba", "-s",
+           "%dx%d" % (width, height), "-r", str(fps), "-i", "-",
+           "-filter_complex", "[0:v][1:v]overlay=0:0:eof_action=pass[v]",
+           "-map", "[v]", "-map", "0:a?", "-c:v", "libx264",
+           "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+           "-c:a", "copy", "-shortest", str(output_path)]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    from PIL import Image as _Im
+    blank = _Im.new("RGBA", (width, height), (0, 0, 0, 0)).tobytes()
+    try:
+        idx = 0
+        for f in range(int(total * fps) + 1):
+            t = f / fps
+            while idx < len(steps) and steps[idx][1] <= t:
+                idx += 1
+            proc.stdin.write(steps[idx][2].tobytes()
+                             if idx < len(steps) and steps[idx][0] <= t
+                             else blank)
         proc.stdin.close()
     except (BrokenPipeError, OSError):
         pass
