@@ -1194,7 +1194,8 @@ async def _local_only_guard(request: Request, call_next):
     # run-together links. Pages/CSS/JS must always revalidate; the
     # ?v= version in the HTML links is the second line of defence.
     path = request.url.path
-    if path in ("/", "/batch", "/create", "/islamic", "/doodle", "/history",
+    if path in ("/", "/main", "/batch", "/create", "/islamic", "/doodle",
+                "/editor", "/auto-editor", "/settings", "/history",
                 "/crop", "/download") or path.endswith(
                     (".html", ".css", ".js")):
         response.headers["Cache-Control"] = "no-cache"
