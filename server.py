@@ -49,6 +49,7 @@ from core import music as music_module  # noqa: E402
 from core import quran as quran_module  # noqa: E402
 from core import settings as settings_module  # noqa: E402
 from core import tasks as tasks_module  # noqa: E402
+from core import text_blur as text_blur_module  # noqa: E402
 from core import topic_video as topic_module  # noqa: E402
 from core import voiceover as voiceover_module  # noqa: E402
 
@@ -1088,6 +1089,11 @@ class PreviewRequest(BaseModel):
     colour_filter: str = "none"
     silence_removal: bool = False
     hook_effect: str = "none"
+    # Blur text already in the video (old captions/title):
+    # off / auto / bottom / top / top_bottom. Default off taake
+    # Main/Editor purana behaviour waisa rahe; Auto Editor page
+    # Auto detect bhejta hai.
+    blur_text: str = "off"
 
 
 class CoverPreviewRequest(BaseModel):
@@ -1142,6 +1148,11 @@ class ExportRequest(BaseModel):
     colour_filter: str = "none"
     silence_removal: bool = False
     hook_effect: str = "none"
+    # Blur text already in the video (old captions/title):
+    # off / auto / bottom / top / top_bottom. Default off taake
+    # Main/Editor purana behaviour waisa rahe; Auto Editor page
+    # Auto detect bhejta hai.
+    blur_text: str = "off"
 
 
 class DownloadRequest(BaseModel):
@@ -2522,10 +2533,16 @@ def preview(body: PreviewRequest):
     except (TypeError, ValueError):
         music_volume = music_module.MUSIC_VOLUME
     music_volume = max(0.05, min(0.30, music_volume))
+    # Blur text: purana text pehle blur, hamare captions baad
+    # mein burn — warna naye captions bhi blur ho jayenge.
+    try:
+        blur_mode = text_blur_module.normalise_mode(body.blur_text)
+    except ValueError as exc:
+        return JSONResponse(status_code=200, content={"error": str(exc)})
     shown, note = app_module.handle_preview_clip(
         state, [label], body.start_adj, body.end_adj,
         voice_preset=body.voice_preset, jump_cuts=body.jump_cuts,
-        captions_on=body.captions_on,
+        captions_on=body.captions_on and blur_mode == "off",
         caption_style=body.caption_style,
         caption_colour=body.caption_colour,
         caption_font=body.caption_font,
@@ -2539,6 +2556,20 @@ def preview(body: PreviewRequest):
     path = _unwrap(shown)
     try:
         _apply_colour_filter(path, body.colour_filter)
+        if blur_mode != "off":
+            text_blur_module.apply_text_blur(path, blur_mode)
+            if body.captions_on:
+                clip = dict(candidates[body.clip_index])
+                for key, adj in (("start", body.start_adj),
+                                 ("end", body.end_adj)):
+                    try:
+                        clip[key] = float(adj)
+                    except (TypeError, ValueError):
+                        pass
+                app_module._burn_preview_captions(
+                    path, clip, state.get("words", []),
+                    body.caption_style, body.caption_colour,
+                    body.caption_font)
         if body.silence_removal:
             effects_module.remove_silences(path)
         effects_module.apply_hook_effect(path, body.hook_effect)
@@ -2713,6 +2744,10 @@ def export(body: ExportRequest):
             captions_module.validate_font(body.caption_font or None)
         except ValueError as exc:
             return {"error": str(exc)}
+    try:
+        blur_mode = text_blur_module.normalise_mode(body.blur_text)
+    except ValueError as exc:
+        return {"error": str(exc)}
     word_by_word = (
         bool(body.captions_on)
         and " ".join(str(body.caption_style or "").split())
@@ -2762,7 +2797,8 @@ def export(body: ExportRequest):
     exports = []
     (video, srt, status, titles, cover) = app_module.handle_export(
         state, selected, body.start_adj, body.end_adj,
-        body.captions_on and not word_by_word, body.caption_style,
+        body.captions_on and not word_by_word and blur_mode == "off",
+        body.caption_style,
         body.platform,
         photo_path, body.photo_side, body.meme_tick, body.meme_choice,
         body.cover_tick, body.video_size,
@@ -2791,7 +2827,7 @@ def export(body: ExportRequest):
                     if body.clip_indexes else 0,
                     "video": _unwrap(video), "srt": _unwrap(srt),
                     "cover": _unwrap(cover)}]
-    if word_by_word and exports:
+    if word_by_word and exports and blur_mode == "off":
         burned_any = False
         for item in exports:
             idx = item.get("clip_index")
@@ -2814,6 +2850,40 @@ def export(body: ExportRequest):
                 r"Captions [^.]*\.",
                 "Captions burned in (Word by word).",
                 status or "", count=1)
+    if exports and blur_mode != "off":
+        # Purana text blur pehle, hamare captions us ke baad —
+        # naye captions saaf rahenge. Word-by-word upar already
+        # burn ho chuka hota to wo bhi blur hota, is liye blur
+        # mode mein captions yahin burn hote hain.
+        for item in exports:
+            try:
+                text_blur_module.apply_text_blur(
+                    str(item["video"]), blur_mode)
+            except RuntimeError as exc:
+                return {"error": str(exc)}
+            if body.captions_on:
+                idx = item.get("clip_index")
+                if idx is None or not (0 <= idx < len(candidates)):
+                    continue
+                clip = dict(candidates[idx])
+                if item.get("start") is not None:
+                    clip["start"] = item["start"]
+                    clip["end"] = item["end"]
+                try:
+                    if word_by_word:
+                        _burn_word_by_word_captions(
+                            str(item["video"]), state, clip,
+                            caption_colour=body.caption_colour,
+                            caption_font=body.caption_font)
+                    else:
+                        app_module._burn_preview_captions(
+                            str(item["video"]), clip,
+                            state.get("words", []),
+                            body.caption_style, body.caption_colour,
+                            body.caption_font)
+                except RuntimeError as exc:
+                    return {"error": str(exc)}
+        status = ((status or "") + " Purana text blur kar diya.")
     if exports and str(body.colour_filter or "none").lower() != "none":
         for item in exports:
             try:
