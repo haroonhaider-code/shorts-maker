@@ -101,7 +101,9 @@
       end_card: el("edEndCard").checked,
       end_card_text: el("edEndText").value,
       end_card_preset: el("edEndPreset").value,
-      colour_filter: el("edFilter").value
+      colour_filter: el("edFilter").value,
+      silence_removal: el("edSilence").checked,
+      hook_effect: el("edHookEffect").value
     };
   }
   function needClip() {
