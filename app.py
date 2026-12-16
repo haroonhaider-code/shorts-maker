@@ -1478,10 +1478,11 @@ def _plain_download_reason(service, exc):
                 "Use a public video link." % service)
     if "age" in text or "sign in" in text or "login" in text \
             or "not a bot" in text or "confirm you" in text:
-        return ("%s download failed: the site is asking to sign "
-                "in or confirm you are not a bot, so the app "
-                "cannot download it. Download the video yourself "
-                "and upload the file instead." % service)
+        return ("%s download failed: YouTube ne bot-check laga "
+                "diya hai. Login ki zaroorat nahi, app ne saare "
+                "public tareeqay try kar liye. Thodi der baad "
+                "dobara try karo, ya video file upload kar do."
+                % service)
     if "unavailable" in text or "removed" in text \
             or "does not exist" in text or "404" in text:
         return ("%s download failed: this video is not "
@@ -1577,8 +1578,12 @@ def _format_selectors(service, format_choice):
 
 # Public, no-login YouTube player clients tried when the default
 # client hits a bot/sign-in/format wall. No cookies, ever.
-_YOUTUBE_PLAYER_CLIENTS = [None, ["tv_embedded"], ["android"],
-                           ["ios"], ["web_safari"]]
+# No login/cookies ever (Haroon 2026-12-16): public player
+# clients hi try hote hain, ek bot-check de to agla.
+_YOUTUBE_PLAYER_CLIENTS = [None, ["tv"], ["tv_embedded"],
+                           ["web_embedded"], ["mweb"],
+                           ["android_vr"], ["android"], ["ios"],
+                           ["web_safari"]]
 
 
 def _download_attempts(service, format_choice):
@@ -1612,6 +1617,7 @@ def fetch_video_info(url):
         if js_runtime is not None:
             opts["js_runtimes"] = {js_runtime[0]:
                                    {"path": js_runtime[1]}}
+            opts["remote_components"] = ["ejs:github"]
     info = None
     last_exc = None
     clients = (_YOUTUBE_PLAYER_CLIENTS if service == "YouTube"
@@ -1643,7 +1649,7 @@ def fetch_video_info(url):
         h = fmt.get("height")
         if h:
             heights[h] = max(heights.get(h, 0), size)
-    options = [{"choice": "best", "label": "MP4 - Best quality",
+    options = [{"choice": "best", "label": "MP4 - Best quality (video + audio)",
                 "height": max(heights) if heights else None,
                 "size_bytes": (max(heights.values()) + audio_size)
                 if heights else None}]
@@ -1651,7 +1657,7 @@ def fetch_video_info(url):
         if h == max(heights):
             continue
         options.append({
-            "choice": str(h), "label": "MP4 - %dp" % h,
+            "choice": str(h), "label": "MP4 - %dp (video + audio)" % h,
             "height": h,
             "size_bytes": (heights[h] + audio_size) or None})
     options.append({"choice": "mp3", "label": "MP3 - Audio only",
@@ -1750,6 +1756,7 @@ def download_video_url_info(url, progress=None, format_choice=None):
         }
         if js_name:
             opts["js_runtimes"] = {js_name: {"path": js_path}}
+            opts["remote_components"] = ["ejs:github"]
         if client:
             opts["extractor_args"] = {
                 "youtube": {"player_client": client}}
@@ -1891,6 +1898,7 @@ def fetch_profile_videos(url):
         if js_runtime is not None:
             opts["js_runtimes"] = {js_runtime[0]:
                                    {"path": js_runtime[1]}}
+            opts["remote_components"] = ["ejs:github"]
         if "/videos" not in url and "/shorts" not in url:
             url = url.rstrip("/") + "/videos"
     try:
