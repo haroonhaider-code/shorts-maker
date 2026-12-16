@@ -278,7 +278,8 @@ LANGUAGES = ["auto", "Urdu", "Hindi", "English"]
 CAPTION_STYLES = ["yellow highlight", "white", "green",
                   "pink highlight", "orange highlight", "blue highlight",
                   "cyan highlight", "red highlight", "yellow all",
-                  "punchy big (3 words)", "word by word"]
+                  "punchy big (3 words)", "pill words (blue active)",
+                  "word by word"]
 # UI label -> core/captions.py preset key.
 CAPTION_STYLE_MAP = {
     "yellow highlight": "yellow_highlight",
@@ -294,6 +295,7 @@ CAPTION_STYLE_MAP = {
     # magar preview mein bhi wahi style dikhna chahiye.
     "word by word": "word_by_word",
     "punchy big (3 words)": "punchy",
+    "pill words (blue active)": "pill",
 }
 PLATFORMS = ["YouTube Shorts", "Instagram Reels", "TikTok",
              "Facebook Reels"]
@@ -1088,7 +1090,7 @@ def export_clip(video_path, clip, out_path, captions_on, words,
     ass_path = None
     if captions_on and words and core_captions is not None:
         try:
-            preset = CAPTION_STYLE_MAP.get(caption_style,
+            preset = CAPTION_STYLE_MAP.get(str(caption_style or "").strip().lower(),
                                            "yellow_highlight")
             clip_words = [{"start": float(w["start"]) - float(clip["start"]),
                            "end": float(w["end"]) - float(clip["start"]),
@@ -1096,7 +1098,7 @@ def export_clip(video_path, clip, out_path, captions_on, words,
                           for w in words
                           if float(w["end"]) > float(clip["start"])
                           and float(w["start"]) < float(clip["end"])]
-            if clip_words:
+            if clip_words and preset != "pill":
                 ass_text = core_captions.generate_ass(
                     clip_words, preset=preset,
                     colour=caption_colour or None,
@@ -1179,6 +1181,18 @@ def export_clip(video_path, clip, out_path, captions_on, words,
     if rc != 0 or not os.path.isfile(out_path):
         # FFmpeg stderr can contain the local file path; keep it generic.
         raise ValueError("Export failed. Try again with a different video.")
+    if captions_on and words and core_captions is not None and \
+            CAPTION_STYLE_MAP.get(str(caption_style or "").strip().lower()) == "pill":
+        clip_words = [{"start": float(w["start"]) - start,
+                       "end": float(w["end"]) - start,
+                       "text": str(w["text"])} for w in words
+                      if float(w["end"]) > start and float(w["start"]) < end]
+        if clip_words:
+            tmp_path = str(Path(str(out_path)).with_name(
+                Path(str(out_path)).stem + "_pill.mp4"))
+            core_captions.burn_pill_captions_image(
+                str(out_path), clip_words, tmp_path)
+            os.replace(tmp_path, str(out_path))
     return str(out_path)
 
 
@@ -2380,6 +2394,16 @@ def _burn_preview_captions(path, clip, words, caption_style,
         return
     preset = CAPTION_STYLE_MAP.get(
         str(caption_style or "").strip().lower(), "yellow_highlight")
+    if preset == "pill":
+        tmp_path = str(Path(str(path)).with_name(
+            Path(str(path)).stem + "_pill_%s.mp4" % uuid.uuid4().hex[:8]))
+        try:
+            core_captions.burn_pill_captions_image(
+                str(path), clip_words, tmp_path)
+            os.replace(tmp_path, str(path))
+        finally:
+            Path(tmp_path).unlink(missing_ok=True)
+        return
     ass_text = core_captions.generate_ass(
         clip_words, preset=preset, colour=caption_colour or None,
         font=caption_font or None)
