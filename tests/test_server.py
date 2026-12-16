@@ -146,8 +146,8 @@ def test_config():
     config = response.json()
     assert config["platforms"] == ["YouTube Shorts", "Instagram Reels",
                                    "TikTok", "Facebook Reels"]
-    assert config["platform_rules"]["YouTube Shorts"]["max_seconds"] == 60
-    assert config["platform_rules"]["TikTok"]["max_seconds"] == 90
+    assert config["platform_rules"]["YouTube Shorts"]["max_seconds"] == 300
+    assert config["platform_rules"]["TikTok"]["max_seconds"] == 300
     assert "30 seconds" in config["clip_durations"]
     assert "Accurate - small (best for Urdu, slowest)" in \
         config["transcribe_models"]
