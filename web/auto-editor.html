@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shorts Maker — Auto Editor</title>
 <meta name="description" content="Edit your own clip directly: trim, cuts, filter, captions, music, export. Free and local.">
-<link rel="icon" href="favicon.ico?v=20261216e" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261216e">
+<link rel="icon" href="favicon.ico?v=20261216f" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261216f">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- Same typography as the main page: Outfit for headings/logo,
      Plus Jakarta Sans for body/UI. Google Fonts is progressive
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261216e">
+<link rel="stylesheet" href="style.css?v=20261216f">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
   <div class="header-inner">
     <div class="brand">
       <span class="logo" aria-hidden="true">
-        <img src="logo.png?v=20261216e" alt="" width="41" height="40">
+        <img src="logo.png?v=20261216f" alt="" width="41" height="40">
       </span>
       <span class="brand-text">
         <span class="brand-name">Shorts Maker</span>
@@ -50,7 +50,7 @@
 <main class="page editor-page">
   <div class="page-intro">
     <h1>Auto Editor</h1>
-    <p class="hero-sub">Clip do, software khud edit karega: khamoshi kaatega, jump cuts, hook effect, bare captions. Ek click Auto Edit.</p>
+    <p class="hero-sub">Clip do, software khud edit karega: khamoshi kaatega, purana text blur karega, jump cuts, hook effect, bare captions. Ek click Auto Edit.</p>
   </div>
 
   <section class="card" aria-labelledby="ed-step1">
@@ -94,6 +94,16 @@
     <div class="field check-field"><label class="check-label">
       <input type="checkbox" id="edSilence" checked><span>Remove silences (khamoshi kaato)</span></label>
       <p class="hint">Bolne ke darmiyan ki khaali jagah kat jayegi, video tez lagegi.</p></div>
+    <div class="field"><label for="edBlurText">Blur text in video (purana text blur karo)</label>
+      <select id="edBlurText">
+        <option value="auto" selected>Auto detect (text khud dhoondo)</option>
+        <option value="bottom">Bottom text (neeche caption)</option>
+        <option value="top">Top text (upar title)</option>
+        <option value="top_bottom">Top and bottom (dono)</option>
+        <option value="corners">Corners (brand logo / watermark)</option>
+        <option value="off">Off (blur nahi karna)</option>
+      </select>
+      <p class="hint">Video mein pehle se likha text aur brand logo/watermark (konon wala) blur ho jayega. Hamare naye captions saaf rahenge.</p></div>
     <div class="field"><label for="edHookEffect">Hook effect (pehla second)</label>
       <select id="edHookEffect">
         <option value="none">None</option>
@@ -184,12 +194,12 @@
 
   <footer class="card footer-card">
     <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
-    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261216e" alt="" width="31" height="30"> Developed by Haroon Haider · v2026.12.16e</span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261216f" alt="" width="31" height="30"> Developed by Haroon Haider · v2026.12.16f</span>
     <span class="footer-right">Free, local, v1.0 M1</span>
   </footer>
 </main>
-<script src="auto-editor.js?v=20261216e"></script>
-<script src="state.js?v=20261216e"></script>
-<script src="sidebar.js?v=20261216e"></script>
+<script src="auto-editor.js?v=20261216f"></script>
+<script src="state.js?v=20261216f"></script>
+<script src="sidebar.js?v=20261216f"></script>
 </body>
 </html>
