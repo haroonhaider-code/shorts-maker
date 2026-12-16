@@ -43,6 +43,7 @@ import app as app_module  # noqa: E402  (app.py, the Gradio engine)
 from core import batch as batch_module  # noqa: E402
 from core import crop as crop_module  # noqa: E402
 from core import doodle as doodle_module  # noqa: E402
+from core import effects as effects_module  # noqa: E402
 from core import endcard as endcard_module  # noqa: E402
 from core import music as music_module  # noqa: E402
 from core import quran as quran_module  # noqa: E402
@@ -730,7 +731,7 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
                      length, material_paths, captions_on,
                      caption_style="yellow highlight", clip_speed=1.0,
                      fade_in_out=False, role_voices=None,
-                     voice_style="normal", preset="", reference=""):
+                     voice_style="normal", preset="", reference="", image_style=""):
     """Background thread for POST /api/topic-video. Same job record
     shape as the batch job, so the existing SSE endpoint streams it
     unchanged. Keys (llm_key, pexels_key, pixabay_key, coverr_key,
@@ -780,7 +781,8 @@ def _run_topic_video(job_id, topic, script, voice, llm_provider,
                 llm_provider if material_mode in
                 ("ai_images", "ai_generate") else "",
                 llm_key if material_mode in
-                ("ai_images", "ai_generate") else ""))
+                ("ai_images", "ai_generate") else "",
+                style=image_style))
         weights = topic_module.scene_weights(scenes)
         if material_mode == "ai_images":
             paths = [str(path) for path in (material_paths or [])]
@@ -1047,6 +1049,8 @@ class PreviewRequest(BaseModel):
     end_card_preset: str = "pop"
     end_card_duration: float = 2.0
     colour_filter: str = "none"
+    silence_removal: bool = False
+    hook_effect: str = "none"
 
 
 class CoverPreviewRequest(BaseModel):
@@ -1099,6 +1103,8 @@ class ExportRequest(BaseModel):
     end_card_preset: str = "pop"
     end_card_duration: float = 2.0
     colour_filter: str = "none"
+    silence_removal: bool = False
+    hook_effect: str = "none"
 
 
 class DownloadRequest(BaseModel):
@@ -1819,6 +1825,7 @@ def topic_prompts(
     length: str = Form("long"),
     llm_provider: str = Form(""),
     llm_key: str = Form(""),
+    image_style: str = Form(""),
 ):
     """Image prompts for a topic video, before any video is made.
 
@@ -1846,7 +1853,7 @@ def topic_prompts(
         used_script, script_note = topic_module.generate_script(
             topic, llm_provider, llm_key, length=length)
     scenes, prompts, prompt_note = topic_module.build_image_prompts(
-        topic, used_script, llm_provider, llm_key)
+        topic, used_script, llm_provider, llm_key, style=image_style)
     return {"script": used_script, "script_note": script_note,
             "scenes": scenes, "image_prompts": prompts,
             "prompt_note": prompt_note}
@@ -1879,6 +1886,7 @@ def topic_video(
     voice_style: str = Form("normal"),
     preset: str = Form(""),
     reference: str = Form(""),
+    image_style: str = Form(""),
 ):
     """Start a topic video in a background thread. Same job record
     shape as /api/batch, so the existing SSE endpoint
@@ -1980,7 +1988,7 @@ def topic_video(
               length, saved_paths, captions_on,
               caption_style, speed, fade_in_out,
               clean_role_voices, voice_style, preset,
-              (reference or "").strip()[:120]),
+              (reference or "").strip()[:120], image_style),
         daemon=True)
     thread.start()
     return {"job_id": job_id}
@@ -2493,6 +2501,9 @@ def preview(body: PreviewRequest):
     path = _unwrap(shown)
     try:
         _apply_colour_filter(path, body.colour_filter)
+        if body.silence_removal:
+            effects_module.remove_silences(path)
+        effects_module.apply_hook_effect(path, body.hook_effect)
     except RuntimeError as exc:
         return JSONResponse(status_code=200, content={"error": str(exc)})
     url = _media_url(path)
@@ -2771,6 +2782,16 @@ def export(body: ExportRequest):
                 _apply_colour_filter(str(item["video"]), body.colour_filter)
             except RuntimeError as exc:
                 return {"error": str(exc)}
+    if exports and (body.silence_removal or str(body.hook_effect or "none") != "none"):
+        for item in exports:
+            try:
+                if body.silence_removal:
+                    effects_module.remove_silences(str(item["video"]))
+                effects_module.apply_hook_effect(str(item["video"]), body.hook_effect)
+            except RuntimeError as exc:
+                return {"error": str(exc)}
+        if body.silence_removal and body.captions_on:
+            status = ((status or "") + " Note: silence removal shortens the video, caption timing may shift.")
     if exports and (clip_speed != 1.0 or fade_seconds > 0):
         scaled_any = False
         for item in exports:
