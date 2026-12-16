@@ -750,6 +750,8 @@
         end_adj: el("adjustEnd").value.trim(),
         voice_preset: el("voicePreset").value,
         jump_cuts: el("jumpCuts").value,
+        silence_removal: el("silenceRemoval") ? el("silenceRemoval").checked : false,
+        hook_effect: el("hookEffect") ? el("hookEffect").value : "none",
         captions_on: extrasPayload().captions_on,
         caption_style: extrasPayload().caption_style,
         caption_colour: extrasPayload().caption_colour,
@@ -968,6 +970,8 @@
         cover_position: coverPosition,
         voice_preset: el("voicePreset").value,
         jump_cuts: el("jumpCuts").value,
+        silence_removal: el("silenceRemoval") ? el("silenceRemoval").checked : false,
+        hook_effect: el("hookEffect") ? el("hookEffect").value : "none",
         video_size: el("videoSize").value
       })
     })
