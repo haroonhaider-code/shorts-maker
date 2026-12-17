@@ -499,7 +499,7 @@ def gradient_image(path, index, size_name="vertical"):
 
 
 def _run(cmd, timeout=900):
-    result = subprocess.run(cmd, capture_output=True, text=True,
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError("Video render failed. Try again.")
