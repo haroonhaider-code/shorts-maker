@@ -67,7 +67,7 @@ def test_nav_and_logo_on_all_pages():
                      'href="/user-guide.pdf"'):
             assert href in html, (page, href)
         # HM logo + favicon on every page.
-        assert html.count('src="logo.png?v=20261217c"') >= 2, page  # header + footer
+        assert html.count('src="logo.png?v=20261217d"') >= 2, page  # header + footer
         assert 'rel="icon"' in html, page
         assert "favicon.ico" in html, page
     # Active state follows the page.
