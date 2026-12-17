@@ -45,6 +45,7 @@ def _sanitize_no_proxy():
 
 _sanitize_no_proxy()
 
+import errno
 import importlib
 import json
 import hashlib
@@ -422,27 +423,89 @@ def probe_video(path):
     if _ffprobe() is None:
         raise ValueError("FFmpeg is not installed or not on PATH. "
                          "Install FFmpeg and try again.")
+    ext = Path(path).suffix.lower()
+    supported = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi",
+                 ".mpg", ".mpeg", ".wmv", ".flv", ".3gp", ".ts",
+                 ".mts", ".m2ts"}
+    if ext and ext not in supported:
+        raise ValueError(
+            "Unsupported video format (%s). Use MP4, MOV, MKV, WebM, "
+            "M4V or AVI." % ext)
     rc, out, err = _run([_ffprobe(), "-v", "error", "-show_format",
-                         "-show_streams", "-of", "json", path])
-    if rc != 0:
-        # Never show ffprobe's stderr: it contains the local file
-        # path and raw tool output, not a user-readable message.
-        raise ValueError("Could not read this video. "
-                         "Unsupported format?")
-    data = json.loads(out)
+                         "-show_streams", "-of", "json", path], timeout=120)
+    if rc != 0 or not out.strip():
+        raise ValueError(
+            "Could not read this video file. It may be corrupt, "
+            "incomplete (download/upload did not finish), or use a "
+            "codec FFmpeg cannot decode. Re-copy the full file and "
+            "try again.")
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise ValueError("Could not read this video file (bad probe "
+                         "output). Re-copy the full file and try again.")
     duration = 0.0
     width = height = 0
     has_audio = False
+    video_codec = audio_codec = pix_fmt = ""
+    fps = avg_fps = r_fps = 0.0
+    def _rate(value):
+        try:
+            if "/" in str(value):
+                a, b = str(value).split("/", 1)
+                return float(a) / float(b) if float(b) else 0.0
+            return float(value or 0)
+        except (TypeError, ValueError, ZeroDivisionError):
+            return 0.0
     for stream in data.get("streams", []):
-        if stream.get("codec_type") == "video":
-            width = int(stream.get("width", 0))
-            height = int(stream.get("height", 0))
-        if stream.get("codec_type") == "audio":
+        if stream.get("codec_type") == "video" and not video_codec:
+            width = int(stream.get("width", 0) or 0)
+            height = int(stream.get("height", 0) or 0)
+            video_codec = str(stream.get("codec_name") or "").lower()
+            pix_fmt = str(stream.get("pix_fmt") or "").lower()
+            avg_fps = _rate(stream.get("avg_frame_rate"))
+            r_fps = _rate(stream.get("r_frame_rate"))
+            fps = avg_fps or r_fps
+        if stream.get("codec_type") == "audio" and not has_audio:
             has_audio = True
+            audio_codec = str(stream.get("codec_name") or "").lower()
+    if not video_codec:
+        raise ValueError("This file has no video stream. Upload a "
+                         "video file, not only audio.")
     fmt = data.get("format", {})
-    duration = float(fmt.get("duration", 0) or 0)
+    try:
+        duration = float(fmt.get("duration", 0) or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    is_vfr = bool(avg_fps and r_fps and
+                  abs(avg_fps - r_fps) / max(avg_fps, r_fps) > 0.02)
+    if not is_vfr:
+        # Phone VFR can report avg ~= r frame rate. Sample the
+        # first 300 packet timestamps: CFR gaps are equal, VFR
+        # gaps vary. Cheap, and only the head of the file.
+        try:
+            rc2, out2, _ = _run(
+                [_ffprobe(), "-v", "error", "-select_streams", "v:0",
+                 "-read_intervals", "%+#300", "-show_entries",
+                 "packet=pts_time", "-of", "csv=p=0", path],
+                timeout=30)
+            pts = sorted(float(x) for x in out2.split()
+                         if x.replace(".", "", 1).replace("-", "", 1).isdigit())
+            gaps = [round(b - a, 4) for a, b in zip(pts, pts[1:])
+                    if b > a]
+            if len(gaps) >= 20:
+                common = max(set(gaps), key=gaps.count)
+                odd = sum(1 for g in gaps
+                          if abs(g - common) > common * 0.25)
+                is_vfr = odd >= max(3, len(gaps) // 10)
+        except Exception:
+            pass
     return {"duration": duration, "width": width, "height": height,
-            "has_audio": has_audio}
+            "has_audio": has_audio, "video_codec": video_codec,
+            "is_vfr": is_vfr,
+            "audio_codec": audio_codec, "pix_fmt": pix_fmt,
+            "fps": fps, "avg_frame_rate": avg_fps,
+            "r_frame_rate": r_fps}
 
 
 def extract_wav(video_path, wav_path):
@@ -624,7 +687,16 @@ def transcribe_cached(video_path, language, model_size="small",
                       "text": str(w["text"])} for w in words]
             _write_cache_atomic(cache_file, {"words": words})
             return words, "Transcribed with core.transcribe."
-        except Exception:  # noqa: BLE001 - fall through to whisper
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc)
+            # Model download / RAM / disk / missing software:
+            # retrying the same model in the fallback only repeats
+            # the same failure and wastes minutes. Audio-only with
+            # the exact reason instead.
+            if any(k in msg.lower() for k in (
+                    "could not download", "not enough ram",
+                    "disk is full", "software is missing")):
+                return [], msg
             note = "core.transcribe failed. "
         else:
             note = ""
@@ -687,11 +759,28 @@ def transcribe_cached(video_path, language, model_size="small",
                     pass
         _write_cache_atomic(cache_file, {"words": words})
         return words, note + "Transcribed with faster-whisper (small)."
-    except Exception:  # noqa: BLE001 - Whisper download can fail
-        # Never surface the raw exception: it can contain local
-        # paths (model cache dir) and raw library errors.
-        return [], (note + "Whisper transcription failed. "
-                   "Hook scoring will use audio only.")
+    except Exception as exc:  # noqa: BLE001 - Whisper download can fail
+        detail = (type(exc).__name__ + " " + str(exc)).lower()
+        if isinstance(exc, MemoryError) or "out of memory" in detail:
+            reason = ("Transcription model could not load: not "
+                      "enough RAM. Close other apps, choose Fast - "
+                      "tiny, then try again. ")
+        elif getattr(exc, "errno", None) == errno.ENOSPC or "no space" in detail:
+            reason = ("Transcription model could not download: "
+                      "disk is full. Free some space, then try "
+                      "again. ")
+        elif any(k in detail for k in ("connection", "timeout",
+                 "timed out", "dns", "ssl", "huggingface",
+                 "download", "network", "proxy")):
+            reason = ("Transcription model could not download "
+                      "(first run needs internet once). Check "
+                      "internet, then run Find Hooks again. ")
+        else:
+            reason = ("Transcription stopped (%s). Choose Fast - "
+                      "tiny and try again. " % type(exc).__name__)
+        return [], (note + reason +
+                   "Hook scoring used audio only, so captions "
+                   "may be empty.")
 
 
 def _text_score(words, start, end):
@@ -838,10 +927,15 @@ def score_clips(duration, rms, words, want=10, clip_len=30.0):
             pass
     if duration <= 0:
         return []
-    if duration < 15:
+    if duration < max(15.0, float(clip_len or 0)):
+        # Shorter than the chosen clip (e.g. 40s video, 180s
+        # chosen): one whole-video clip, never an error.
         return [{"start": 0.0, "end": float(duration), "score": 50.0,
-                 "reason": "Video is shorter than 15 seconds, one clip only."}]
-    step = 10.0
+                 "reason": "Video is shorter than the chosen clip "
+                           "length, one whole-video clip only.",
+                 "audio": float(round(_audio_for_window(
+                     rms, 0.0, duration), 1))}]
+    step = 10.0 if clip_len <= 60 else 30.0
     length = min(clip_len, duration)
     starts = []
     s = 0.0
@@ -1597,6 +1691,427 @@ def _download_attempts(service, format_choice):
     return attempts
 
 
+# --- No-login YouTube fallbacks (Haroon 2026-12-17: bot-check
+# still on v16k, login/cookies explicitly refused). Order after
+# yt-dlp player clients: nightly yt-dlp exe (if user updated),
+# Cobalt public instances, Invidious, Piped. Public instances can
+# be down/rate-limited; final message says so honestly.
+_COBALT_INSTANCES = [
+    "https://cobaltapi.kittycat.boo",
+    "https://api.cobalt.liubquanti.click",
+    "https://cobaltapi.squair.xyz",
+    "https://api.cobalt.tools",
+]
+_INVIDIOUS_FALLBACK = [
+    "https://yt.chocolatemoo53.com",
+    "https://inv.nadeko.net",
+    "https://invidious.nerdvpn.de",
+    "https://invidious.tiekoetter.com",
+]
+_PIPED_INSTANCES = [
+    "https://pipedapi.kavin.rocks",
+    "https://pipedapi.adminforge.de",
+    "https://api.piped.yt",
+    "https://pipedapi.drgns.space",
+]
+_DOWNLOAD_UA = "ShortsMaker/1.0 (local desktop app)"
+
+
+def _youtube_video_id(url):
+    from urllib.parse import parse_qs, urlparse
+    parsed = urlparse(str(url or ""))
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    parts = [p for p in parsed.path.split("/") if p]
+    vid = None
+    if host == "youtu.be" and parts:
+        vid = parts[0]
+    elif parts and parts[0] == "watch":
+        vid = (parse_qs(parsed.query).get("v") or [None])[0]
+    elif len(parts) >= 2 and parts[0] in ("shorts", "live", "embed", "v"):
+        vid = parts[1]
+    return vid if vid and re.fullmatch(r"[A-Za-z0-9_-]{6,20}", vid) else None
+
+
+def _http_open(req, timeout=20):
+    import ssl
+    import urllib.request
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+    return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+
+
+def _http_json(url, payload=None, timeout=20):
+    import urllib.request
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers={
+        "User-Agent": _DOWNLOAD_UA, "Accept": "application/json",
+        **({"Content-Type": "application/json"} if data else {})})
+    with _http_open(req, timeout=timeout) as resp:
+        return json.loads(resp.read(4 * 1024 * 1024).decode(
+            "utf-8", "replace"))
+
+
+def _stream_to_file(url, dest, progress=None, stage="Downloading"):
+    """Stream an https media URL to dest, 500 MB cap, progress."""
+    import urllib.request
+    if not str(url).startswith("https://"):
+        raise ValueError("insecure stream url")
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _DOWNLOAD_UA})
+    done = 0
+    with _http_open(req, timeout=60) as resp, open(dest, "wb") as out:
+        total = int(resp.headers.get("Content-Length") or 0)
+        if total > 500 * 1024 * 1024:
+            raise ValueError("file over 500 MB")
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            done += len(chunk)
+            if done > 500 * 1024 * 1024:
+                raise ValueError("file over 500 MB")
+            out.write(chunk)
+            if progress is not None and total:
+                progress(0.02 + 0.20 * min(1.0, done / total),
+                         "%s... %d%%" % (stage, done * 100 // total))
+    if done == 0:
+        raise ValueError("empty stream")
+    return str(dest)
+
+
+def _merge_av(video_url, audio_url, dest, progress=None, stage=""):
+    """Download separate video+audio streams and merge with FFmpeg."""
+    if _ffmpeg() is None:
+        raise ValueError("FFmpeg needed to merge streams")
+    tmp_v = Path(str(dest) + ".video.part")
+    tmp_a = Path(str(dest) + ".audio.part")
+    try:
+        _stream_to_file(video_url, tmp_v, progress, stage)
+        _stream_to_file(audio_url, tmp_a, progress, stage)
+        rc, _o, _e = _run(
+            [_ffmpeg(), "-y", "-v", "error", "-i", str(tmp_v),
+             "-i", str(tmp_a), "-c", "copy",
+             "-movflags", "+faststart", str(dest)], timeout=1800)
+        if rc != 0 or not Path(dest).is_file():
+            # Codec copy can fail (webm+opus): re-encode audio.
+            rc, _o, _e = _run(
+                [_ffmpeg(), "-y", "-v", "error", "-i", str(tmp_v),
+                 "-i", str(tmp_a), "-c:v", "copy", "-c:a", "aac",
+                 "-movflags", "+faststart", str(dest)], timeout=1800)
+        if rc != 0 or not Path(dest).is_file() or \
+                Path(dest).stat().st_size == 0:
+            raise ValueError("merge failed")
+        return str(dest)
+    finally:
+        tmp_v.unlink(missing_ok=True)
+        tmp_a.unlink(missing_ok=True)
+
+
+def _pick_height(streams, choice, height_keys=("height",)):
+    def h_of(s):
+        for k in height_keys:
+            try:
+                if s.get(k):
+                    return int(str(s[k]).rstrip("p"))
+            except (TypeError, ValueError):
+                pass
+        m = re.search(r"(\d{3,4})p", str(s.get("quality") or
+                                         s.get("qualityLabel") or
+                                         s.get("resolution") or ""))
+        return int(m.group(1)) if m else 0
+    streams = [s for s in streams if s.get("url")]
+    if not streams:
+        return None
+    if str(choice).isdigit():
+        under = [s for s in streams if 0 < h_of(s) <= int(choice)]
+        if under:
+            return max(under, key=h_of)
+    return max(streams, key=h_of)
+
+
+def _cobalt_download(url, dest, choice, progress=None):
+    quality = choice if str(choice).isdigit() else "1080"
+    payload = {"url": url, "videoQuality": quality,
+               "downloadMode": "audio" if choice == "mp3" else "auto",
+               "audioFormat": "mp3", "filenameStyle": "basic"}
+    errors = []
+    for base in _COBALT_INSTANCES:
+        try:
+            if progress is not None:
+                progress(0.05, "YouTube bot-check: Cobalt public "
+                               "server try ho raha hai...")
+            data = _http_json(base.rstrip("/") + "/", payload,
+                              timeout=30)
+            status = str(data.get("status") or "")
+            if status in ("tunnel", "redirect", "stream") and \
+                    data.get("url"):
+                return _stream_to_file(data["url"], dest, progress,
+                                       "Cobalt se download")
+            if status == "picker" and data.get("picker"):
+                item = next((i for i in data["picker"]
+                             if i.get("type") == "video" and
+                             i.get("url")), None)
+                if item:
+                    return _stream_to_file(item["url"], dest,
+                                           progress,
+                                           "Cobalt se download")
+            errors.append(status or "no url")
+        except Exception as exc:  # noqa: BLE001 - next instance
+            errors.append(type(exc).__name__)
+    raise ValueError("cobalt failed: " + ",".join(errors[:4]))
+
+
+def _invidious_instances():
+    try:
+        data = _http_json(
+            "https://api.invidious.io/instances.json?sort_by=health",
+            timeout=10)
+        out = []
+        for _name, info in data:
+            if isinstance(info, dict) and info.get("api") and \
+                    info.get("type") == "https" and info.get("uri"):
+                out.append(str(info["uri"]).rstrip("/"))
+        if out:
+            return out[:5]
+    except Exception:
+        pass
+    return list(_INVIDIOUS_FALLBACK)
+
+
+def _invidious_download(vid, dest, choice, progress=None):
+    for base in _invidious_instances():
+        try:
+            if progress is not None:
+                progress(0.05, "Invidious public server try ho "
+                               "raha hai...")
+            data = _http_json(
+                "%s/api/v1/videos/%s?fields=title,formatStreams,"
+                "adaptiveFormats" % (base, vid), timeout=20)
+            if choice == "mp3":
+                audio = [f for f in data.get("adaptiveFormats") or []
+                         if str(f.get("type") or "").startswith("audio")]
+                best = max(audio, key=lambda f: int(
+                    f.get("bitrate") or 0), default=None)
+                if best:
+                    return _stream_to_file(best["url"], dest,
+                                           progress, "Invidious")
+                continue
+            combined = _pick_height(data.get("formatStreams") or [],
+                                    choice)
+            adaptive_v = [f for f in data.get("adaptiveFormats") or []
+                          if str(f.get("type") or "").startswith("video")]
+            adaptive_a = [f for f in data.get("adaptiveFormats") or []
+                          if str(f.get("type") or "").startswith("audio")]
+            best_v = _pick_height(adaptive_v, choice)
+            # Prefer adaptive HD when it beats combined (720p cap).
+            def _h(s):
+                if not s:
+                    return 0
+                m = re.search(r"(\d{3,4})", str(
+                    s.get("resolution") or s.get("qualityLabel") or ""))
+                return int(m.group(1)) if m else 0
+            if best_v and adaptive_a and _h(best_v) > _h(combined):
+                best_a = max(adaptive_a, key=lambda f: int(
+                    f.get("bitrate") or 0))
+                return _merge_av(best_v["url"], best_a["url"], dest,
+                                 progress, "Invidious")
+            if combined:
+                return _stream_to_file(combined["url"], dest,
+                                       progress, "Invidious")
+        except Exception:  # noqa: BLE001 - next instance
+            continue
+    raise ValueError("invidious failed")
+
+
+def _piped_download(vid, dest, choice, progress=None):
+    for base in _PIPED_INSTANCES:
+        try:
+            if progress is not None:
+                progress(0.05, "Piped public server try ho raha hai...")
+            data = _http_json("%s/streams/%s" % (base, vid),
+                              timeout=20)
+            if choice == "mp3":
+                audio = data.get("audioStreams") or []
+                best = max(audio, key=lambda f: int(
+                    f.get("bitrate") or 0), default=None)
+                if best and best.get("url"):
+                    return _stream_to_file(best["url"], dest,
+                                           progress, "Piped")
+                continue
+            videos = data.get("videoStreams") or []
+            combined = [v for v in videos if not v.get("videoOnly")]
+            best_c = _pick_height(combined, choice)
+            best_v = _pick_height(videos, choice)
+            audio = data.get("audioStreams") or []
+            def _h(s):
+                return int(s.get("height") or 0) if s else 0
+            if best_v and best_v.get("videoOnly") and audio and \
+                    _h(best_v) > _h(best_c):
+                best_a = max(audio, key=lambda f: int(
+                    f.get("bitrate") or 0))
+                return _merge_av(best_v["url"], best_a["url"], dest,
+                                 progress, "Piped")
+            if best_c:
+                return _stream_to_file(best_c["url"], dest, progress,
+                                       "Piped")
+            if best_v and audio:
+                best_a = max(audio, key=lambda f: int(
+                    f.get("bitrate") or 0))
+                return _merge_av(best_v["url"], best_a["url"], dest,
+                                 progress, "Piped")
+        except Exception:  # noqa: BLE001 - next instance
+            continue
+    raise ValueError("piped failed")
+
+
+def _pot_extractor_args():
+    """bgutil PO-token provider args when available.
+
+    Plugin ships in requirements (bgutil-ytdlp-pot-provider).
+    Provider server: local HTTP server on 4416 if running, or a
+    bundled/user server folder for script mode. No token, no
+    login, no cookies are stored by Shorts Maker."""
+    args = {}
+    try:
+        import yt_dlp_plugins.extractor.getpot_bgutil_http  # noqa
+        args["youtubepot-bgutilhttp"] = {
+            "base_url": ["http://127.0.0.1:4416"]}
+    except Exception:
+        pass
+    for cand in (BASE_DIR / "assets" / "bgutil-pot-provider" / "server",
+                 STORAGE_DIR / "tools" / "bgutil-pot-provider" / "server"):
+        if cand.is_dir():
+            args["youtubepot-bgutilscript"] = {
+                "server_home": [str(cand)]}
+            break
+    return args
+
+
+def _ytdlp_nightly_exe():
+    cand = STORAGE_DIR / "tools" / "yt-dlp.exe"
+    return cand if cand.is_file() and cand.stat().st_size > 1000000 \
+        else None
+
+
+def update_ytdlp_nightly():
+    """Download latest yt-dlp nightly exe into storage/tools.
+
+    Windows only (the .exe); returns plain status dict."""
+    if os.name != "nt":
+        return {"ok": False, "message": "Nightly update button "
+                "Windows par hai. Is build mein yt-dlp pehle se "
+                "latest hai."}
+    dest_dir = STORAGE_DIR / "tools"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    tmp = dest_dir / "yt-dlp.exe.tmp"
+    url = ("https://github.com/yt-dlp/yt-dlp-nightly-builds/"
+           "releases/latest/download/yt-dlp.exe")
+    try:
+        _stream_to_file(url, tmp)
+        head = tmp.read_bytes()[:2]
+        if head != b"MZ" or tmp.stat().st_size < 1000000:
+            raise ValueError("bad download")
+        os.replace(tmp, dest_dir / "yt-dlp.exe")
+    except Exception as exc:  # noqa: BLE001
+        tmp.unlink(missing_ok=True)
+        return {"ok": False, "message": "yt-dlp update nahi hua "
+                "(%s). Internet check karke dobara try karo."
+                % type(exc).__name__}
+    version = ""
+    try:
+        proc = subprocess.run([str(dest_dir / "yt-dlp.exe"),
+                               "--version"], capture_output=True,
+                              text=True, timeout=30)
+        version = proc.stdout.strip()
+    except Exception:
+        pass
+    return {"ok": True, "message": "yt-dlp nightly update ho gaya"
+            + (" (%s)" % version if version else "") +
+            ". Ab dobara Download try karo."}
+
+
+def _nightly_download(url, dest_template, choice, js_name, js_path,
+                      progress=None):
+    exe = _ytdlp_nightly_exe()
+    if exe is None:
+        raise ValueError("no nightly exe")
+    selectors = _format_selectors("YouTube", choice)
+    for client in (None, ["tv"], ["mweb"], ["android_vr"]):
+        cmd = [str(exe), "--no-playlist", "--max-filesize", "500M",
+               "--socket-timeout", "30", "--retries", "5",
+               "--fragment-retries", "5", "--continue",
+               "--merge-output-format", "mp4",
+               "-f", selectors[0], "-o", str(dest_template)]
+        if js_name:
+            cmd += ["--js-runtimes", "%s:%s" % (js_name, js_path),
+                    "--remote-components", "ejs:github"]
+        if client:
+            cmd += ["--extractor-args",
+                    "youtube:player_client=" + ",".join(client)]
+        ffmpeg_dir = find_ffmpeg_dir()
+        if ffmpeg_dir:
+            cmd += ["--ffmpeg-location", ffmpeg_dir]
+        if choice == "mp3":
+            cmd += ["-x", "--audio-format", "mp3"]
+        cmd.append(url)
+        if progress is not None:
+            progress(0.05, "yt-dlp nightly try ho raha hai...")
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=3600)
+        if proc.returncode == 0:
+            return True
+    raise ValueError("nightly failed")
+
+
+def _youtube_public_fallbacks(url, token, choice, js_name, js_path,
+                              progress=None):
+    """Cobalt -> Invidious -> Piped -> nightly. Returns path."""
+    vid = _youtube_video_id(url)
+    ext = ".mp3" if choice == "mp3" else ".mp4"
+    dest = STORAGE_DIR / ("downloaded_%s%s" % (token, ext))
+    tried = []
+    # Nightly first when the user pressed update: newest fixes.
+    try:
+        _nightly_download(
+            url, STORAGE_DIR / ("downloaded_%s.%%(ext)s" % token),
+            choice, js_name, js_path, progress)
+        for cand_ext in (".mp3", ".mp4", ".mkv", ".webm"):
+            cand = STORAGE_DIR / ("downloaded_%s%s" % (token, cand_ext))
+            if cand.is_file() and cand.stat().st_size > 0:
+                return str(cand)
+        tried.append("yt-dlp nightly")
+    except Exception:
+        if _ytdlp_nightly_exe() is not None:
+            tried.append("yt-dlp nightly")
+    for name, fn in (
+            ("Cobalt", lambda: _cobalt_download(url, dest, choice,
+                                                progress)),
+            ("Invidious", lambda: _invidious_download(
+                vid, dest, choice, progress) if vid else (_ for _ in ()).throw(ValueError("no id"))),
+            ("Piped", lambda: _piped_download(
+                vid, dest, choice, progress) if vid else (_ for _ in ()).throw(ValueError("no id")))):
+        try:
+            path = fn()
+            if Path(path).is_file() and Path(path).stat().st_size > 0:
+                return path
+        except Exception:  # noqa: BLE001 - next fallback
+            tried.append(name)
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+    raise ValueError(
+        "YouTube download failed: bot-check hai aur saare "
+        "no-login tareeqay try ho gaye (%s). Login ki zaroorat "
+        "nahi hai, lekin kuch videos par YouTube phir bhi rok "
+        "deta hai. Download page par 'Update yt-dlp' dabao, "
+        "thodi der baad dobara try karo, ya video file upload "
+        "kar do." % ", ".join(tried or ["public servers"]))
+
+
 def fetch_video_info(url):
     """SaveFrom-style step 1: title/thumbnail/duration + the
     quality choices actually available. Same strict allowlist,
@@ -1624,9 +2139,11 @@ def fetch_video_info(url):
                else [None])
     for client in clients:
         attempt_opts = dict(opts)
+        ea = _pot_extractor_args()
         if client:
-            attempt_opts["extractor_args"] = {
-                "youtube": {"player_client": client}}
+            ea["youtube"] = {"player_client": client}
+        if ea:
+            attempt_opts["extractor_args"] = ea
         try:
             with yt_dlp.YoutubeDL(attempt_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
@@ -1637,6 +2154,24 @@ def fetch_video_info(url):
                     client is clients[-1]:
                 break
     if not info:
+        if service == "YouTube" and _youtube_video_id(url):
+            # Bot-check on info too: still offer quality choices;
+            # download itself runs the public fallback chain.
+            return {"service": service, "title": "YouTube video",
+                    "duration": None, "thumbnail": None,
+                    "uploader": None,
+                    "options": [
+                        {"choice": "best",
+                         "label": "MP4 - Best quality (video + audio)",
+                         "height": None, "size_bytes": None},
+                        {"choice": "720",
+                         "label": "MP4 - 720p (video + audio)",
+                         "height": 720, "size_bytes": None},
+                        {"choice": "480",
+                         "label": "MP4 - 480p (video + audio)",
+                         "height": 480, "size_bytes": None},
+                        {"choice": "mp3", "label": "MP3 - Audio only",
+                         "height": None, "size_bytes": None}]}
         raise ValueError(_plain_download_reason(service, last_exc))
     formats = info.get("formats") or []
     heights = {}
@@ -1710,13 +2245,8 @@ def download_video_url_info(url, progress=None, format_choice=None):
     js_name = js_path = None
     if service == "YouTube":
         js_runtime = _find_js_runtime()
-        if js_runtime is None:
-            raise ValueError(
-                "YouTube download needs Deno (free). Install it "
-                "with: winget install DenoLand.Deno "
-                "then restart Shorts Maker, or upload a video file "
-                "instead.")
-        js_name, js_path = js_runtime
+        if js_runtime is not None:
+            js_name, js_path = js_runtime
     token = uuid.uuid4().hex[:12]
     out_path = STORAGE_DIR / ("downloaded_%s.%%(ext)s" % token)
 
@@ -1757,9 +2287,11 @@ def download_video_url_info(url, progress=None, format_choice=None):
         if js_name:
             opts["js_runtimes"] = {js_name: {"path": js_path}}
             opts["remote_components"] = ["ejs:github"]
+        ea = _pot_extractor_args()
         if client:
-            opts["extractor_args"] = {
-                "youtube": {"player_client": client}}
+            ea["youtube"] = {"player_client": client}
+        if ea:
+            opts["extractor_args"] = ea
         ffmpeg_dir = find_ffmpeg_dir()
         if ffmpeg_dir:
             opts["ffmpeg_location"] = ffmpeg_dir
@@ -1816,6 +2348,11 @@ def download_video_url_info(url, progress=None, format_choice=None):
             progress(0.05, "That way did not work. "
                            "Trying another way...")
     _clean_partials(token)
+    if service == "YouTube":
+        path = _youtube_public_fallbacks(
+            url, token, choice, js_name, js_path, progress)
+        return path, {"service": service,
+                      "watermark_possible": False}
     raise ValueError(_plain_download_reason(service, last_exc))
 
 
@@ -2027,6 +2564,130 @@ def _completion_line(status):
     return "Not completed yet."
 
 
+def _plain_find_hooks_error(exc, stage):
+    """Exact plain Find Hooks failure: step + cause + next step.
+
+    Never leaks local paths. Replaces the old generic
+    the old generic message (Haroon dragged an MP4 in,
+    2026-12-17, and got no usable reason)."""
+    stage = stage or "processing the video"
+    detail = (type(exc).__name__ + " " + str(exc)).lower()
+    if isinstance(exc, MemoryError) or "out of memory" in detail \
+            or "cannot allocate" in detail:
+        return ("Find Hooks stopped at %s: not enough RAM. Close "
+                "other apps, choose Fast - tiny or Skip "
+                "transcription, then try again." % stage)
+    if getattr(exc, "errno", None) == errno.ENOSPC or \
+            "no space" in detail or "disk full" in detail:
+        return ("Find Hooks stopped at %s: disk is full. Free "
+                "space on this drive (a large video needs room "
+                "for its copy, audio and clips), then try again."
+                % stage)
+    if isinstance(exc, PermissionError) or \
+            getattr(exc, "errno", None) in (errno.EACCES, errno.EPERM):
+        return ("Find Hooks stopped at %s: Windows would not let "
+                "Shorts Maker write its working files. Close the "
+                "video in other apps, check the install folder is "
+                "writable, then try again." % stage)
+    if isinstance(exc, FileNotFoundError):
+        return ("Find Hooks stopped at %s: the video file was "
+                "not found. It may have been moved or deleted "
+                "during upload. Drag it in again." % stage)
+    if isinstance(exc, subprocess.TimeoutExpired) or "timed out" in detail:
+        return ("Find Hooks stopped at %s: this step timed out. "
+                "The file may be corrupt or very large. Try a "
+                "shorter part (Crop page split) or Skip "
+                "transcription." % stage)
+    if isinstance(exc, ValueError):
+        msg = str(exc).strip()
+        # Plain handler messages pass through; anything carrying a
+        # local path is replaced by the step message below.
+        if msg and "\\\\" not in msg and ":/" not in msg and \
+                "/home/" not in msg and "/users/" not in msg.lower():
+            return msg if msg.startswith("Error:") else "Error: " + msg
+    return ("Find Hooks stopped at %s (%s). Try Skip "
+            "transcription once; if it stops at the same step, "
+            "send a screenshot of this exact message."
+            % (stage, type(exc).__name__))
+
+
+def _needs_conversion(info):
+    """(needed, reason) for browser/export-safe H.264/AAC CFR.
+
+    HEVC/AV1/VP9 MP4s drag in fine but preview/export break in
+    many browsers; VFR phone videos drift caption timing."""
+    codec = str(info.get("video_codec") or "").lower()
+    audio = str(info.get("audio_codec") or "").lower()
+    pix = str(info.get("pix_fmt") or "").lower()
+    avg = float(info.get("avg_frame_rate") or 0)
+    rfr = float(info.get("r_frame_rate") or 0)
+    vfr = bool(info.get("is_vfr")) or bool(
+        avg and rfr and abs(avg - rfr) / max(avg, rfr) > 0.02)
+    if codec and codec != "h264":
+        return True, codec.upper()
+    if "10" in pix or "12" in pix:
+        return True, "10-bit colour"
+    if vfr:
+        return True, "variable frame rate"
+    if audio and audio not in ("aac", "mp3"):
+        return True, audio.upper() + " audio"
+    return False, ""
+
+
+def _ensure_compatible_video(video_path, info, progress=None):
+    """Auto-convert HEVC/AV1/VFR/etc to H.264/AAC CFR MP4 once.
+
+    Cached by source size+mtime; original never modified."""
+    needed, reason = _needs_conversion(info)
+    if not needed:
+        return str(video_path), ""
+    if _ffmpeg() is None:
+        raise ValueError(
+            "This video uses %s, which needs conversion, but "
+            "FFmpeg is not installed or not on PATH. Install "
+            "FFmpeg, restart Shorts Maker, then try again." % reason)
+    src = Path(str(video_path))
+    try:
+        st = src.stat()
+        fingerprint = hashlib.sha256(
+            ("%s|%d|%d" % (src.resolve(), st.st_size,
+                           st.st_mtime_ns)).encode()).hexdigest()[:12]
+    except OSError:
+        fingerprint = uuid.uuid4().hex[:12]
+    dest = VIDEOS_DIR / ("%s_converted_%s.mp4"
+                         % (_safe_stem(src.name), fingerprint))
+    if dest.is_file() and dest.stat().st_size > 0:
+        return str(dest), ("Converted %s video to H.264 (saved "
+                           "copy reused). " % reason)
+    _progress(progress, 0.07,
+              "Video %s hai, H.264 mein convert ho rahi hai "
+              "(sirf pehli baar)..." % reason)
+    fps = float(info.get("avg_frame_rate") or info.get("fps") or 30)
+    fps = max(1.0, min(30.0, fps or 30.0))
+    tmp = dest.with_name(dest.name + ".tmp-%s.mp4" % uuid.uuid4().hex[:8])
+    cmd = [_ffmpeg(), "-y", "-v", "error", "-i", str(src),
+           "-map", "0:v:0", "-map", "0:a:0?",
+           "-vf", "fps=%.3f,format=yuv420p" % fps,
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+           str(tmp)]
+    rc, _out, _err = _run(cmd, timeout=6 * 3600)
+    if rc != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise ValueError(
+            "Could not convert this %s video to H.264. The file "
+            "may be corrupt. Try exporting it as MP4 (H.264) from "
+            "the phone/app that made it, then drag it in again."
+            % reason)
+    os.replace(tmp, dest)
+    return str(dest), ("Converted %s video to H.264 MP4 so "
+                       "preview and export work. " % reason)
+
+
+
 def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       clip_duration="30 seconds", custom_duration=None,
                       platform="YouTube Shorts",
@@ -2043,6 +2704,8 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
     # Concrete size is resolved after probing the duration, so
     # Auto can pick small for short and base for long videos.
     model_size = resolve_model_size(transcribe_model)
+    stage = "checking the clip duration"
+    convert_note = ""
     started = time.time()
     state = {"video": None, "words": [], "candidates": [], "transcript": ""}
     try:
@@ -2070,8 +2733,21 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                     "%s allows up to %d seconds."
                     % (platform, rule["max_seconds"]))
         if video_file is not None:
+            stage = "reading the uploaded video"
             video_path = video_file
+            src_file = Path(str(video_path))
+            if not src_file.is_file():
+                return (state, "Error: the uploaded video was not "
+                        "found. It may have been moved during "
+                        "upload. Drag it in again.",
+                        [], "", None, "Upload not found.")
+            if src_file.stat().st_size == 0:
+                return (state, "Error: the uploaded video is "
+                        "empty (0 bytes). The copy did not finish. "
+                        "Drag the full file in again.",
+                        [], "", None, "Empty upload.")
         elif youtube_url and youtube_url.strip():
+            stage = "downloading the video from the link"
             _progress(progress, 0.02, "Downloading video...")
             video_path = download_video_url(
                 youtube_url,
@@ -2085,22 +2761,54 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         # Auto-save: copy the uploaded video into storage/videos/,
         # so it survives a restart (Gradio temp uploads do not).
         # YouTube downloads are already in storage/, keep them there.
+        stage = "saving the uploaded video"
         try:
             src = Path(str(video_path))
             saved_copy = VIDEOS_DIR / src.name
             if src.exists() and src.resolve() != saved_copy.resolve():
-                if not saved_copy.exists() or (
-                        saved_copy.stat().st_size != src.stat().st_size):
-                    # Atomic copy (temp + replace): two concurrent
-                    # Find Hooks runs on same-named videos must not
-                    # interleave writes into the same file.
-                    tmp_copy = saved_copy.with_name(
-                        saved_copy.name + ".tmp-%s" % uuid.uuid4().hex[:8])
-                    shutil.copy(str(src), str(tmp_copy))
-                    os.replace(tmp_copy, saved_copy)
+                same_size = (saved_copy.exists() and
+                             saved_copy.stat().st_size ==
+                             src.stat().st_size)
+                if not same_size:
+                    # Large dragged MP4 (Haroon 2026-12-17): the
+                    # server already saved the upload once, so
+                    # MOVE it into storage/videos instead of a
+                    # second full copy. Copying doubled disk use
+                    # and a full disk then failed later with no
+                    # clear reason.
+                    in_uploads = False
+                    try:
+                        in_uploads = (CACHE_DIR.resolve() in
+                                      src.resolve().parents)
+                    except OSError:
+                        pass
+                    if in_uploads:
+                        try:
+                            os.replace(src, saved_copy)
+                        except OSError:
+                            shutil.move(str(src), str(saved_copy))
+                    else:
+                        free = shutil.disk_usage(
+                            str(VIDEOS_DIR)).free
+                        need = src.stat().st_size + 200 * 1024 * 1024
+                        if free < need:
+                            return (state,
+                                    "Error: not enough disk space "
+                                    "to save this video (needs "
+                                    "about %.1f GB free, %.1f GB "
+                                    "available). Free space, then "
+                                    "drag it in again."
+                                    % (need / 1e9, free / 1e9),
+                                    [], "", None, "Disk full.")
+                        tmp_copy = saved_copy.with_name(
+                            saved_copy.name + ".tmp-%s"
+                            % uuid.uuid4().hex[:8])
+                        shutil.copy(str(src), str(tmp_copy))
+                        os.replace(tmp_copy, saved_copy)
                 video_path = str(saved_copy)
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(_plain_find_hooks_error(exc, stage))
+        stage = "checking the video file"
         _progress(progress, 0.05, "Video check ho rahi hai...")
         # Auto-save restore: same video already processed? Load the
         # saved clips instead of transcribing again (seconds, not minutes).
@@ -2149,15 +2857,30 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
             return (state, status, rows, transcript_text, video_path,
                     "Select clips below, then export.")
         info = probe_video(video_path)
-        if not info["has_audio"]:
-            return (state, "Error: this video has no audio track. "
-                    "Shorts Maker needs audio to find hooks.",
-                    [], "", None, "No audio in this video.")
         if info["duration"] <= 0:
-            return (state, "Error: could not read the video duration.",
-                    [], "", None, "Could not read this video.")
+            return (state, "Error: could not read the video "
+                    "duration. The file may be corrupt or "
+                    "incomplete. Re-copy the full file and try "
+                    "again.", [], "", None,
+                    "Could not read this video.")
+        if info["duration"] < 1:
+            return (state, "Error: this video is under 1 second "
+                    "long, too short for a clip. Upload a longer "
+                    "video.", [], "", None, "Video too short.")
+        if not info["has_audio"]:
+            return (state, "Error: this video has no audio track, "
+                    "so hooks and captions cannot be made from "
+                    "voice. Upload the version with sound, or add "
+                    "audio in the Editor first.",
+                    [], "", None, "No audio in this video.")
+        stage = "converting the video codec"
+        video_path, convert_note = _ensure_compatible_video(
+            video_path, info, progress=progress)
+        if convert_note:
+            info = probe_video(video_path)
         model_size = resolve_model_size(transcribe_model,
                                         info["duration"])
+        stage = "extracting the audio"
         _progress(progress, 0.10, "Audio extract ho raha hai...")
         # Unique WAV per run: the old fixed <stem>.wav meant two
         # Find Hooks runs on same-named videos overwrote each
@@ -2166,6 +2889,7 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                                 % (_safe_stem(Path(video_path).name),
                                    uuid.uuid4().hex[:8]))
         extract_wav(video_path, wav_path)
+        stage = "measuring the audio loudness"
         rms = rms_per_second(wav_path)
         if skip_transcription:
             words, note = [], ("Transcription skipped (audio only). "
@@ -2213,16 +2937,37 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                         stage += (" - takreeban %d sec baaki"
                                   % int(eta))
                 _progress(progress, 0.25 + 0.45 * frac, stage)
+            stage = "transcribing the voice (captions)"
             words, note = transcribe_cached(
                 video_path, language, model_size,
                 progress=_transcribe_progress, wav_path=wav_path)
             _progress(progress, 0.70, "Transcription complete. "
                                        "Hooks score ho rahe hain...")
+        if not skip_transcription and not words:
+            loud = max(rms) if rms else 0
+            if loud <= 0:
+                note = (note + " No speech or sound was found in "
+                        "the audio track (it is silent), so clips "
+                        "were picked by position only and captions "
+                        "will be empty. Check the video volume. ")
+            elif "could not download" not in note and \
+                    "not enough RAM" not in note:
+                note = (note + " No speech was recognised (music, "
+                        "noise, or very quiet voice), so clips "
+                        "were picked from audio loudness only and "
+                        "captions will be empty. Check the "
+                        "language choice and volume. ")
+        stage = "scoring the hook clips"
         candidates = score_clips(info["duration"], rms, words,
                                  clip_len=clip_len)
+        stage = "saving the project"
         _progress(progress, 0.90, "Project auto-save ho raha hai...")
         if not candidates:
-            return (state, "No clips found. The video may be too short.",
+            return (state,
+                    "No clips found: the video is %.0f seconds "
+                    "and the chosen clip is %.0f seconds. Choose "
+                    "a shorter clip duration and try again."
+                    % (info["duration"], clip_len),
                     [], "", None, "No clips found.")
         transcript_text = " ".join(w["text"] for w in words) if words else ""
         state.update({"video": str(video_path), "words": words,
@@ -2245,10 +2990,10 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         status = ("Found %d clips of %s seconds for %s from a %s video "
                   "(%dx%d). Completed in %d seconds. Project auto-saved. "
                   "%s %s"
-                  % (len(candidates), int(clip_len), platform,
+                  % (len(candidates), int(round(candidates[0]["end"]-candidates[0]["start"])) if candidates else int(clip_len), platform,
                      _fmt_time(info["duration"]),
                      info["width"], info["height"],
-                     int(time.time() - started), note,
+                     int(time.time() - started), convert_note + note,
                      ("Captions are ON, so captions will be burned in."
                       if words else
                       "Captions cannot be burned in: no transcript "
@@ -2260,13 +3005,9 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                   % len(candidates))
         return (state, status, rows, transcript_text, video_path,
                 "Select clips below, then export.")
-    except ValueError as exc:
-        return (state, "Error: " + str(exc), [], "", None, "Error. See status.")
-    except Exception:  # noqa: BLE001 - UI must never crash
-        # Never surface the raw exception: it can contain local
-        # paths (e.g. from FFmpeg / model errors).
-        return (state, "Error: something went wrong. Try again with a "
-                "different video.", [], "", None, "Error. See status.")
+    except Exception as exc:  # noqa: BLE001 - UI must never crash
+        msg = _plain_find_hooks_error(exc, stage)
+        return (state, msg, [], "", None, "Error. See status.")
 
 
 def handle_save_transcript(state, edited_text):
