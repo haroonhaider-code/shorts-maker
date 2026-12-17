@@ -22,7 +22,7 @@ client = TestClient(server.app)
 
 @pytest.mark.parametrize("raw,needle", [
     ("ERROR: [youtube] abc: Private video", "private"),
-    ("ERROR: Sign in to confirm you're not a bot", "sign in"),
+    ("ERROR: Sign in to confirm you're not a bot", "bot-check"),
     ("ERROR: [youtube] abc: Video unavailable", "not available"),
     ("ERROR: Requested format is not available", "format"),
     ("ERROR: <urlopen error timed out>", "internet"),
