@@ -389,8 +389,10 @@
 
     fetch("/api/find-hooks", { method: "POST", body: form })
       .then(function (res) {
-        if (!res.ok) throw new Error("Find Hooks failed (HTTP " + res.status + ").");
-        return res.json();
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) throw new Error(data.error || ("Find Hooks upload failed (HTTP " + res.status + "). Check disk space and drag the file in again."));
+          return data;
+        });
       })
       .then(function (data) {
         if (data.error) throw new Error(data.error);
