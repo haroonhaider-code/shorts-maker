@@ -16,7 +16,7 @@ def test_settings_backup_ui():
     html = client.get("/settings").text
     for needle in ("exportKeysBtn", "importKeysBtn",
                    "importKeysFile", "backupPassword",
-                   "private rakho", "v2026.12.17d",
+                   "private rakho", "v2026.12.17e",
                    "downloadKeysTemplateBtn", ".txt",
                    "password se mehfooz nahi"):
         assert needle in html, needle
