@@ -68,7 +68,7 @@ def place_photo(video_path, photo_path, output_path, side="right",
         "-c:v", "libx264", "-pix_fmt", "yuv420p",
         "-c:a", "aac", str(output_path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if result.returncode != 0:
         raise RuntimeError("Photo placement failed. Try again.")
     return str(output_path), True
