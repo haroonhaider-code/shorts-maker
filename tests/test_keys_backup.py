@@ -16,7 +16,7 @@ def test_settings_backup_ui():
     html = client.get("/settings").text
     for needle in ("exportKeysBtn", "importKeysBtn",
                    "importKeysFile", "backupPassword",
-                   "private rakho", "v2026.12.17b"):
+                   "private rakho", "v2026.12.17c"):
         assert needle in html, needle
     js = (ROOT / "web" / "keys.js").read_text()
     assert "AES-GCM" in js and "PBKDF2" in js
