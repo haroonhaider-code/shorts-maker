@@ -234,7 +234,58 @@
       return JSON.parse(new TextDecoder().decode(plain));
     });
   }
+
+  var TXT_LABELS = {
+    pixabay: "pixabayKey", pixabaykey: "pixabayKey",
+    coverr: "coverrKey", coverrkey: "coverrKey",
+    pexels: "pexelsKey", pexelskey: "pexelsKey",
+    cloudflareaccountid: "cloudflareAccountId",
+    cloudflareid: "cloudflareAccountId",
+    accountid: "cloudflareAccountId",
+    cfaccountid: "cloudflareAccountId",
+    cloudflaretoken: "cloudflareToken",
+    cloudflareapitoken: "cloudflareToken",
+    cftoken: "cloudflareToken",
+    chatgpt: "openaiKey", chatgptkey: "openaiKey",
+    openai: "openaiKey", openaikey: "openaiKey",
+    gemini: "geminiKey", geminikey: "geminiKey",
+    scriptai: "llmKey", scriptaikey: "llmKey",
+    llm: "llmKey", llmkey: "llmKey", groq: "llmKey",
+    groqkey: "llmKey"
+  };
+  var TXT_TEMPLATE = [
+    "Shorts Maker API keys",
+    "Har line mein colon ke baad apni key likho. Jo key nahi hai, wo line khaali chhor do.",
+    "WARNING: ye Notepad file password se mehfooz nahi hai. Isay private rakho, kisi ko mat bhejo.",
+    "",
+    "Pixabay: ",
+    "Coverr: ",
+    "Pexels: ",
+    "Cloudflare Account ID: ",
+    "Cloudflare Token: ",
+    "ChatGPT: ",
+    "Gemini: ",
+    "Script AI: ",
+    ""
+  ].join("\r\n");
+  function parseTxtKeys(text) {
+    var keys = {};
+    String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/)
+      .forEach(function (line) {
+        var m = line.match(/^\s*([^:=#]+?)\s*[:=]\s*(.*?)\s*$/);
+        if (!m) return;
+        var label = m[1].toLowerCase().replace(/[^a-z0-9]/g, "");
+        var id = TXT_LABELS[label];
+        var value = m[2].replace(/^["']|["']$/g, "").trim();
+        if (!id || !value) return;
+        if (/^(yahan|your[-_ ]?key|placeholder|xxx+|<.*>)$/i
+            .test(value)) return;
+        keys[id] = value;
+      });
+    return { keys: keys, defaults: {} };
+  }
   window.__smKeysBackup = { encrypt: encryptBackup,
+    parseTxt: parseTxtKeys, txtTemplate: TXT_TEMPLATE,
     decrypt: decryptBackup, keyFields: KEY_FIELDS,
     defaultFields: DEFAULT_FIELDS };
 
@@ -302,6 +353,24 @@
   function init() {
     var exportBtn = document.getElementById("exportKeysBtn");
     var importBtn = document.getElementById("importKeysBtn");
+    var templateBtn = document.getElementById("downloadKeysTemplateBtn");
+    if (templateBtn) {
+      templateBtn.addEventListener("click", function () {
+        var blob = new Blob([TXT_TEMPLATE],
+          { type: "text/plain;charset=utf-8" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "shorts-maker-keys-template.txt";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); },
+          5000);
+        status("✓ Notepad template download ho gaya. Keys likh " +
+          "kar save karo, phir yahin Import karo. File private " +
+          "rakho, ye password se mehfooz nahi hai.", true);
+      });
+    }
     if (!exportBtn || !importBtn) return;
     exportBtn.addEventListener("click", function () {
       var password = document.getElementById("backupPassword").value;
@@ -339,15 +408,25 @@
       var input = document.getElementById("importKeysFile");
       var password = document.getElementById("importPassword").value;
       if (!input.files || !input.files[0]) {
-        status("✗ Pehle .smkeys backup file choose karo.", false);
+        status("✗ Pehle .smkeys ya Notepad .txt file choose karo.",
+          false);
         return;
       }
-      if (!password) {
-        status("✗ Us file ka password likho.", false);
+      var isTxt = /\.txt$/i.test(input.files[0].name);
+      if (!isTxt && !password) {
+        status("✗ Us file ka password likho. Notepad .txt file " +
+          "ke liye password nahi chahiye.", false);
         return;
       }
       importBtn.disabled = true;
       input.files[0].text().then(function (text) {
+        if (isTxt) {
+          var parsed = parseTxtKeys(text);
+          if (!Object.keys(parsed.keys).length) {
+            throw new Error("no-keys-in-txt");
+          }
+          return parsed;
+        }
         return decryptBackup(JSON.parse(text), password);
       }).then(function (payload) {
         var done = restore(payload);
@@ -356,8 +435,11 @@
           done.defaults + " defaults bhi restore ho gaye.",
           true);
       }).catch(function () {
-        status("✗ File nahi khuli. Password ghalat hai ya file " +
-          "Shorts Maker backup nahi hai.", false);
+        status(isTxt
+          ? "✗ Notepad file mein koi key nahi mili. Har line is " +
+            "tarah likho: Pixabay: tumhari-key"
+          : "✗ File nahi khuli. Password ghalat hai ya file " +
+            "Shorts Maker backup nahi hai.", false);
       }).then(function () { importBtn.disabled = false; });
     });
   }
