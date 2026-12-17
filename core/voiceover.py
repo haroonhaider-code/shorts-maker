@@ -177,7 +177,7 @@ def _offline_voiceover(text, voice, out_path, rate="+0%"):
                        SM_TTS_RATE=str(max(-10, min(10, rate_val // 10))))
             proc = _sp.run([ps, "-NoProfile", "-ExecutionPolicy",
                             "Bypass", "-Command", script],
-                           capture_output=True, text=True,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=180, env=env)
             used = (proc.stdout or "").strip().splitlines()[-1] \
                 if (proc.stdout or "").strip() else "Windows default voice"
@@ -199,7 +199,7 @@ def _offline_voiceover(text, voice, out_path, rate="+0%"):
             else:
                 cmd = [exe, "-v", voice_arg, "-f", str(text_file),
                        "-w", wav_path]
-            proc = _sp.run(cmd, capture_output=True, text=True,
+            proc = _sp.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=180)
             used = Path(exe).name + " " + voice_arg
             if proc.returncode != 0 or not Path(wav_path).is_file() \
@@ -211,7 +211,7 @@ def _offline_voiceover(text, voice, out_path, rate="+0%"):
     if ffmpeg:
         proc = _sp.run([ffmpeg, "-y", "-v", "error", "-i", wav_path,
                         "-c:a", "libmp3lame", str(out_path)],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         Path(wav_path).unlink(missing_ok=True)
         if proc.returncode != 0:
             raise RuntimeError("Offline voice convert failed %s"
