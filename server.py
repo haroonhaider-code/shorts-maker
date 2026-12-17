@@ -479,7 +479,7 @@ def _has_audio_stream(path):
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
              "stream=codec_type", "-of", "csv=p=0", str(path)],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return "audio" in (result.stdout or "")
@@ -564,7 +564,7 @@ def _apply_speed_and_fade(video_path, speed=1.0, fade_seconds=0.0):
         cmd += ["-an"]
     cmd += [tmp_path]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True,
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=600)
     except subprocess.TimeoutExpired:
         raise RuntimeError("Speed / fade pass timed out.")
@@ -596,7 +596,7 @@ def _apply_colour_filter(path, preset):
     cmd = [shutil.which("ffmpeg") or "ffmpeg", "-y", "-i", str(src), "-vf", vf,
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
            "-c:a", "copy", str(tmp)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0 or not tmp.is_file():
         tmp.unlink(missing_ok=True)
         raise RuntimeError("Colour filter failed. Try None filter.")
@@ -3964,7 +3964,7 @@ def motion_reference(file: UploadFile = File(...),
         frame = str(UPLOADS_DIR / ("ref_%s.png" % _new_token()[:8]))
         proc = subprocess.run(
             ["ffmpeg", "-y", "-ss", "1", "-i", saved, "-frames:v", "1",
-             frame], capture_output=True, text=True, timeout=120)
+             frame], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         if proc.returncode != 0 or not Path(frame).is_file():
             return JSONResponse(status_code=400, content={
                 "error": "Is file se style nahi nikla. Image ya "
