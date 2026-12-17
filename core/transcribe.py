@@ -448,17 +448,35 @@ def transcribe_video(video_path, language="auto", model_size=DEFAULT_MODEL_SIZE,
             "cached": False,
             "cache_path": cache_path,
         }
-    except Exception:
-        # Model download failure, av/library incompatibility, etc.
-        # Return a clear error + empty transcript, never raise.
-        # The raw exception is deliberately not included: it can
-        # contain local paths (model cache dir).
+    except Exception as exc:
+        # Exact plain cause, no raw paths. Model download is the
+        # common first-run failure and must not look like a video
+        # problem (Haroon 2026-12-17 generic Find Hooks error).
+        detail = (type(exc).__name__ + " " + str(exc)).lower()
+        if isinstance(exc, MemoryError) or "out of memory" in detail or "cannot allocate" in detail:
+            reason = ("Transcription model could not load: not enough RAM. "
+                      "Close other apps, choose Fast - tiny, then try again. "
+                      "Hook scoring used audio only, so captions may be empty.")
+        elif "no space" in detail or "disk full" in detail or getattr(exc, "errno", None) == 28:
+            reason = ("Transcription model could not download: disk is full. "
+                      "Free some space, then try again. Hook scoring used "
+                      "audio only, so captions may be empty.")
+        elif any(k in detail for k in ("connection", "timed out", "timeout", "dns", "name resolution", "ssl", "certificate", "huggingface", "download", "network", "proxy")):
+            reason = ("Transcription model could not download (first run needs "
+                      "internet once). Check internet, then run Find Hooks "
+                      "again. Hook scoring used audio only, so captions may be empty.")
+        elif "faster-whisper is not installed" in detail or "no module" in detail:
+            reason = ("Transcription software is missing in this install. "
+                      "Install the latest Shorts Maker over the old version. "
+                      "Hook scoring used audio only, so captions may be empty.")
+        else:
+            reason = ("Transcription stopped (%s). Choose Fast - tiny and try "
+                      "again; if it repeats, send a screenshot of this message. "
+                      "Hook scoring used audio only, so captions may be empty."
+                      % type(exc).__name__)
         return {
             "ok": False,
-            "error": (
-                "Transcription failed. "
-                "Hook scoring will use audio only."
-            ),
+            "error": reason,
             "language": lang_code,
             "language_probability": 0.0,
             "segments": [], "words": [],
