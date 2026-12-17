@@ -84,6 +84,7 @@ hiddenimports = [
     *collect_submodules("edge_tts"),
     *collect_submodules("aiohttp"),
     "yt_dlp",
+    *collect_submodules("yt_dlp_plugins"),
     # Imported lazily inside core/topic_video._ssl_context, so
     # static analysis cannot see it; list it explicitly.
     "certifi",
