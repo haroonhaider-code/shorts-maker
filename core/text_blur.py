@@ -220,7 +220,7 @@ def _sample_frames(path, ffmpeg="ffmpeg", max_frames=10):
         cmd = [ffmpeg, "-y", "-v", "error", "-i", str(path),
                "-vf", "fps=1,scale=360:-2",
                "-frames:v", str(max_frames), pattern]
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=300)
         if proc.returncode != 0:
             return frames
@@ -282,7 +282,7 @@ def _probe_size(path):
     proc = subprocess.run(
         ["ffprobe", "-v", "quiet", "-print_format", "json",
          "-show_streams", str(path)],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     data = json.loads(proc.stdout or "{}")
     video = next((s for s in data.get("streams") or []
                   if s.get("codec_type") == "video"), {})
@@ -337,7 +337,7 @@ def apply_text_blur(path, mode="auto", ffmpeg="ffmpeg"):
            "-crf", "24", "-preset", "veryfast", "-c:a", "copy",
            "-movflags", "+faststart", str(tmp)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=900)
         if proc.returncode != 0 or not tmp.is_file():
             raise RuntimeError(
