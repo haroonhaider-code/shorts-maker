@@ -277,6 +277,21 @@
       });
   }
 
+  el("updateYtdlpBtn").addEventListener("click", function () {
+    var btn = el("updateYtdlpBtn");
+    btn.disabled = true;
+    setStatus("yt-dlp nightly update ho raha hai...");
+    fetch("/api/download/update-ytdlp", { method: "POST" })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        setStatus(data.message || "Update ho gaya.",
+                  data.ok ? "success" : "error");
+      })
+      .catch(function () {
+        setStatus("Update nahi hua. Internet check karke dobara try karo.", "error");
+      })
+      .then(function () { btn.disabled = false; });
+  });
   el("downloadBtn").addEventListener("click", function () {
     runDownload();
   });
