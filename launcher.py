@@ -8,7 +8,17 @@ This file is ONLY the bundle entry point. Running from source,
 use `python server.py` as usual - nothing here changes that path.
 """
 
+import os
+import sys
 import threading
+
+os.environ.setdefault("PYTHONUTF8", "1")
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 import time
 import urllib.request
 import webbrowser
