@@ -208,4 +208,4 @@ def test_disk_full_upload_exact_507(monkeypatch):
 
 def test_version_footer():
     html = client.get("/main").text
-    assert "v2026.12.17b" in html
+    assert "v2026.12.17c" in html
