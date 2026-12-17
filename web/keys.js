@@ -170,3 +170,198 @@
     document.addEventListener("DOMContentLoaded", init);
   } else { init(); }
 })();
+
+/* Encrypted keys backup (Haroon 2026-12-17: "ek file mein upload
+   karo wahan ja kar save ho jaye"). AES-GCM + PBKDF2, all in the
+   browser: keys never reach the server or any log. */
+(function () {
+  "use strict";
+  var KEY_FIELDS = ["pixabayKey", "coverrKey", "pexelsKey",
+    "cloudflareAccountId", "cloudflareToken", "openaiKey",
+    "geminiKey", "llmKey"];
+  var DEFAULT_FIELDS = ["defaultPlatform", "defaultVideoSize",
+    "defaultClipDuration", "defaultTranscribeModel",
+    "defaultStockSource", "defaultDownloadQuality", "defaultVoice",
+    "defaultVoiceStyle", "defaultMusicVolume", "defaultCaptionsOn",
+    "defaultCaptionColour", "defaultCaptionFont"];
+  var KEY_PREFIX = "sm-saved-key-";
+  var DEF_PREFIX = "sm-default-";
+
+  function b64(bytes) {
+    var s = "";
+    bytes.forEach(function (b) { s += String.fromCharCode(b); });
+    return btoa(s);
+  }
+  function unb64(text) {
+    var s = atob(text);
+    var out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  function derive(password, salt) {
+    return crypto.subtle.importKey("raw",
+      new TextEncoder().encode(password), "PBKDF2", false,
+      ["deriveKey"]).then(function (base) {
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt: salt, iterations: 210000,
+          hash: "SHA-256" },
+        base, { name: "AES-GCM", length: 256 }, false,
+        ["encrypt", "decrypt"]);
+    });
+  }
+  function encryptBackup(payload, password) {
+    var salt = crypto.getRandomValues(new Uint8Array(16));
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    return derive(password, salt).then(function (key) {
+      return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, key,
+        new TextEncoder().encode(JSON.stringify(payload)));
+    }).then(function (cipher) {
+      return { format: "shorts-maker-keys-backup", version: 1,
+        kdf: "PBKDF2-SHA256-210000", cipher: "AES-GCM-256",
+        salt: b64(salt), iv: b64(iv),
+        data: b64(new Uint8Array(cipher)) };
+    });
+  }
+  function decryptBackup(file, password) {
+    if (!file || file.format !== "shorts-maker-keys-backup") {
+      return Promise.reject(new Error("bad-format"));
+    }
+    return derive(password, unb64(file.salt)).then(function (key) {
+      return crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: unb64(file.iv) }, key,
+        unb64(file.data));
+    }).then(function (plain) {
+      return JSON.parse(new TextDecoder().decode(plain));
+    });
+  }
+  window.__smKeysBackup = { encrypt: encryptBackup,
+    decrypt: decryptBackup, keyFields: KEY_FIELDS,
+    defaultFields: DEFAULT_FIELDS };
+
+  function status(text, ok) {
+    var el = document.getElementById("keysBackupStatus");
+    if (el) {
+      el.textContent = text;
+      el.className = "hint" + (ok === true ? " key-test-ok"
+        : ok === false ? " key-test-bad" : "");
+    }
+  }
+  function gather() {
+    var keys = {}, defaults = {};
+    KEY_FIELDS.forEach(function (id) {
+      var el = document.getElementById(id);
+      var value = (el && el.value.trim()) || "";
+      if (!value) {
+        try { value = localStorage.getItem(KEY_PREFIX + id) || ""; }
+        catch (e) { value = ""; }
+      }
+      if (value) keys[id] = value;
+    });
+    DEFAULT_FIELDS.forEach(function (id) {
+      var el = document.getElementById(id);
+      var value = null;
+      if (el) value = el.type === "checkbox"
+        ? String(el.checked) : el.value;
+      if (value === null || value === "") {
+        try { value = localStorage.getItem(DEF_PREFIX + id); }
+        catch (e) { value = null; }
+      }
+      if (value !== null && value !== "") defaults[id] = value;
+    });
+    return { keys: keys, defaults: defaults,
+      savedAt: new Date().toISOString() };
+  }
+  function restore(payload) {
+    var restored = [];
+    KEY_FIELDS.forEach(function (id) {
+      var value = payload.keys && payload.keys[id];
+      if (!value || typeof value !== "string") return;
+      try { localStorage.setItem(KEY_PREFIX + id, value); }
+      catch (e) { /* storage unavailable */ }
+      var el = document.getElementById(id);
+      if (el) el.value = value;
+      restored.push(id + " (••••" + value.slice(-4) + ")");
+    });
+    var defCount = 0;
+    DEFAULT_FIELDS.forEach(function (id) {
+      var value = payload.defaults && payload.defaults[id];
+      if (value === undefined || value === null) return;
+      value = String(value);
+      try { localStorage.setItem(DEF_PREFIX + id, value); }
+      catch (e) { /* storage unavailable */ }
+      var el = document.getElementById(id);
+      if (el) {
+        if (el.type === "checkbox") el.checked = value === "true";
+        else el.value = value;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      defCount++;
+    });
+    return { keys: restored, defaults: defCount };
+  }
+  function init() {
+    var exportBtn = document.getElementById("exportKeysBtn");
+    var importBtn = document.getElementById("importKeysBtn");
+    if (!exportBtn || !importBtn) return;
+    exportBtn.addEventListener("click", function () {
+      var password = document.getElementById("backupPassword").value;
+      if (!password || password.length < 8) {
+        status("✗ Password kam se kam 8 characters ka rakho.", false);
+        return;
+      }
+      var payload = gather();
+      if (!Object.keys(payload.keys).length) {
+        status("✗ Pehle koi API key save karo, phir backup banao.",
+          false);
+        return;
+      }
+      exportBtn.disabled = true;
+      encryptBackup(payload, password).then(function (file) {
+        var blob = new Blob([JSON.stringify(file, null, 2)],
+          { type: "application/json" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "shorts-maker-keys-backup.smkeys";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); },
+          5000);
+        status("✓ Backup file download ho gayi (" +
+          Object.keys(payload.keys).length +
+          " keys, encrypted). Isay private rakho, password yaad rakho.",
+          true);
+      }).catch(function () {
+        status("✗ Backup nahi bana. Dobara try karo.", false);
+      }).then(function () { exportBtn.disabled = false; });
+    });
+    importBtn.addEventListener("click", function () {
+      var input = document.getElementById("importKeysFile");
+      var password = document.getElementById("importPassword").value;
+      if (!input.files || !input.files[0]) {
+        status("✗ Pehle .smkeys backup file choose karo.", false);
+        return;
+      }
+      if (!password) {
+        status("✗ Us file ka password likho.", false);
+        return;
+      }
+      importBtn.disabled = true;
+      input.files[0].text().then(function (text) {
+        return decryptBackup(JSON.parse(text), password);
+      }).then(function (payload) {
+        var done = restore(payload);
+        status("✓ Keys wapas aa gayin: " +
+          (done.keys.join(", ") || "koi key nahi") + ". " +
+          done.defaults + " defaults bhi restore ho gaye.",
+          true);
+      }).catch(function () {
+        status("✗ File nahi khuli. Password ghalat hai ya file " +
+          "Shorts Maker backup nahi hai.", false);
+      }).then(function () { importBtn.disabled = false; });
+    });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else { init(); }
+})();
