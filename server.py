@@ -164,17 +164,50 @@ def _safe_filename(name):
     -, _, . only; strip leading dots (no path traversal, no hidden
     files). Returns "" when nothing safe is left."""
     return "".join(
-        c for c in Path(str(name)).name if c.isalnum() or c in ("-", "_", ".")
-    ).strip(".")
+        c for c in Path(str(name)).name
+        if c.isalnum() or c in ("-", "_", ".", " ")
+    ).strip(". ")
 
 
 def _save_upload(upload, dest_dir):
     """Save an UploadFile to dest_dir/<uuid>_<safe name>. Returns the
-    path as a string. Never trusts the client-supplied filename."""
+    path as a string. Never trusts the client-supplied filename.
+
+    Large dragged MP4 (Haroon 2026-12-17): stream in 8 MB chunks
+    (never whole file in RAM), keep Urdu letters and spaces in the
+    name, and fail with an exact disk message instead of a later
+    generic error. No artificial size cap: the real limit is the
+    free disk, checked up front when the size is known."""
     safe = _safe_filename(upload.filename or "file") or "file"
     dest = dest_dir / ("%s_%s" % (uuid.uuid4().hex[:8], safe))
-    with open(dest, "wb") as out:
-        shutil.copyfileobj(upload.file, out)
+    size = getattr(upload, "size", None)
+    if size:
+        try:
+            free = shutil.disk_usage(str(dest_dir)).free
+        except OSError:
+            free = None
+        if free is not None and free < int(size) + 200 * 1024 * 1024:
+            raise OSError(
+                28, "Not enough disk space for this upload "
+                "(file %.1f GB, free %.1f GB). Free space, then "
+                "drag it in again." % (int(size) / 1e9, free / 1e9))
+    try:
+        upload.file.seek(0)
+    except Exception:
+        pass
+    try:
+        with open(dest, "wb") as out:
+            while True:
+                chunk = upload.file.read(8 * 1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+    except OSError:
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return str(dest)
 
 
@@ -326,15 +359,17 @@ def _run_find_hooks(job_id, token, video_path, youtube_url, language,
             video_path, youtube_url, language, captions_on,
             clip_duration, custom_duration or None, platform,
             transcribe_model, skip_transcription, progress=recorder)
-    except Exception:  # noqa: BLE001 - job must end, not hang
-        # Generic job error: str(exc) can contain local paths.
+    except Exception as exc:  # noqa: BLE001 - job must end, not hang
+        # Exact step from the last progress stage, no raw paths.
         with _JOBS_LOCK:
             job = JOBS.get(job_id)
             if job is not None:
                 job["done"] = True
-                job["error"] = (CANCEL_MESSAGE
-                                if job.get("cancelled") else
-                                "Find Hooks failed. Try again.")
+                if job.get("cancelled"):
+                    job["error"] = CANCEL_MESSAGE
+                else:
+                    job["error"] = app_module._plain_find_hooks_error(
+                        exc, job.get("stage") or "processing")
         return
     with _JOBS_LOCK:
         job = JOBS.get(job_id)
@@ -1384,7 +1419,17 @@ def find_hooks(
     token = _new_token()
     saved_path = None
     if file is not None and file.filename:
-        saved_path = _save_upload(file, UPLOADS_DIR)
+        try:
+            saved_path = _save_upload(file, UPLOADS_DIR)
+        except OSError as exc:
+            msg = str(exc)
+            if getattr(exc, "errno", None) == 28 or "disk" in msg.lower():
+                return JSONResponse(status_code=507, content={
+                    "error": "Upload stopped: " + msg})
+            return JSONResponse(status_code=400, content={
+                "error": "Upload could not be saved (%s). Check "
+                         "disk space and drag the file in again."
+                         % type(exc).__name__})
     elif saved_video.strip() and not youtube_url.strip():
         # "Use in Shorts Maker" from the Download page: the video
         # is already saved in storage/videos/ (same folder the
@@ -1550,6 +1595,21 @@ def _run_download(job_id, url, service, format_choice="best"):
             job["progress"] = 1.0
             job["stage"] = "Download complete."
             job["result"] = result
+
+
+@app.post("/api/download/update-ytdlp")
+def update_ytdlp():
+    """Update yt-dlp nightly button (no login/cookies)."""
+    result = {}
+    def _run():
+        result.update(app_module.update_ytdlp_nightly())
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start(); thread.join(timeout=180)
+    if thread.is_alive():
+        return JSONResponse(status_code=504, content={
+            "ok": False, "message": "Update mein time lag raha "
+            "hai. Internet check karke dobara try karo."})
+    return result
 
 
 @app.post("/api/download/info")
