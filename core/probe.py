@@ -24,7 +24,7 @@ import json
 import os
 import subprocess
 
-SUPPORTED_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm"}
+SUPPORTED_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mpg", ".mpeg", ".wmv", ".flv", ".3gp", ".ts", ".mts", ".m2ts"}
 
 
 class ProbeError(Exception):
@@ -127,6 +127,9 @@ def probe_video(path):
         "height": int(video_stream.get("height") or 0),
         "fps": float(_parse_fps(video_stream.get("avg_frame_rate"))),
         "video_codec": str(video_stream.get("codec_name") or ""),
+        "pix_fmt": str(video_stream.get("pix_fmt") or ""),
+        "avg_frame_rate": _parse_fps(video_stream.get("avg_frame_rate")),
+        "r_frame_rate": _parse_fps(video_stream.get("r_frame_rate")),
         "has_audio": audio_stream is not None,
         "audio_codec": str(audio_stream.get("codec_name") or "") if audio_stream else "",
         "audio_sample_rate": sample_rate,
