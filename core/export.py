@@ -63,7 +63,7 @@ def _run(cmd):
     local file paths and raw tool output, which must never reach
     the user-facing status text.
     """
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if result.returncode != 0:
         raise RuntimeError("FFmpeg failed. Try again with a different video.")
     return result
