@@ -958,7 +958,7 @@ def burn_captions(input_path, ass_path, output_path):
         "-c:v", "libx264", "-pix_fmt", "yuv420p",
         "-c:a", "copy", str(output_path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if result.returncode != 0:
         raise RuntimeError("Caption burn-in failed. Try again.")
     return str(output_path)
@@ -1132,7 +1132,7 @@ def burn_urdu_captions_image(input_path, words, output_path,
             ["ffprobe", "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=width,height", "-of",
              "csv=p=0", str(input_path)],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         parts = probe.stdout.strip().split(",")
         if len(parts) == 2:
             width, height = int(parts[0]), int(parts[1])
@@ -1263,7 +1263,7 @@ def burn_pill_captions_image(input_path, words, output_path):
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=width,height", "-of", "csv=p=0",
-             str(input_path)], capture_output=True, text=True, timeout=60)
+             str(input_path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         parts = probe.stdout.strip().split(",")
         if len(parts) == 2:
             width, height = int(parts[0]), int(parts[1])
