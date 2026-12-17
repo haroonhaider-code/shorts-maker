@@ -197,7 +197,7 @@ def validate_music(path):
         result = subprocess.run(
             [probe, "-v", "error", "-show_entries",
              "stream=codec_type", "-of", "csv=p=0", str(path)],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return "Could not read the music file."
     if result.returncode != 0 or "audio" not in (result.stdout or ""):
@@ -214,7 +214,7 @@ def _video_duration(path):
         result = subprocess.run(
             [probe, "-v", "error", "-show_entries", "format=duration",
              "-of", "csv=p=0", str(path)],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         return float(result.stdout.strip())
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
@@ -263,7 +263,7 @@ def mix_music(video_path, music_path, output_path, music_volume=0.15,
         str(output_path),
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True,
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError("Background music mix timed out.")
