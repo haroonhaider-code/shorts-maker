@@ -41,6 +41,7 @@ pydantic>=2.0
 
 # Optional YouTube URL download (own / permitted videos only)
 yt-dlp>=2026.12.6  # latest: YouTube bot-check fixes
+bgutil-ytdlp-pot-provider>=2.0  # PO-token plugin (no login/cookies); provider server local if present
 
 # Second page only: free voiceover + topic-to-video (Edge TTS, no
 # key, no account). The main page and Gradio stay original-voice-only.
