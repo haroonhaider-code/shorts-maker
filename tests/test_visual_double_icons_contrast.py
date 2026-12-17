@@ -84,8 +84,8 @@ def test_tool_icon_glyph_white():
 def test_cache_busting_bumped_everywhere():
     for page in PAGES:
         html = read(page + ".html")
-        assert "style.css?v=20261217b" in html, page
-        assert "sidebar.js?v=20261217b" in html, page
+        assert "style.css?v=20261217c" in html, page
+        assert "sidebar.js?v=20261217c" in html, page
         assert "20261214f" not in html, page
 
 
@@ -113,8 +113,8 @@ def test_logo_gradient_white_triangle_on_navy_tile():
     assert ".logo { background: #071e42;" in css
     for page in PAGES:
         html = read(page + ".html")
-        assert 'src="logo.png?v=20261217b"' in html, page
-        assert 'href="favicon.ico?v=20261217b"' in html, page
+        assert 'src="logo.png?v=20261217c"' in html, page
+        assert 'href="favicon.ico?v=20261217c"' in html, page
     assert (WEB / "favicon.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"
     ico = WEB.parent / "assets" / "shorts-maker.ico"
     assert ico.read_bytes() == (WEB / "favicon.ico").read_bytes()
