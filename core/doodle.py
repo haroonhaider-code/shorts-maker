@@ -577,7 +577,7 @@ def export_doodle(audio_path, lines, template, size_name, out_path,
                "-map", "0:v", "-map", "1:a", "-c:v", "libx264",
                "-pix_fmt", "yuv420p", "-r", "30", "-c:a", "aac",
                "-b:a", "160k", "-shortest", str(out_path)]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0 or not out_path.is_file():
             raise RuntimeError("Video export failed: "
                                + (proc.stderr or "")[-300:])
