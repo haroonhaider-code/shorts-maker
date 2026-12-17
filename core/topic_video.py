@@ -140,7 +140,7 @@ def _run(cmd, timeout=600):
 
     Generic message only: FFmpeg stderr contains local paths.
     """
-    result = subprocess.run(cmd, capture_output=True, text=True,
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError("FFmpeg failed. Try again.")
