@@ -195,7 +195,7 @@ def _probe(path):
     result = subprocess.run(
         ["ffprobe", "-v", "quiet", "-print_format", "json",
          "-show_format", "-show_streams", str(path)],
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     import json
     data = json.loads(result.stdout)
     streams = data.get("streams") or []
@@ -219,7 +219,7 @@ def _background(video_path, width, height, duration):
         result = subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-ss", str(seek),
              "-i", str(video_path), "-frames:v", "1", str(tmp)],
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         if result.returncode == 0 and tmp.is_file():
             frame = Image.open(str(tmp)).convert("RGB")
     except Exception:
@@ -409,7 +409,7 @@ def append_end_card(path, text="", preset="pop", duration=2.0,
                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
                "-preset", "veryfast", "-movflags", "+faststart",
                str(joined_path)]
-        result = subprocess.run(cmd, capture_output=True, text=True,
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=600)
         if result.returncode != 0 or not joined_path.is_file():
             raise RuntimeError("End card failed. Try again.")
