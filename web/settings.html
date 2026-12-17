@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Settings — Shorts Maker</title>
 <meta name="description" content="Your saved Shorts Maker projects. Free and local.">
-<link rel="icon" href="favicon.ico?v=20261217c" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261217c">
+<link rel="icon" href="favicon.ico?v=20261217d" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261217d">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- Same typography as the main page: Outfit for headings/logo,
      Plus Jakarta Sans for body/UI. Google Fonts is progressive
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261217c">
+<link rel="stylesheet" href="style.css?v=20261217d">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
   <div class="header-inner">
     <div class="brand">
       <span class="logo" aria-hidden="true">
-        <img src="logo.png?v=20261217c" alt="" width="41" height="40">
+        <img src="logo.png?v=20261217d" alt="" width="41" height="40">
       </span>
       <span class="brand-text">
         <span class="brand-name">Shorts Maker</span>
@@ -145,10 +145,12 @@
       <input type="password" id="backupPassword" autocomplete="new-password" placeholder="Mazboot password likho"></div>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="exportKeysBtn">Export keys backup file</button>
+      <button type="button" class="btn btn-secondary" id="downloadKeysTemplateBtn">Download blank Notepad template (.txt)</button>
     </div>
-    <div class="field"><label for="importKeysFile">Backup file choose karo (.smkeys)</label>
-      <input type="file" id="importKeysFile" accept=".smkeys,application/json"></div>
-    <div class="field"><label for="importPassword">Us file ka password</label>
+    <p class="hint">Notepad wala tareeqa: template download karo, har line mein key likho (masalan <code>Pixabay: tumhari-key</code>), file save karo, phir neeche wahi .txt file Import karo. <strong>Warning:</strong> Notepad .txt file password se mehfooz nahi hoti, isay private rakho, kisi ko mat bhejo.</p>
+    <div class="field"><label for="importKeysFile">Backup file choose karo (.smkeys ya Notepad .txt)</label>
+      <input type="file" id="importKeysFile" accept=".smkeys,.txt,application/json,text/plain"></div>
+    <div class="field"><label for="importPassword">Us file ka password (.txt ke liye khaali chhor do)</label>
       <input type="password" id="importPassword" autocomplete="current-password" placeholder="Backup password"></div>
     <div class="btn-row">
       <button type="button" class="btn btn-secondary" id="importKeysBtn">Import keys file</button>
@@ -157,12 +159,12 @@
   </section>
   <footer class="card footer-card">
     <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
-    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261217c" alt="" width="31" height="30"> Developed by Haroon Haider · v2026.12.17c</span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261217d" alt="" width="31" height="30"> Developed by Haroon Haider · v2026.12.17d</span>
     <span class="footer-right">Free, local, v1.0 M1</span>
   </footer>
 </main>
-<script src="keys.js?v=20261217c"></script>
-<script src="state.js?v=20261217c"></script>
-<script src="sidebar.js?v=20261217c"></script>
+<script src="keys.js?v=20261217d"></script>
+<script src="state.js?v=20261217d"></script>
+<script src="sidebar.js?v=20261217d"></script>
 </body>
 </html>
