@@ -47,7 +47,7 @@ _rubberband_cache = {}
 
 def _run(cmd):
     """Run FFmpeg/ffprobe, generic error only (no local paths)."""
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if result.returncode != 0:
         raise RuntimeError("FFmpeg failed. Try again with a different video.")
     return result
@@ -123,7 +123,7 @@ def rubberband_available(ffmpeg="ffmpeg"):
         try:
             result = subprocess.run(
                 [ffmpeg, "-hide_banner", "-filters"],
-                capture_output=True, text=True, timeout=30)
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
             _rubberband_cache[ffmpeg] = " rubberband " in (
                 " " + result.stdout + " ")
         except Exception:
@@ -409,7 +409,7 @@ def remove_silences_with_map(path, ffmpeg="ffmpeg", noise_db=-35,
     src = _P(path)
     probe = _sp.run([ffmpeg, "-i", str(src), "-af",
                      "silencedetect=noise=%ddB:d=%s" % (noise_db, min_silence),
-                     "-f", "null", "-"], capture_output=True, text=True)
+                     "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     silences = parse_silences(probe.stderr)
     if not silences:
         d0 = _probe(str(src)).get("duration") or 0
