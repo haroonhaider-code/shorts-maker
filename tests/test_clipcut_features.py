@@ -32,7 +32,7 @@ def test_ui_wiring():
     ed=open("web/editor.html").read(); cr=open("web/create.html").read()
     assert "edSilence" in ed and "edHookEffect" in ed
     assert "imageStyle" in cr and "Cinematic" in cr
-    assert "v2026.12.16k" in ed
+    assert "v2026.12.17a" in ed
 
 def test_pill_caption_no_overflow():
     from core.captions import render_pill_caption_png, STYLE_PRESETS
