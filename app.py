@@ -22,6 +22,20 @@ UI still launches and works. Never crash because a module is missing.
 """
 
 import os
+import sys as _sys
+
+# Windows cp1252 crash (Haroon screenshot 2026-12-17):
+# UnicodeDecodeError 'charmap' byte 0x8f in subprocess reader
+# thread killed Find Hooks after POST 202. Force UTF-8 for
+# child processes and console; every text subprocess below
+# also passes encoding="utf-8", errors="replace".
+os.environ.setdefault("PYTHONUTF8", "1")
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+for _stream in (_sys.stdout, _sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 
 def _sanitize_no_proxy():
@@ -383,7 +397,7 @@ except Exception:  # noqa: BLE001 - numpy is optional for the fallback path
 def _run(cmd, timeout=600):
     """Run a command, return (returncode, stdout, stderr). Never raises."""
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=timeout)
         return proc.returncode, proc.stdout, proc.stderr
     except FileNotFoundError as exc:
@@ -2024,7 +2038,7 @@ def update_ytdlp_nightly():
     try:
         proc = subprocess.run([str(dest_dir / "yt-dlp.exe"),
                                "--version"], capture_output=True,
-                              text=True, timeout=30)
+                              text=True, encoding="utf-8", errors="replace", timeout=30)
         version = proc.stdout.strip()
     except Exception:
         pass
@@ -2059,7 +2073,7 @@ def _nightly_download(url, dest_template, choice, js_name, js_path,
         cmd.append(url)
         if progress is not None:
             progress(0.05, "yt-dlp nightly try ho raha hai...")
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=3600)
         if proc.returncode == 0:
             return True
@@ -2126,6 +2140,7 @@ def fetch_video_info(url):
         raise ValueError("Video download is not available in this "
                          "build. Upload a video file instead.")
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
+            "encoding": "utf-8",
             "socket_timeout": 30, "skip_download": True}
     if service == "YouTube":
         js_runtime = _find_js_runtime()
@@ -2277,6 +2292,7 @@ def download_video_url_info(url, progress=None, format_choice=None):
             "noplaylist": True,
             "max_filesize": 500 * 1024 * 1024,
             "socket_timeout": 30,
+            "encoding": "utf-8",
             "quiet": True,
             "no_warnings": True,
             "noprogress": True,
