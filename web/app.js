@@ -755,6 +755,7 @@
         jump_cuts: el("jumpCuts").value,
         silence_removal: el("silenceRemoval") ? el("silenceRemoval").checked : false,
         hook_effect: el("hookEffect") ? el("hookEffect").value : "none",
+        blur_text: el("blurText") ? el("blurText").value : "off",
         captions_on: extrasPayload().captions_on,
         caption_style: extrasPayload().caption_style,
         caption_colour: extrasPayload().caption_colour,
@@ -975,6 +976,7 @@
         jump_cuts: el("jumpCuts").value,
         silence_removal: el("silenceRemoval") ? el("silenceRemoval").checked : false,
         hook_effect: el("hookEffect") ? el("hookEffect").value : "none",
+        blur_text: el("blurText") ? el("blurText").value : "off",
         video_size: el("videoSize").value
       })
     })
