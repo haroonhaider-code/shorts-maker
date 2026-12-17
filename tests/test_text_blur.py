@@ -111,3 +111,14 @@ def test_auto_editor_ui_wiring():
     assert "blur_text" in js
     assert server.count('blur_text: str = "off"') == 2
     assert "apply_text_blur" in server
+
+
+def test_main_page_blur_ui_wiring_default_off():
+    html = (ROOT / "web" / "main.html").read_text()
+    js = (ROOT / "web" / "app.js").read_text()
+    assert 'id="blurText"' in html
+    assert 'value="off" selected' in html
+    assert 'value="auto"' in html
+    assert 'value="corners"' in html
+    # Preview + export dono payloads mein jata hai.
+    assert js.count('blur_text: el("blurText")') == 2
