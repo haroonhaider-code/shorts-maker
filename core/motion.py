@@ -251,7 +251,7 @@ def export_motion(title, script, template, style, out_path,
                     "-shortest"]
         cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30",
                 "-c:a", "aac", str(out_path)]
-        proc = subprocess.run(cmd, capture_output=True, text=True,
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=600)
         if proc.returncode != 0 or not out_path.is_file():
             raise RuntimeError("Motion video export failed. "
