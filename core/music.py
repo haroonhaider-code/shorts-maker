@@ -268,5 +268,6 @@ def mix_music(video_path, music_path, output_path, music_volume=0.15,
     except subprocess.TimeoutExpired:
         raise RuntimeError("Background music mix timed out.")
     if result.returncode != 0 or not Path(str(output_path)).is_file():
-        raise RuntimeError("Background music mix failed. Try again.")
+        from core.export_errors import plain_export_error
+        raise RuntimeError(plain_export_error(getattr(result,"stderr",""), "background music"))
     return str(output_path)
