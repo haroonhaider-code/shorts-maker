@@ -45,7 +45,8 @@ def _run(cmd):
     """Run FFmpeg. Generic error only: stderr holds local paths."""
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if result.returncode != 0:
-        raise RuntimeError("Meme insert failed. Try again.")
+        from core.export_errors import plain_export_error
+        raise RuntimeError(plain_export_error(getattr(result,"stderr",""), "meme insert"))
     return result
 
 
