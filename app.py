@@ -1350,7 +1350,8 @@ def export_clip(video_path, clip, out_path, captions_on, words,
     rc, _, err = _run(cmd)
     if rc != 0 or not os.path.isfile(out_path):
         # FFmpeg stderr can contain the local file path; keep it generic.
-        raise ValueError("Export failed. Try again with a different video.")
+        from core.export_errors import plain_export_error
+        raise ValueError(plain_export_error(err, "cutting/encoding the clip" + (" with captions" if ass_path else "")))
     if captions_on and words and core_captions is not None and \
             CAPTION_STYLE_MAP.get(str(caption_style or "").strip().lower()) == "pill":
         clip_words = [{"start": max(0.0, float(w["start"]) - start),
@@ -3455,10 +3456,20 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             return None, None, "Error: " + str(exc), "", None
     try:
         started = time.time()
+        try:
+            free_gb = shutil.disk_usage(str(OUTPUT_DIR)).free / 1e9
+            if free_gb < 0.3:
+                return None, None, ("Error: Export stopped: disk "
+                    "mein sirf %.1f GB jagah bachi hai. Pehle jagah "
+                    "khaali karo (Disk safai), phir export karo."
+                    % free_gb), "", None
+        except Exception:
+            pass
         video_path = state["video"]
         words = state.get("words", [])
         stem = Path(video_path).stem
         exported = []
+        export_stage = "starting export"
         srt_path = None
         cover_path = None
         any_srt = False
@@ -3496,6 +3507,7 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             out_name = "%s_clip%d_%dx%d.mp4" % (stem, idx + 1, size_w, size_h)
             out_path = OUTPUT_DIR / out_name
             photo = photo_file if photo_file else None
+            export_stage = "cutting/encoding clip %d" % (n + 1)
             export_clip(video_path, clip, out_path, captions_on, words,
                         photo_path=photo, photo_side=photo_side,
                         video_size=video_size,
@@ -3528,12 +3540,14 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             # sirf framing badalte hain (poori duration, captions
             # timing waisi), pitch sirf original voice par lagti
             # hai, background music par nahi.
+            export_stage = "voice/jump cuts"
             _apply_voice_and_jump(out_path, clip, words,
                                   voice_preset, jump_cuts)
             # End card clip ke baad, music se pehle: music card par
             # bhi chalti hai aur aakhir mein fade out hoti hai.
             # Cover thumbnail clip se banta hai, card se nahi.
             if end_card:
+                export_stage = "end card"
                 _apply_end_card(out_path, end_card_text,
                                 end_card_preset, end_card_duration)
             # Background music, tick-gated: built-in track ya user
@@ -3542,6 +3556,7 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
                 mixed_path = out_path.with_name(
                     out_path.stem + "_music_%s.mp4"
                     % uuid.uuid4().hex[:8])
+                export_stage = "background music"
                 core_music.mix_music(str(out_path), stored_music,
                                      str(mixed_path),
                                      music_volume=music_volume)
@@ -3550,6 +3565,7 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             clip_cover = None
             if cover_tick:
                 cover_name = "%s_clip%d_cover.jpg" % (stem, idx + 1)
+                export_stage = "cover thumbnail"
                 clip_cover = export_thumbnail(
                     video_path, clip, OUTPUT_DIR / cover_name,
                     video_size=video_size, position=cover_position)
@@ -3656,11 +3672,10 @@ def handle_export(state, selected, start_adj, end_adj, captions_on,
             return exported[0], srt_path, status, titles_text, cover_path
     except ValueError as exc:
         return None, None, "Error: " + str(exc), "", None
-    except Exception:  # noqa: BLE001 - UI must never crash
-        # Never surface the raw exception: core FFmpeg errors can
-        # contain local paths and raw tool output.
-        return None, None, ("Error: export failed. "
-                            "Try again with a different video."), "", None
+    except Exception as exc:  # noqa: BLE001 - UI must never crash
+        from core.export_errors import plain_export_error
+        return None, None, "Error: " + plain_export_error(
+            str(exc), locals().get("export_stage", "export")), "", None
 
 
 # ---------------------------------------------------------------------------
