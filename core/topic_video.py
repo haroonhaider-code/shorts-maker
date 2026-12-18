@@ -143,7 +143,8 @@ def _run(cmd, timeout=600):
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             timeout=timeout)
     if result.returncode != 0:
-        raise RuntimeError("FFmpeg failed. Try again.")
+        from core.export_errors import plain_export_error
+        raise RuntimeError(plain_export_error("", "FFmpeg encoding"))
     return result
 
 
