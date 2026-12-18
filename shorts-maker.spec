@@ -97,6 +97,7 @@ hiddenimports = [
     "core.audio_extract",
     "core.captions",
     "core.export",
+    "core.export_errors",
     "core.meme",
     "core.photo",
     "core.reframe",
