@@ -348,7 +348,7 @@ class _ProgressRecorder:
 
 def _run_find_hooks(job_id, token, video_path, youtube_url, language,
                     captions_on, clip_duration, custom_duration, platform,
-                    transcribe_model, skip_transcription):
+                    transcribe_model, skip_transcription, use_in_place=False):
     """Background thread for POST /api/find-hooks. Calls the Gradio
     handler, stores the state, and writes the final result (or error)
     into the job record. Never raises out of the thread."""
@@ -358,7 +358,8 @@ def _run_find_hooks(job_id, token, video_path, youtube_url, language,
          _note) = app_module.handle_find_hooks(
             video_path, youtube_url, language, captions_on,
             clip_duration, custom_duration or None, platform,
-            transcribe_model, skip_transcription, progress=recorder)
+            transcribe_model, skip_transcription, progress=recorder,
+            use_in_place=use_in_place)
     except Exception as exc:  # noqa: BLE001 - job must end, not hang
         # Exact step from the last progress stage, no raw paths.
         with _JOBS_LOCK:
@@ -1394,11 +1395,163 @@ def media(path: str):
                         media_type=media_type or "application/octet-stream")
 
 
+
+# --- Bari file, disk kam (Haroon 2026-12-18): 4.2 GB file, 3.8 GB
+# free. Use-in-place: file copy nahi hoti, wahin se use hoti hai.
+_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi",
+               ".mpg", ".mpeg", ".wmv", ".flv", ".3gp", ".ts", ".mts"}
+
+
+def _local_video_path(raw):
+    """Paste kiya gaya local path check karo. Sirf asal video file."""
+    text = (raw or "").strip().strip('"').strip("'")
+    if not text:
+        return None, "Pehle video ka path likho, masalan D:\\Videos\\video.mp4"
+    path = Path(text).expanduser()
+    try:
+        path = path.resolve()
+    except OSError:
+        return None, "Ye path samajh nahi aaya. Sahi path likho."
+    if not path.is_file():
+        return None, ("Ye file nahi mili: %s. Path check karke "
+                      "dobara likho." % path.name)
+    if path.suffix.lower() not in _VIDEO_EXTS:
+        return None, ("Ye video file nahi lagti (%s). MP4, MOV, "
+                      "MKV ya WebM file chuno." % path.suffix)
+    if path.stat().st_size == 0:
+        return None, "Ye file khaali hai (0 bytes)."
+    return path, ""
+
+
+def _fmt_gb(n):
+    return "%.1f GB" % (n / 1e9) if n >= 1e9 else "%.0f MB" % (n / 1e6)
+
+
+def _cleanup_items(limit=15):
+    """Purani exports / saved videos / uploads, size ke saath.
+    Sirf storage ke andar ki files, bahar ki asal files kabhi nahi."""
+    groups = [("export", app_module.OUTPUT_DIR, "Purani export"),
+              ("saved_video", app_module.VIDEOS_DIR, "Saved video copy"),
+              ("upload", UPLOADS_DIR, "Purani upload copy")]
+    items = []
+    for kind, folder, label in groups:
+        try:
+            files = [f for f in folder.rglob("*") if f.is_file()]
+        except OSError:
+            files = []
+        for f in files:
+            try:
+                size = f.stat().st_size
+            except OSError:
+                continue
+            if size < 1024 * 1024:
+                continue
+            items.append({
+                "kind": kind, "label": label,
+                "name": f.relative_to(folder).as_posix(),
+                "size": size, "size_text": _fmt_gb(size)})
+    items.sort(key=lambda x: -x["size"])
+    return items[:limit]
+
+
+def _disk_payload():
+    try:
+        free = shutil.disk_usage(str(STORAGE_DIR)).free
+    except OSError:
+        free = 0
+    items = _cleanup_items()
+    return {"free": free, "free_text": _fmt_gb(free),
+            "items": items,
+            "cleanup_total_text": _fmt_gb(
+                sum(i["size"] for i in items))}
+
+
+@app.get("/api/disk-cleanup")
+def disk_cleanup():
+    return _disk_payload()
+
+
+@app.post("/api/disk-cleanup/delete")
+def disk_cleanup_delete(kind: str = Form(""), name: str = Form("")):
+    folders = {"export": app_module.OUTPUT_DIR,
+               "saved_video": app_module.VIDEOS_DIR,
+               "upload": UPLOADS_DIR}
+    folder = folders.get(kind)
+    if folder is None or not name.strip():
+        return JSONResponse(status_code=400,
+                            content={"error": "Galat file."})
+    target = (folder / name).resolve()
+    if folder.resolve() not in target.parents or not target.is_file():
+        return JSONResponse(status_code=400, content={
+            "error": "Ye file storage ke andar nahi, delete nahi hogi."})
+    size = target.stat().st_size
+    target.unlink()
+    payload = _disk_payload()
+    payload["message"] = ("Delete ho gayi, %s jagah khaali hui."
+                          % _fmt_gb(size))
+    return payload
+
+
+@app.get("/api/local-browse")
+def local_browse(path: str = ""):
+    """Server file browser: folders + video files, copy kiye baghair
+    chunnay ke liye. App sirf 127.0.0.1 par chalti hai."""
+    if path.strip():
+        folder = Path(path.strip().strip('"')).expanduser()
+    else:
+        folder = Path.home()
+    try:
+        folder = folder.resolve()
+    except OSError:
+        return JSONResponse(status_code=400,
+                            content={"error": "Folder nahi mila."})
+    if not folder.is_dir():
+        return JSONResponse(status_code=400,
+                            content={"error": "Folder nahi mila."})
+    dirs, videos = [], []
+    try:
+        entries = sorted(folder.iterdir(),
+                         key=lambda e: e.name.lower())
+    except OSError:
+        return JSONResponse(status_code=400, content={
+            "error": "Is folder ko parh nahi sakte."})
+    for entry in entries[:400]:
+        try:
+            if entry.is_dir() and not entry.name.startswith("."):
+                dirs.append({"name": entry.name,
+                             "path": str(entry)})
+            elif (entry.is_file()
+                  and entry.suffix.lower() in _VIDEO_EXTS):
+                size = entry.stat().st_size
+                videos.append({"name": entry.name,
+                               "path": str(entry), "size": size,
+                               "size_text": _fmt_gb(size)})
+        except OSError:
+            continue
+    parent = str(folder.parent) if folder.parent != folder else ""
+    return {"folder": str(folder), "parent": parent,
+            "dirs": dirs, "videos": videos}
+
+
+@app.post("/api/local-file/check")
+def local_file_check(local_path: str = Form("")):
+    path, err = _local_video_path(local_path)
+    if err:
+        return JSONResponse(status_code=400, content={"error": err})
+    size = path.stat().st_size
+    return {"ok": True, "name": path.name, "path": str(path),
+            "size": size, "size_text": _fmt_gb(size),
+            "message": ("%s (%s) wahin se use hogi, copy nahi "
+                        "banegi, disk nahi bharegi."
+                        % (path.name, _fmt_gb(size)))}
+
+
 @app.post("/api/find-hooks", status_code=202)
 def find_hooks(
     file: UploadFile | None = File(None),
     youtube_url: str = Form(""),
     saved_video: str = Form(""),
+    local_path: str = Form(""),
     language: str = Form("auto"),
     captions_on: bool = Form(False),
     clip_duration: str = Form("30 seconds"),
@@ -1418,6 +1571,7 @@ def find_hooks(
     stays identical to the Gradio UI."""
     token = _new_token()
     saved_path = None
+    use_in_place = False
     if file is not None and file.filename:
         try:
             saved_path = _save_upload(file, UPLOADS_DIR)
@@ -1425,11 +1579,22 @@ def find_hooks(
             msg = str(exc)
             if getattr(exc, "errno", None) == 28 or "disk" in msg.lower():
                 return JSONResponse(status_code=507, content={
-                    "error": "Upload stopped: " + msg})
+                    "error": ("Upload stopped: " + msg + " Bari file "
+                              "ke liye neeche 'Use file in place' "
+                              "mein us ka path likh do, copy nahi "
+                              "banegi."),
+                    "disk": _disk_payload()})
             return JSONResponse(status_code=400, content={
                 "error": "Upload could not be saved (%s). Check "
                          "disk space and drag the file in again."
                          % type(exc).__name__})
+    elif local_path.strip() and not youtube_url.strip():
+        path, err = _local_video_path(local_path)
+        if err:
+            return JSONResponse(status_code=400,
+                                content={"error": err})
+        saved_path = str(path)
+        use_in_place = True
     elif saved_video.strip() and not youtube_url.strip():
         # "Use in Shorts Maker" from the Download page: the video
         # is already saved in storage/videos/ (same folder the
@@ -1451,7 +1616,7 @@ def find_hooks(
         target=_run_find_hooks,
         args=(token, token, saved_path, youtube_url, language,
               captions_on, clip_duration, custom_duration, platform,
-              transcribe_model, skip_transcription),
+              transcribe_model, skip_transcription, use_in_place),
         daemon=True)
     thread.start()
     return {"job_id": token, "token": token}
@@ -3087,9 +3252,16 @@ def export(body: ExportRequest):
 # /api/transcript, photo/meme/music/end-card all reuse unchanged.
 @app.post("/api/editor/open")
 def editor_open(file: UploadFile | None = File(None),
-                saved_video: str = Form("")):
+                saved_video: str = Form(""),
+                local_path: str = Form("")):
     if file is not None and file.filename:
         path = _save_upload(file, UPLOADS_DIR)
+    elif local_path.strip():
+        found, err = _local_video_path(local_path)
+        if err:
+            return JSONResponse(status_code=400,
+                                content={"error": err})
+        path = str(found)
     elif saved_video.strip():
         saved = _crop_video_path(saved_video)
         if saved is None:
