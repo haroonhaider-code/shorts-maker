@@ -960,7 +960,8 @@ def burn_captions(input_path, ass_path, output_path):
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if result.returncode != 0:
-        raise RuntimeError("Caption burn-in failed. Try again.")
+        from core.export_errors import plain_export_error
+        raise RuntimeError(plain_export_error(getattr(result,"stderr",""), "burning captions"))
     return str(output_path)
 
 
@@ -1181,7 +1182,8 @@ def burn_urdu_captions_image(input_path, words, output_path,
     except (BrokenPipeError, OSError):
         pass
     if proc.wait(timeout=900) != 0:
-        raise RuntimeError("Caption burn-in failed. Try again.")
+        from core.export_errors import plain_export_error
+        raise RuntimeError(plain_export_error(getattr(result,"stderr",""), "burning captions"))
     return str(output_path)
 
 
@@ -1298,5 +1300,6 @@ def burn_pill_captions_image(input_path, words, output_path):
     except (BrokenPipeError, OSError):
         pass
     if proc.wait(timeout=900) != 0:
-        raise RuntimeError("Caption burn-in failed. Try again.")
+        from core.export_errors import plain_export_error
+        raise RuntimeError(plain_export_error(getattr(result,"stderr",""), "burning captions"))
     return str(output_path)
