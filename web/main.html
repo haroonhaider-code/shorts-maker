@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Main — Shorts Maker</title>
 <meta name="description" content="Free, local video clipping tool. Find the best hooks in a long video and export 9:16 Shorts for CapCut. No paid API, original voice only.">
-<link rel="icon" href="favicon.ico?v=20261217e" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261217e">
+<link rel="icon" href="favicon.ico?v=20261218a" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261218a">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- Typography (Haroon 2026-12-09): Outfit for headings/logo, Plus
      Jakarta Sans for body/UI. Google Fonts is progressive
      enhancement only — system-ui fallback keeps the page working
      offline. Only these two font families, nothing else. -->
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261217e">
+<link rel="stylesheet" href="style.css?v=20261218a">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
   <div class="header-inner">
     <div class="brand">
       <span class="logo" aria-hidden="true">
-        <img src="logo.png?v=20261217e" alt="" width="41" height="40">
+        <img src="logo.png?v=20261218a" alt="" width="41" height="40">
       </span>
       <span class="brand-text">
         <span class="brand-name">Shorts Maker</span>
@@ -86,6 +86,23 @@
       <label for="youtubeUrl">YouTube, Snapchat Spotlight, TikTok or Pinterest link (optional)</label>
       <input type="url" id="youtubeUrl" placeholder="youtube.com/watch?v=... or snapchat.com/spotlight/... or tiktok.com/... or pinterest.com/pin/..." autocomplete="off">
       <p class="hint">Public videos only. Use your own content or content you have permission to use.</p>
+    </div>
+
+
+    <div class="field">
+      <label for="localPath">Bari file hai? Use file in place (copy nahi banegi)</label>
+      <input type="text" id="localPath" placeholder="D:\Videos\meri-video.mp4" autocomplete="off">
+      <p class="hint">Video ka path yahan likho ya Browse se chuno. File wahin rehti hai jahan hai, disk par copy nahi banti. Bari file aur kam disk ke liye yehi tareeqa hai.</p>
+      <button type="button" class="btn" id="browseLocalBtn">Browse folders</button>
+      <button type="button" class="btn" id="checkLocalBtn">Check file</button>
+      <div id="localBrowser" hidden></div>
+      <p class="hint" id="localPathLine"></p>
+    </div>
+
+    <div class="field" id="diskCleanupBox" hidden>
+      <label>Disk safai</label>
+      <p class="hint" id="diskFreeLine"></p>
+      <div id="diskCleanupList"></div>
     </div>
 
     <button type="button" class="btn btn-primary" id="findHooksBtn">Find Hooks</button>
@@ -432,14 +449,14 @@
   <!-- Footer -->
   <footer class="card footer-card">
     <span class="footer-left"><strong>Shorts Maker &copy; 2026</strong></span>
-    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261217e" alt="" width="31" height="30"> Developed by Haroon Haider · v2026.12.17e</span>
+    <span class="footer-middle"><img class="footer-logo" src="logo.png?v=20261218a" alt="" width="31" height="30"> Developed by Haroon Haider · v2026.12.18a</span>
     <span class="footer-right">Free, local, no paid API, v1.0 M1</span>
   </footer>
 
 </main>
 
-<script src="app.js?v=20261217e"></script>
-<script src="state.js?v=20261217e"></script>
-<script src="sidebar.js?v=20261217e"></script>
+<script src="app.js?v=20261218a"></script>
+<script src="state.js?v=20261218a"></script>
+<script src="sidebar.js?v=20261218a"></script>
 </body>
 </html>
