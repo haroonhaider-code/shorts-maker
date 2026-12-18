@@ -306,8 +306,7 @@ def _render_card(video_path, out_path, width, height, clip_duration,
            "-i", "-"]
     if has_audio:
         cmd += ["-f", "lavfi", "-i",
-                "anullsrc=channel_layout=stereo:sample_rate=44100",
-                "-shortest"]
+                "anullsrc=channel_layout=stereo:sample_rate=44100"]
     cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
             "-preset", "veryfast"]
     if has_audio:
@@ -362,9 +361,11 @@ def _render_card(video_path, out_path, width, height, clip_duration,
             proc.kill()
         except Exception:
             pass
-        raise RuntimeError("End card failed. Try again.")
+        from core.export_errors import plain_export_error
+        raise RuntimeError(plain_export_error("", "end card"))
     if proc.returncode != 0 or not Path(str(out_path)).is_file():
-        raise RuntimeError("End card failed. Try again.")
+        from core.export_errors import plain_export_error
+        raise RuntimeError(plain_export_error("", "end card"))
 
 
 def append_end_card(path, text="", preset="pop", duration=2.0,
@@ -398,11 +399,16 @@ def append_end_card(path, text="", preset="pop", duration=2.0,
                      info["height"], info["duration"], text, preset,
                      card_seconds, logo_path, info["has_audio"])
         if info["has_audio"]:
-            fc = "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[outv][outa]"
+            fc = ("[0:v]fps=30,format=yuv420p,setsar=1[v0];[1:v]fps=30,format=yuv420p,setsar=1[v1];"
+                  "[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a0];"
+                  "[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a1];"
+                  "[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]")
             maps = ["-map", "[outv]", "-map", "[outa]",
                     "-c:a", "aac"]
         else:
-            fc = "[0:v][1:v]concat=n=2:v=1:a=0[outv]"
+            fc = ("[0:v]fps=30,format=yuv420p,setsar=1[v0];"
+                  "[1:v]fps=30,format=yuv420p,setsar=1[v1];"
+                  "[v0][v1]concat=n=2:v=1:a=0[outv]")
             maps = ["-map", "[outv]"]
         cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(path),
                "-i", str(card_path), "-filter_complex", fc] + maps + [
@@ -412,7 +418,9 @@ def append_end_card(path, text="", preset="pop", duration=2.0,
         result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=600)
         if result.returncode != 0 or not joined_path.is_file():
-            raise RuntimeError("End card failed. Try again.")
+            from core.export_errors import plain_export_error
+            raise RuntimeError(plain_export_error(
+                getattr(result, "stderr", ""), "end card"))
         os.replace(str(joined_path), str(path))
     finally:
         card_path.unlink(missing_ok=True)
