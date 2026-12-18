@@ -2709,7 +2709,7 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
                       platform="YouTube Shorts",
                       transcribe_model=AUTO_MODEL_LABEL,
                       skip_transcription=False,
-                      progress=_DEFAULT_PROGRESS):
+                      progress=_DEFAULT_PROGRESS, use_in_place=False):
     """Step 1: get the video, probe it, transcribe once and cache, score.
     Clip duration: 15-180 seconds presets, or Custom (5-300 seconds).
     180 seconds = 3 minutes.
@@ -2778,10 +2778,16 @@ def handle_find_hooks(video_file, youtube_url, language, captions_on,
         # so it survives a restart (Gradio temp uploads do not).
         # YouTube downloads are already in storage/, keep them there.
         stage = "saving the uploaded video"
+        if use_in_place:
+            # Bari file, disk kam (Haroon 2026-12-18): file wahin
+            # rehti hai jahan hai, copy nahi banti. Sirf choti
+            # audio/cache files storage mein banti hain.
+            video_path = str(Path(str(video_path)).resolve())
         try:
             src = Path(str(video_path))
             saved_copy = VIDEOS_DIR / src.name
-            if src.exists() and src.resolve() != saved_copy.resolve():
+            if (not use_in_place and src.exists() and
+                    src.resolve() != saved_copy.resolve()):
                 same_size = (saved_copy.exists() and
                              saved_copy.stat().st_size ==
                              src.stat().st_size)
@@ -3119,6 +3125,8 @@ def handle_delete_project(project_name):
                 video_name = None
             project_file.unlink()
         if video_name:
+            # Sirf storage/videos wali copy delete hoti hai.
+            # Use-in-place wali asal file (bahar) kabhi delete nahi.
             video_copy = VIDEOS_DIR / video_name
             if video_copy.exists():
                 video_copy.unlink()
