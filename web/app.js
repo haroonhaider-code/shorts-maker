@@ -348,10 +348,71 @@
     setTrackerStep(2);
   }
 
+
+  function renderDiskCleanup(disk) {
+    var box = el("diskCleanupBox"); if (!box || !disk) return;
+    box.hidden = false;
+    el("diskFreeLine").textContent = "Disk free: " + disk.free_text +
+      ". Neeche purani files hain, kul " + disk.cleanup_total_text +
+      ". Jo delete karna hai us ke saamne Delete dabao.";
+    var list = el("diskCleanupList"); list.innerHTML = "";
+    (disk.items || []).forEach(function (item) {
+      var row = document.createElement("div");
+      row.textContent = item.label + ": " + item.name + " (" + item.size_text + ") ";
+      var btn = document.createElement("button");
+      btn.type = "button"; btn.className = "btn"; btn.textContent = "Delete";
+      btn.addEventListener("click", function () {
+        if (!window.confirm("Delete kar dun? " + item.name + " (" + item.size_text + ")")) return;
+        var form = new FormData();
+        form.append("kind", item.kind); form.append("name", item.name);
+        fetch("/api/disk-cleanup/delete", { method: "POST", body: form })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { renderDiskCleanup(d);
+            if (d.message) setStatus(el("statusBox"), d.message, "success"); });
+      });
+      row.appendChild(btn); list.appendChild(row);
+    });
+  }
+
+  function browseLocal(path) {
+    fetch("/api/local-browse?path=" + encodeURIComponent(path || ""))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var box = el("localBrowser"); box.hidden = false; box.innerHTML = "";
+        var head = document.createElement("p");
+        head.className = "hint"; head.textContent = d.folder || d.error || "";
+        box.appendChild(head);
+        if (d.parent) {
+          var up = document.createElement("button");
+          up.type = "button"; up.className = "btn"; up.textContent = "Upar wala folder";
+          up.addEventListener("click", function () { browseLocal(d.parent); });
+          box.appendChild(up);
+        }
+        (d.dirs || []).forEach(function (dir) {
+          var b = document.createElement("button");
+          b.type = "button"; b.className = "btn"; b.textContent = dir.name + "/";
+          b.addEventListener("click", function () { browseLocal(dir.path); });
+          box.appendChild(b);
+        });
+        (d.videos || []).forEach(function (v) {
+          var b = document.createElement("button");
+          b.type = "button"; b.className = "btn btn-primary";
+          b.textContent = v.name + " (" + v.size_text + ")";
+          b.addEventListener("click", function () {
+            el("localPath").value = v.path;
+            el("localPathLine").textContent = v.name + " (" + v.size_text + ") chuni gayi. Ab Find Hooks dabao, copy nahi banegi.";
+            box.hidden = true;
+          });
+          box.appendChild(b);
+        });
+      });
+  }
+
   function runFindHooks() {
     var file = el("videoInput").files[0];
     var youtubeUrl = el("youtubeUrl").value.trim();
-    if (!file && !youtubeUrl && !savedVideoId) {
+    var localPath = (el("localPath") ? el("localPath").value.trim() : "");
+    if (!file && !youtubeUrl && !savedVideoId && !localPath) {
       setStatus(el("statusBox"), "Upload a video file or paste a YouTube, Snapchat Spotlight, TikTok or Pinterest link first.", "error");
       return;
     }
@@ -363,6 +424,7 @@
 
     var form = new FormData();
     if (file) form.append("file", file);
+    if (!file && localPath) form.append("local_path", localPath);
     if (youtubeUrl) form.append("youtube_url", youtubeUrl);
     if (!file && !youtubeUrl && savedVideoId) {
       form.append("saved_video", savedVideoId);
@@ -390,7 +452,8 @@
     fetch("/api/find-hooks", { method: "POST", body: form })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok) throw new Error(data.error || ("Find Hooks upload failed (HTTP " + res.status + "). Check disk space and drag the file in again."));
+          if (!res.ok) { if (data.disk) renderDiskCleanup(data.disk);
+            throw new Error(data.error || ("Find Hooks upload failed (HTTP " + res.status + "). Check disk space and drag the file in again.")); }
           return data;
         });
       })
@@ -1269,6 +1332,13 @@
     videoInput.addEventListener("change", function () { onVideoChosen(videoInput.files[0]); });
 
     el("findHooksBtn").addEventListener("click", runFindHooks);
+  if (el("browseLocalBtn")) el("browseLocalBtn").addEventListener("click", function () { browseLocal(el("localPath").value.trim()); });
+  if (el("checkLocalBtn")) el("checkLocalBtn").addEventListener("click", function () {
+    var form = new FormData(); form.append("local_path", el("localPath").value.trim());
+    fetch("/api/local-file/check", { method: "POST", body: form })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { el("localPathLine").textContent = d.message || d.error || ""; });
+  });
     el("previewBtn").addEventListener("click", runPreview);
     el("saveTranscriptBtn").addEventListener("click", saveTranscript);
     el("photoInput").addEventListener("change", uploadPhoto);
