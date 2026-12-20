@@ -777,6 +777,13 @@
     woman: "[Aurat] Khana tayyar hai, sab aa kar kha lo."
   };
 
+  var ROLE_SAMPLES_DE = {
+    child: "[Kind] Papa, schau mal! Das macht so viel Spa\u00df!",
+    man: "[Mann] Komm her, mein Sohn. Ich zeige dir, wie es geht.",
+    old_man: "[Alter Mann] H\u00f6r mir zu. Geduld gewinnt immer.",
+    woman: "[Frau] Das Essen ist fertig, alle kommen an den Tisch."
+  };
+
   function listenRole(role, btn) {
     btn.disabled = true;
     // Explicit dropdown choice wins: sample language follows the
@@ -786,12 +793,12 @@
       'select[data-role="' + role + '"]');
     var picked = select ? select.value : "auto";
     var narrator = el("topicVoice") ? el("topicVoice").value : "";
-    var urdu = picked !== "auto"
-      ? picked.indexOf("ur-") === 0
-      : narrator.indexOf("ur-") === 0;
-    var sample = urdu
-      ? (ROLE_SAMPLES_UR[role] || ROLE_SAMPLES_UR.man)
-      : (ROLE_SAMPLES[role] || ROLE_SAMPLES.man);
+    var pickedVoice = picked !== "auto" ? picked : narrator;
+    var sample = pickedVoice.indexOf("de-") === 0
+      ? (ROLE_SAMPLES_DE[role] || ROLE_SAMPLES_DE.man)
+      : pickedVoice.indexOf("ur-") === 0
+        ? (ROLE_SAMPLES_UR[role] || ROLE_SAMPLES_UR.man)
+        : (ROLE_SAMPLES[role] || ROLE_SAMPLES.man);
     var pickedLabel = select && select.selectedIndex >= 0
       ? select.options[select.selectedIndex].textContent : picked;
     fetch("/api/voiceover", {
