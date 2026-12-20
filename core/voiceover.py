@@ -85,6 +85,30 @@ CURATED_VOICES = [
      "lang": "en-US"},
     {"name": "en-US-ChristopherNeural",
      "label": "Christopher - English (US, male)", "lang": "en-US"},
+    # German voices (Haroon 2026-12-20, Firmen-Geschichten).
+    # Verified live 2026-12-20 via fetch_live_voices() (309
+    # voices): free Edge TTS has exactly these six German
+    # voices. Conrad/Katja/Amala/Killian are paid Azure voices
+    # and are NOT in the free Edge list, so they are not used.
+    # de-DE Christoph/Tanja are the Germany pair (recommended
+    # narrator: Christoph, rate -5% in the production packs).
+    {"name": "de-DE-ChristophNeural",
+     "label": "Christoph - German (Germany, male)",
+     "lang": "de-DE"},
+    {"name": "de-DE-TanjaNeural",
+     "label": "Tanja - German (Germany, female)",
+     "lang": "de-DE"},
+    {"name": "de-AT-JonasNeural",
+     "label": "Jonas - German (Austria, male)", "lang": "de-AT"},
+    {"name": "de-AT-IngridNeural",
+     "label": "Ingrid - German (Austria, female)",
+     "lang": "de-AT"},
+    {"name": "de-CH-JanNeural",
+     "label": "Jan - German (Switzerland, male)",
+     "lang": "de-CH"},
+    {"name": "de-CH-LeniNeural",
+     "label": "Leni - German (Switzerland, female)",
+     "lang": "de-CH"},
 ]
 
 MAX_SCRIPT_CHARS = 2000
@@ -193,7 +217,7 @@ def _offline_voiceover(text, voice, out_path, rate="+0%"):
                 raise RuntimeError(
                     "No offline voice on this computer "
                     "(Windows System.Speech / espeak not found)")
-            voice_arg = {"ur": "ur", "hi": "hi"}.get(lang, "en")
+            voice_arg = {"ur": "ur", "hi": "hi", "de": "de"}.get(lang, "en")
             if "flite" in Path(exe).name:
                 cmd = [exe, "-f", str(text_file), "-o", wav_path]
             else:
@@ -290,6 +314,16 @@ VOICE_FALLBACKS = {
     "ur-PK-UzmaNeural": ["ur-IN-GulNeural", "ur-PK-AsadNeural"],
     "ur-IN-SalmanNeural": ["ur-PK-AsadNeural"],
     "ur-IN-GulNeural": ["ur-PK-UzmaNeural"],
+    # German: same-gender German fallback, never another
+    # language, so a German script stays German.
+    "de-DE-ChristophNeural": ["de-AT-JonasNeural",
+                              "de-CH-JanNeural"],
+    "de-DE-TanjaNeural": ["de-AT-IngridNeural",
+                          "de-CH-LeniNeural"],
+    "de-AT-JonasNeural": ["de-DE-ChristophNeural"],
+    "de-AT-IngridNeural": ["de-DE-TanjaNeural"],
+    "de-CH-JanNeural": ["de-DE-ChristophNeural"],
+    "de-CH-LeniNeural": ["de-DE-TanjaNeural"],
 }
 
 
@@ -484,9 +518,16 @@ async def test_voice(voice="ur-PK-AsadNeural"):
     global LAST_VOICE_NOTE
     LAST_VOICE_NOTE = ""
     out = new_voiceover_path()
-    sample = ("Assalam o alaikum, ye awaz ka test hai."
-              if str(voice).startswith("ur") else
-              "Hello, this is a voice test.")
+    if str(voice).startswith("de"):
+        # Pronunciation check line for Firmen-Geschichten:
+        # umlauts, ß-free compounds and numbers in one breath.
+        sample = ("Hallo, dies ist ein Test der deutschen "
+                  "Stimme. Die Geschichte dieser Firma begann "
+                  "vor vielen Jahren in einer kleinen Stadt.")
+    elif str(voice).startswith("ur"):
+        sample = "Assalam o alaikum, ye awaz ka test hai."
+    else:
+        sample = "Hello, this is a voice test."
     try:
         await generate_voiceover(sample, voice, out, timeout=45)
         note = LAST_VOICE_NOTE
@@ -551,6 +592,14 @@ ROLE_TAG_ALIASES = {
     "lady": "woman", "mother": "woman", "mama": "woman",
     "ammi": "woman", "behen": "woman",
     "narrator": "narrator", "raavi": "narrator",
+    # German tags (Firmen-Geschichten scripts).
+    "kind": "child", "junge": "child", "mädchen": "child",
+    "maedchen": "child",
+    "mann": "man", "vater": "man",
+    "alter mann": "old_man", "opa": "old_man",
+    "großvater": "old_man", "grossvater": "old_man",
+    "frau": "woman", "mutter": "woman",
+    "erzähler": "narrator", "erzaehler": "narrator",
 }
 
 # Default voice per role. All names verified live via
@@ -577,6 +626,18 @@ ROLE_VOICE_DEFAULTS = {
         "old_man": {"voice": "en-US-ChristopherNeural",
                     "pitch": "-10Hz", "rate": "-10%"},
         "woman": {"voice": "en-US-AriaNeural",
+                  "pitch": "+0Hz", "rate": "+0%"},
+    },
+    # German: de-DE pair; no German child/old-man voice in
+    # free Edge, so pitch/rate character like Urdu.
+    "de": {
+        "child": {"voice": "de-DE-TanjaNeural",
+                  "pitch": "+18Hz", "rate": "+0%"},
+        "man": {"voice": "de-DE-ChristophNeural",
+                "pitch": "+0Hz", "rate": "+0%"},
+        "old_man": {"voice": "de-DE-ChristophNeural",
+                    "pitch": "-12Hz", "rate": "-10%"},
+        "woman": {"voice": "de-DE-TanjaNeural",
                   "pitch": "+0Hz", "rate": "+0%"},
     },
 }
@@ -610,7 +671,8 @@ def _shift_rate(rate, shift):
     return "%+d%%" % value
 
 _TAG_RE = re.compile(
-    r"\*{0,2}\[\s*([A-Za-z][A-Za-z ]{0,20}?)\s*\]\*{0,2}\s*:?\s*")
+    r"\*{0,2}\[\s*([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß ]{0,20}?)\s*\]"
+    r"\*{0,2}\s*:?\s*")
 
 
 def _canonical_role(tag):
@@ -663,17 +725,52 @@ def strip_role_tags(script):
     return " ".join(text for _role, text in parse_role_script(script))
 
 
-def script_language(script, narrator_voice=""):
-    """'ur' for Urdu scripts, else 'en'.
+# Common German words that are not ordinary English words.
+# Two distinct hits (or ß plus one) mark a script German, so a
+# Firmen-Geschichten script gets German role voices even when
+# the narrator dropdown was left on English.
+_GERMAN_WORDS = {
+    "der", "das", "und", "ist", "nicht", "eine", "einen",
+    "einem", "einer", "mit", "von", "zu", "den", "dem", "am",
+    "als", "nach", "bei", "aus", "für", "fuer", "über",
+    "ueber", "durch", "diese", "dieser", "diesem", "keine",
+    "kein", "mehr", "noch", "schon", "sehr", "wenn", "aber",
+    "oder", "doch", "nur", "sich", "ihr", "ihre", "ihren",
+    "sein", "seine", "seiner", "zum", "zur", "vom", "wurde",
+    "wurden", "war", "waren", "geschichte", "firma",
+    "unternehmen", "jahre", "jahren", "stadt", "menschen",
+}
 
-    Urdu script characters decide first; otherwise the narrator
-    voice the user picked (ur-* means they want Urdu voices, e.g.
-    Roman Urdu script read by an Urdu voice); else English.
+
+def looks_german(script):
+    """True when the script text itself looks German."""
+    text = str(script or "").lower()
+    words = set(re.findall(r"[a-zäöüß]+", text))
+    hits = words & _GERMAN_WORDS
+    if len(hits) >= 2:
+        return True
+    return bool(hits) and ("ß" in text or "ä" in text
+                           or "ö" in text or "ü" in text)
+
+
+def script_language(script, narrator_voice=""):
+    """'de', 'ur' or 'en' for role-voice selection.
+
+    A manually picked German narrator voice always wins (the
+    user chose German on purpose). Then Urdu script characters;
+    then a manually picked Urdu narrator (Roman Urdu script
+    read by an Urdu voice); then German-looking script text
+    auto-detects; else English.
     """
+    narrator = str(narrator_voice or "").lower()
+    if narrator.startswith("de-"):
+        return "de"
     if re.search(r"[؀-ۿ]", str(script or "")):
         return "ur"
-    if str(narrator_voice or "").lower().startswith("ur-"):
+    if narrator.startswith("ur-"):
         return "ur"
+    if looks_german(script):
+        return "de"
     return "en"
 
 
@@ -685,7 +782,7 @@ def resolve_role_voice(role, language, overrides=None):
     role's pitch/rate character (a child still sounds young).
     Unknown roles/voices fall back to the defaults.
     """
-    lang = "ur" if language == "ur" else "en"
+    lang = language if language in ROLE_VOICE_DEFAULTS else "en"
     default = ROLE_VOICE_DEFAULTS[lang].get(
         role, {"voice": "en-US-AriaNeural",
                "pitch": "+0Hz", "rate": "+0%"})
@@ -698,7 +795,7 @@ def resolve_role_voice(role, language, overrides=None):
 
 def role_voice_defaults(language="en"):
     """UI-ready default mapping for one language."""
-    lang = "ur" if language == "ur" else "en"
+    lang = language if language in ROLE_VOICE_DEFAULTS else "en"
     return {role: dict(ROLE_VOICE_DEFAULTS[lang][role])
             for role in ROLES}
 
