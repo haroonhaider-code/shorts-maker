@@ -131,8 +131,13 @@
     form.append("topic",
       el("hadeesBackground").value.trim() || "nature");
     form.append("script", script);
-    form.append("voice", "ur-PK-AsadNeural");
-    form.append("voice_style", "islamic");
+    var hadeesVoice = el("hadeesVoice")
+      ? el("hadeesVoice").value : "ur-PK-AsadNeural";
+    form.append("voice", hadeesVoice);
+    // Islamic style forces the Urdu narrator; a manually
+    // picked German voice must stay German, so normal style.
+    form.append("voice_style",
+      hadeesVoice.indexOf("de-") === 0 ? "normal" : "islamic");
     form.append("preset", "islamic_hadees");
     form.append("reference", reference);
     form.append("material_mode", clips.length ? "own" : "stock");
@@ -199,7 +204,8 @@
     fetch("/api/voice/test", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({voice: "ur-PK-AsadNeural"})
+      body: JSON.stringify({voice: el("hadeesVoice")
+        ? el("hadeesVoice").value : "ur-PK-AsadNeural"})
     }).then(function (r) { return r.json(); }).then(function (d) {
       setStatus(d.message || "Test mukammal.", d.ok ? "success" : "error");
       if (d.audio_url) {
